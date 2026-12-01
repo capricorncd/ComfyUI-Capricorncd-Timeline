@@ -45,17 +45,13 @@ for (const type of ['video', 'media', 'image', 'director']) {
 const clip={id:'en',startTime:0,endTime:2};
 const track={id:'english',type:'subtitle',visible:true,clips:[clip]};
 const meta={text:'Try a little',disabled:false};
-let painted=[];
-const editor={_allTextTracks:()=>[track],_meta:new Map([[clip.id,meta]]),
-    _trackInfo:new Map([[track.id,{enabled:false,subtitleStyle:{fontSize:24}}]]),
-    _paintSubtitle:(ctx,w,h,m)=>painted.push(m)};
-const draw=method('_drawSubtitleOverlays',{defaultSubtitleMeta:()=>({}),pickSubtitleStyle:s=>s});
-const has=method('_hasVisibleSubtitleAt',{defaultSubtitleMeta:()=>({})});
-draw.call(editor,{},1376,768,1);assert.equal(painted.length,1);assert.equal(painted[0].fontSize,24);
-assert.equal(has.call(editor,1),true);
+const editor={_meta:new Map([[clip.id,meta]]),
+    _trackInfo:new Map([[track.id,{enabled:false,subtitleStyle:{fontSize:24}}]])};
+const subtitles=method('_subtitleLayersAt',{defaultSubtitleMeta:()=>({}),pickSubtitleStyle:s=>s});
+assert.deepEqual(subtitles.call(editor,track,1),[{kind:'subtitle',style:{...meta,fontSize:24}}]);
 for(const [visible,disabled] of [[false,false],[true,true]]) {
-    track.visible=visible;meta.disabled=disabled;painted=[];
-    draw.call(editor,{},1376,768,1);assert.equal(painted.length,0);assert.equal(has.call(editor,1),false);
+    track.visible=visible;meta.disabled=disabled;
+    assert.deepEqual(subtitles.call(editor,track,1),[]);
 }
 const filter={id:'filter',type:'filter',visible:true,enabled:false,clips:[clip]};
 assert.equal(activePortraitFilters([filter],new Map([[clip.id,{filterStrength:1}]]),1).length,1);

@@ -11,7 +11,7 @@ LUT_FILE = Path(__file__).resolve().parents[1] / "js" / "filters" / "portrait.js
 
 def collect_filters(tracks, fps):
     rows = []
-    for track in reversed(tracks):
+    for paint_order, track in enumerate(reversed(tracks)):
         if track.get("type") != "filter" or track.get("visible") is False:
             continue
         for clip in track.get("clips", []):
@@ -21,7 +21,8 @@ def collect_filters(tracks, fps):
             start = round(float(clip.get("start_ms", 0)) * fps / 1000) / fps
             end = round((float(clip.get("start_ms", 0)) + float(clip.get("duration_ms", 0))) * fps / 1000) / fps
             if strength > 0 and end > start:
-                rows.append({"preset": clip.get("filter_preset", "fair"), "strength": strength, "start": start, "end": end})
+                rows.append({"preset": clip.get("filter_preset", "fair"), "strength": strength,
+                             "start": start, "end": end, "paint_order": paint_order})
     return rows
 
 

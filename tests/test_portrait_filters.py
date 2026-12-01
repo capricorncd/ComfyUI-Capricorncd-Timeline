@@ -8,6 +8,39 @@ from test_compose_frame_boundaries import portrait, scope, run
 
 
 class PortraitFilterTests(unittest.TestCase):
+    def test_only_layers_below_filter_change_color(self):
+        with tempfile.TemporaryDirectory(prefix='cap_filter_stack_') as directory:
+            folder = Path(directory)
+            source = str(folder / 'skin.mkv')
+            caption_png = str(folder / 'caption.png')
+            color = bytes([190, 135, 105])
+            for size, path in [(32, source), (8, caption_png)]:
+                run(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
+                     '-s', f'{size}x{size}', '-r', '24', '-i', 'pipe:0',
+                     *(['-c:v', 'ffv1'] if size == 32 else ['-frames:v', '1']), path],
+                    input=color * (size * size * (6 if size == 32 else 1)))
+            def video(scale):
+                return dict(type='director', clips=[dict(start_ms=0, duration_ms=250, muted=True,
+                            generated_videos=[dict(file=source, media_scale=scale)])])
+            upper, lower = video(50), video(100)
+            caption = dict(type='subtitle', clips=[dict(id='cap', text='caption', start_ms=0, duration_ms=250)])
+            effect = dict(type='filter', clips=[dict(start_ms=0, duration_ms=250, filter_preset='fair', filter_strength=1)])
+            for stack, graded in [
+                ([caption, upper, effect, lower], [False, False, True]),
+                ([upper, effect, caption, lower], [True, False, True]),
+                ([effect, caption, upper, lower], [True, True, True]),
+                ([caption, upper, lower, effect], [False, False, False]),
+            ]:
+                with self.subTest(graded=graded):
+                    output = str(folder / 'out.mp4')
+                    scope['compose_timeline_project'](dict(settings=dict(width=32,height=32,fps=24),tracks=stack),
+                                                      output, subtitle_overlays={'cap': (caption_png, 0, 0)})
+                    frame = run(['ffmpeg', '-v', 'error', '-i', output, '-frames:v', '1',
+                                 '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'])
+                    for (x, y), expected in zip([(3,3), (16,16), (28,28)], graded):
+                        blue = frame[(y * 32 + x) * 3 + 2]
+                        self.assertEqual(blue > 115, expected, (x, y, blue))
+
     def test_export_time_range_strength_and_color(self):
         with tempfile.TemporaryDirectory(prefix='cap_filter_test_') as directory:
             source = str(Path(directory) / 'skin.mkv')

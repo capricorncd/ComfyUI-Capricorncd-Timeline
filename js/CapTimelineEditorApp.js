@@ -1804,7 +1804,7 @@ export class CapTimelineEditorApp {
     }
 
     _resetTrackOrder() {
-        this._applyTrackTypeOrder({ recordUndo: true, save: true });
+        this._applyTrackTypeOrder({ recordUndo: true, save: true, resetFilters: true });
     }
 
     _clipsWithGeneratedVideoLinks() {
@@ -1901,10 +1901,17 @@ export class CapTimelineEditorApp {
         return 5;
     }
 
-    _applyTrackTypeOrder({ recordUndo = false, save = false } = {}) {
+    _applyTrackTypeOrder({ recordUndo = false, save = false, resetFilters = false } = {}) {
         const tl = this._timeline;
         if (!tl) return;
-        const tracks = [...tl.tracks].sort((a, b) => this._trackTypeRank(a) - this._trackTypeRank(b));
+        const tracks = [];
+        let start = 0;
+        for (let i = 0; i <= tl.tracks.length; i++) {
+            if (i < tl.tracks.length && (resetFilters || tl.tracks[i].type !== 'filter')) continue;
+            tracks.push(...tl.tracks.slice(start, i).sort((a, b) => this._trackTypeRank(a) - this._trackTypeRank(b)));
+            if (i < tl.tracks.length) tracks.push(tl.tracks[i]);
+            start = i + 1;
+        }
         const changed = tracks.some((track, index) => track !== tl.tracks[index]);
         if (changed && recordUndo) this._recordUndo();
         tl.tracks = tracks;
@@ -1925,6 +1932,7 @@ export class CapTimelineEditorApp {
         });
         tl._refresh();
         this._syncTrackRoleRefs();
+        this._programFrameKey = null;
         this._scheduleProgramPreview();
         if (save) this._saveToWidgets();
     }
@@ -1934,8 +1942,10 @@ export class CapTimelineEditorApp {
         const tracks = this._timeline?.tracks || [];
         const index = tracks.indexOf(track);
         const adjacent = index >= 0 ? tracks[index + direction] : null;
-        return !!adjacent && this._trackTypeRank(track) < 5
-            && this._trackTypeRank(track) === this._trackTypeRank(adjacent);
+        if (!adjacent) return false;
+        const rank = this._trackTypeRank(track), otherRank = this._trackTypeRank(adjacent);
+        if (track.type === 'filter' || adjacent.type === 'filter') return Math.max(rank, otherRank) <= 2;
+        return rank < 5 && rank === otherRank;
     }
 
     _moveTrack(track, direction) {
@@ -2342,12 +2352,13 @@ export class CapTimelineEditorApp {
                     : isMediaTrackType(type)
                         ? T("media_track_name")
                         : T("director_track_name");
-        const track = this._timeline.addTrack({
+        const options = {
             type,
             name,
             height: trackHeightFor(type),
             isMain: false,
-        });
+        };
+        const track = type === 'filter' ? this._timeline.addTrackAt(options, 0) : this._timeline.addTrack(options);
         this._trackInfo.set(track.id, {
             trackIndex: this._nextTrackIndex(),
             enabled: true,
@@ -3816,11 +3827,10 @@ export class CapTimelineEditorApp {
         draw.fillStyle = "#000";
         draw.fillRect(0, 0, cw, ch);
         const t = this._timeline?.currentTime ?? 0;
-        const layers = this._collectPreviewLayers(t);
+        const layers = this._collectProgramLayers(t);
         const ready = this._drawPreviewLayersOnce(draw, cw, ch, t, { layers });
         // Seeking decoders leave the last complete frame on screen.
         if (layers.length && !ready) return;
-        this._drawSubtitleOverlays(draw, cw, ch, t);
         this._drawWatermarkOnCanvas(draw, cw, ch);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.drawImage(off, 0, 0);
@@ -14350,14 +14360,19 @@ export class CapTimelineEditorApp {
         host.appendChild(panel);
     }
 
+    _availableFilterTrack(start, duration) {
+        const fits = track => track?.type === 'filter' && !track.locked && track.visible && this._trackHasRoom(track, start, duration);
+        const selected = this._selClip?.track;
+        return fits(selected) ? selected : this._timeline.tracks.find(fits);
+    }
+
     _insertPortraitFilter(preset) {
         const tl = this._timeline;
         if (!tl || !FILTER_PRESETS.includes(preset)) return;
         this._recordUndo();
         const start = tl.currentTime ?? 0;
         const duration = Math.max(1 / this.getFps(), this._selClip?.duration ?? 5);
-        const track = tl.tracks.find(t => t.type === 'filter' && !t.locked && t.visible && this._trackHasRoom(t, start, duration))
-            ?? this._addUserTrack('filter');
+        const track = this._availableFilterTrack(start, duration) ?? this._addUserTrack('filter');
         const clip = tl.addClip(track.id, { id: uid(), name: T('filter_' + preset), startTime: start, duration, color: track.color });
         this._meta.set(clip.id, { clipType: 'filter', filterPreset: preset, filterStrength: 0.7, disabled: false, visible: true });
         this._ensureTimelineLength(clip.endTime);
@@ -19601,8 +19616,18 @@ export class CapTimelineEditorApp {
             : (c, m, w, h) => this._drawCover(c, m, w, h);
         let drew = false;
         let pending = false;
+        const filters = layers.filter(layer => layer.kind === 'filter');
 
         for (const layer of layers) {
+            if (layer.kind === 'filter') {
+                this._getPortraitFilterRenderer().apply(ctx.canvas, [layer], filters);
+                continue;
+            }
+            if (layer.kind === 'subtitle') {
+                this._paintSubtitle(ctx, cw, ch, layer.style);
+                drew = true;
+                continue;
+            }
             if (layer.kind === "package") {
                 ctx.fillStyle = "#1a1a28";
                 ctx.fillRect(0, 0, cw, ch);
@@ -19692,17 +19717,32 @@ export class CapTimelineEditorApp {
         return drew && !pending;
     }
 
-    _hasVisibleSubtitleAt(t) {
-        for (const track of this._allTextTracks()) {
-            if (track.visible === false) continue;
-            for (const clip of track.clips) {
-                if (!(t >= clip.startTime - 1e-6 && t < clip.endTime - 1e-9)) continue;
-                const m = this._meta.get(clip.id) ?? defaultSubtitleMeta();
-                if (m.disabled || m.visible === false) continue;
-                if (String(m.text || "").trim()) return true;
+    _getPortraitFilterRenderer() {
+        return this._portraitFilterRenderer ??= new PortraitFilterRenderer(() => {
+            this._programFrameKey = null;
+            this._scheduleProgramPreview();
+        });
+    }
+
+    _collectProgramLayers(t, hover = null) {
+        const tracks = this._timeline?.tracks;
+        if (!tracks?.length) return [];
+        const visuals = this._collectPreviewLayers(t);
+        const layers = [];
+        const hoverTrack = hover && this._availableFilterTrack(t, Math.max(1 / this.getFps(), this._selClip?.duration ?? 5));
+        let index = 0;
+        for (const track of [...tracks].reverse()) {
+            while (index < visuals.length && visuals[index].clip.track === track) {
+                layers.push(visuals[index++]);
+            }
+            if (isSubtitleTrackType(track.type)) layers.push(...this._subtitleLayersAt(track, t));
+            if (track.type === 'filter' && layers.length) {
+                for (const filter of activePortraitFilters([track], this._meta, t)) layers.push({kind: 'filter', ...filter});
+                if (track === hoverTrack) layers.push({kind: 'filter', ...hover});
             }
         }
-        return false;
+        if (hover && !hoverTrack && layers.length) layers.push({kind: 'filter', ...hover});
+        return layers;
     }
 
     async _renderProgramPreview() {
@@ -19736,11 +19776,10 @@ export class CapTimelineEditorApp {
             this._scheduleProgramPreview();
             return;
         }
-        const layers = this._collectPreviewLayers(t);
-        const hasSub = this._hasVisibleSubtitleAt(t);
+        const layers = this._collectProgramLayers(t, this._portraitFilterPreview);
         const usedVideoKeys = new Set();
 
-        if (!layers.length && !hasSub) {
+        if (!layers.length) {
             this._pauseUnusedPreviewVideos(usedVideoKeys);
             // During playback, keep the last good frame across tiny gaps / load
             // holes between abutting clips instead of flashing black.
@@ -19771,18 +19810,10 @@ export class CapTimelineEditorApp {
         octx.setTransform(1, 0, 0, 1, 0, 0);
         octx.fillStyle = "#000";
         octx.fillRect(0, 0, cw, ch);
-        const drewVisual = this._drawPreviewLayersOnce(octx, cw, ch, t, {
+        const drew = this._drawPreviewLayersOnce(octx, cw, ch, t, {
             layers,
             onVideoUsed: (key) => usedVideoKeys.add(key),
         });
-        const portraitFilters=activePortraitFilters(this._timeline.tracks,this._meta,t);
-        if (this._portraitFilterPreview) portraitFilters.push(this._portraitFilterPreview);
-        if(portraitFilters.length){
-            this._portraitFilterRenderer ??= new PortraitFilterRenderer(()=>{this._programFrameKey=null;this._scheduleProgramPreview();});
-            this._portraitFilterRenderer.apply(off,portraitFilters);
-        }
-        this._drawSubtitleOverlays(octx, cw, ch, t);
-        const drew = drewVisual || (!layers.length && hasSub);
         if (playing) this._warmNextPreviewVideo(t, usedVideoKeys);
         this._pauseUnusedPreviewVideos(usedVideoKeys);
 
@@ -20864,21 +20895,17 @@ export class CapTimelineEditorApp {
         this._scheduleProgramPreview();
     }
 
-    _drawSubtitleOverlays(ctx, cw, ch, t) {
-        const tracks = [...this._allTextTracks()].reverse();
-        for (const track of tracks) {
-            if (track.visible === false) continue;
-            const info = this._trackInfo.get(track.id) || {};
-            for (const clip of track.clips) {
-                if (!(t >= clip.startTime - 1e-6 && t < clip.endTime - 1e-9)) continue;
-                const m = this._meta.get(clip.id) ?? defaultSubtitleMeta();
-                if (m.disabled || m.visible === false) continue;
-                this._paintSubtitle(ctx, cw, ch, {
-                    ...m,
-                    ...pickSubtitleStyle(info.subtitleStyle),
-                });
-            }
+    _subtitleLayersAt(track, t) {
+        const layers = [];
+        if (track.visible === false) return layers;
+        const info = this._trackInfo.get(track.id) || {};
+        for (const clip of track.clips) {
+            if (!(t >= clip.startTime - 1e-6 && t < clip.endTime - 1e-9)) continue;
+            const m = this._meta.get(clip.id) ?? defaultSubtitleMeta();
+            if (m.disabled || m.visible === false || !String(m.text || '').trim()) continue;
+            layers.push({kind: 'subtitle', style: {...m, ...pickSubtitleStyle(info.subtitleStyle)}});
         }
+        return layers;
     }
 
     async _composeSubtitleOverlays(project, resolution) {

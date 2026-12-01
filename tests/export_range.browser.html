@@ -31,9 +31,9 @@ try {
         _safeProjectFilename:()=> 'Export test', _clampWatermarkMargin(){}, _syncWatermarkUiFromState(){},
         _buildProject:()=>({tracks:[{clips:[{start_ms:0,duration_ms:10000}]}]}),
         getPreviewSize:()=>({w:864,h:480}),
-        _collectPreviewLayers(){return this.previewEmpty ? [] : [{}];},
+        _collectProgramLayers(){return this.previewEmpty ? [] : [{}];},
         _drawPreviewLayersOnce(ctx,w,h,t) {if(this.previewEmpty)return false;ctx.fillStyle=this.previewColor || '#244440';ctx.fillRect(0,0,w,h);ctx.fillStyle='#e4edeb';ctx.font='24px sans-serif';ctx.fillText('Preview · '+t.toFixed(3)+' s',24,48);return this.previewReady !== false;},
-        _drawSubtitleOverlays(){}, _drawWatermarkOnCanvas(){},
+        _drawWatermarkOnCanvas(){},
     };
     for (const [name, selector] of Object.entries({composeModal:'.cat-te-compose-modal',composeRange:'.cat-te-compose-range',
         composeVideoCheck:'.cat-te-compose-video-enabled',composeVideoFields:'.cat-te-compose-video-fields',

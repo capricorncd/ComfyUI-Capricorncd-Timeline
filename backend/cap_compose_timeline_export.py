@@ -123,7 +123,7 @@ def _collect_plan(
     subtitle_segs: list[dict] = []
     end_ms = 0
 
-    for track in reversed(tracks):
+    for paint_order, track in enumerate(reversed(tracks)):
         track_type = str(track.get("type") or "").lower()
         for clip in _as_list(track.get("clips")):
             if isinstance(clip, dict) and clip.get("enabled", True) is not False:
@@ -142,6 +142,7 @@ def _collect_plan(
                 start = _ms(clip.get("start_ms")) / 1000.0
                 duration = max(1, _ms(clip.get("duration_ms"), 1)) / 1000.0
                 subtitle_segs.append({
+                    "paint_order": paint_order,
                     "id": clip.get("id"),
                     "text": text,
                     "start_sec": start,
@@ -178,6 +179,7 @@ def _collect_plan(
                     segment_start = start_sec + media_index * media_duration
                     source_in = _ms(source.get("in_ms")) / 1000.0 if kind == "video" and len(media_rows) == 1 else 0.0
                     video_segs.append({
+                        "paint_order": paint_order,
                         "path": path,
                         "kind": kind,
                         "layer": "media",
@@ -231,6 +233,7 @@ def _collect_plan(
                         raise ValueError(_t("generated_video_not_found", get_last_known_lang(), file=file))
                     end_ms = max(end_ms, round((start_sec + clip_duration) * 1000))
                     video_segs.append({
+                        "paint_order": paint_order,
                         "path": path,
                         "kind": "video",
                         "layer": "director",
@@ -833,29 +836,44 @@ def compose_timeline_project(
                     f"format=yuv420p[v{i}]"
                 )
 
-        prev = "0:v"
+        def frame_boundary(seconds):
+            # Test between frame centers so FFmpeg time-base rounding cannot leave a gap.
+            return (round(seconds * fps) - 0.5) / fps
+
+        def visible_between(start, end):
+            return f"gte(t\\,{start:.9f})*lt(t\\,{end:.9f})"
+
+        picture_layers = []
+        coverage = [(seg["paint_order"], seg["start_sec"], seg["end_sec"]) for seg in subtitle_segs]
         for i, seg in enumerate(video_segs):
-            out = f"ov{i}"
-            # Test between frame centers so overlay's time-base rounding cannot leave a gap.
-            start_frame = round(seg["start_sec"] * fps)
-            end_frame = round(seg["end_sec"] * fps)
-            enable = f"gte(t\\,{(start_frame - 0.5) / fps:.9f})*lt(t\\,{(end_frame - 0.5) / fps:.9f})"
+            start, end = frame_boundary(seg["start_sec"]), frame_boundary(seg["end_sec"])
+            coverage.append((seg["paint_order"], start, end))
+            enable = visible_between(start, end)
             x = f"(W-w)/2+W*{seg.get('offset_x', 0):.6f}"
             y = f"(H-h)/2+H*{seg.get('offset_y', 0):.6f}"
-            filters.append(
-                f"[{prev}][v{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0:enable='{enable}'[{out}]"
-            )
-            prev = out
-        for i, effect in enumerate(plan["filter_segs"]):
+            picture_layers.append((seg["paint_order"], f"[v{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0:enable='{enable}'"))
+        for effect in plan["filter_segs"]:
+            # Only grade frames where a lower picture or caption is present.
+            effect_start, effect_end = frame_boundary(effect["start"]), frame_boundary(effect["end"])
+            intervals = sorted((max(effect_start, start), min(effect_end, end))
+                               for order, start, end in coverage if order < effect["paint_order"])
+            windows = []
+            for start, end in intervals:
+                if end <= start:
+                    continue
+                if windows and start <= windows[-1][1]:
+                    windows[-1][1] = max(windows[-1][1], end)
+                else:
+                    windows.append([start, end])
+            if not windows:
+                continue
             path = write_lut(effect["preset"], effect["strength"])
             lut_paths.append(path)
             escaped = path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-            out = f"portrait{i}"
-            enable = f"gte(t\\,{(round(effect['start'] * fps) - 0.5) / fps:.9f})*lt(t\\,{(round(effect['end'] * fps) - 0.5) / fps:.9f})"
-            filters.append(f"[{prev}]lut3d=file='{escaped}':interp=trilinear:enable='{enable}'[{out}]")
-            prev = out
-        filters.append(f"[{prev}]format=yuv420p[vout]")
-        filters += wm_filters
+            enable = "+".join(visible_between(start, end) for start, end in windows)
+            picture_layers.append((effect["paint_order"], f"lut3d=file='{escaped}':interp=trilinear:enable='{enable}'"))
+        top_picture = max((order for order, _ in picture_layers), default=-1)
+        top_captions = []
         for i, seg in enumerate(subtitle_segs):
             label = f"{subtitle_input_index + i}:v"
             overlay = subtitle_overlays.get(seg["id"])
@@ -875,11 +893,22 @@ def compose_timeline_project(
                 y = f"({y_base}){y_sign}main_h*{offset_y:.6f}"
                 filters.append(f"[{label}]scale=iw*{render_scale:.9f}:ih*{render_scale:.9f}[subscaled{i}]")
                 label = f"subscaled{i}"
+            overlay = f"[{label}]overlay=x={x}:y={y}:eof_action=pass:enable='{visible_between(seg['start_sec'], seg['end_sec'])}'"
+            if seg["paint_order"] > top_picture:
+                top_captions.append(overlay)
+            else:
+                picture_layers.append((seg["paint_order"], overlay))
+
+        prev = "0:v"
+        for i, (_, layer) in enumerate(sorted(picture_layers, key=lambda item: item[0])):
+            out = f"layer{i}"
+            filters.append(f"[{prev}]{layer}[{out}]")
+            prev = out
+        filters.append(f"[{prev}]format=yuv420p[vout]")
+        filters += wm_filters
+        for i, overlay in enumerate(top_captions):
             out = f"vsub{i}"
-            filters.append(
-                f"[{video_out_label}][{label}]overlay=x={x}:y={y}:eof_action=pass:"
-                f"enable='{_escape_enable(seg['start_sec'], seg['end_sec'])}'[{out}]"
-            )
+            filters.append(f"[{video_out_label}]{overlay}[{out}]")
             video_out_label = out
 
     amix_labels: list[str] = []

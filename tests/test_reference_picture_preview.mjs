@@ -36,6 +36,7 @@ const painted = [];
 Object.assign(app, {
     _ensurePreviewVideo: file => ({key: file, el: {file}}), _syncPreviewVideo() {}, _previewVideoCanDraw: () => true,
     _imgUrl: file => file, _ensurePreviewImage: file => ({ready: true, el: {file}}),
+    _findMediaById: () => null,
     _drawCover: (ctx, media) => { painted.push(media.file); return true; },
     _drawMediaLayer: (ctx, media) => { painted.push(media.file); return true; },
 });

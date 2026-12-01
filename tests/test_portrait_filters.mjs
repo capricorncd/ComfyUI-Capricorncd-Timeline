@@ -24,8 +24,22 @@ assert.equal(activePortraitFilters(tracks,meta,1).length,0);
 const source=await readFile(new URL('../js/CapTimelineEditorApp.js',import.meta.url),'utf8');
 function method(name, async=false){
     const start=source.indexOf(`    ${async?'async ':''}${name}(`);
-    return new Function('decodeClipTimingSecs','migrateContinuationSettings','restoreH3ClipTiming','T','uid',
-        `return ({${source.slice(start,source.indexOf('\n    }',start)+6)}}).${name}`)(decodeClipTimingSecs,migrateContinuationSettings,restoreH3ClipTiming,key=>key,()=> 'filter-id');
+    return new Function('decodeClipTimingSecs','migrateContinuationSettings','restoreH3ClipTiming','T','uid','isSubtitleTrackType','activePortraitFilters',
+        `return ({${source.slice(start,source.indexOf('\n    }',start)+6)}}).${name}`)(decodeClipTimingSecs,migrateContinuationSettings,restoreH3ClipTiming,key=>key,()=> 'filter-id',t=>t==='subtitle',activePortraitFilters);
+}
+{
+    const bottom={type:'director'}, upper={type:'media'}, caption={type:'subtitle'};
+    const filter={type:'filter',visible:true,clips:[{id:'f',startTime:0,endTime:1}]};
+    const timeline={tracks:[upper,filter,caption,bottom]};
+    const editor={_timeline:timeline,_meta:new Map([['f',{filterPreset:'fair',filterStrength:1}]]),
+        getFps:()=>24,_availableFilterTrack:()=>filter,_subtitleLayersAt:()=>[{kind:'subtitle'}],
+        _collectPreviewLayers:()=>[bottom,upper].map(track=>({kind:track.type,clip:{track}}))};
+    const layers=method('_collectProgramLayers');
+    assert.deepEqual(layers.call(editor,0).map(l=>l.kind),['director','subtitle','filter','media']);
+    assert.deepEqual(layers.call(editor,1).map(l=>l.kind),['director','subtitle','media']);
+    assert.deepEqual(layers.call(editor,1,{preset:'bright',strength:1}).map(l=>l.kind),['director','subtitle','filter','media']);
+    timeline.tracks=[upper,caption,bottom,filter];
+    assert.deepEqual(layers.call(editor,0).map(l=>l.kind),['director','subtitle','media']);
 }
 const saved={id:'filter-id',type:'filter',name:'White skin',start_ms:500,duration_ms:1000,filter_preset:'bright',filter_strength:0.25,enabled:false};
 const rows=method('_clipsFromProjectTracks').call({_jsonClipMediaRows:()=>[]},{tracks:[{type:'filter',clips:[saved]}]},24);

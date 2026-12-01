@@ -28,6 +28,22 @@ const app={_timeline:{tracks,_tracksEl:{appendChild:el=>dom.push(el)},
 };
 const before = tracks.flatMap(t=>t.clips.map(c=>[c.id,c.startTime,c.duration]));
 const [subtitle,a,b,d,e,audio]=tracks;
+{
+    const filter=makeTrack('grade','filter');
+    const editor={...app,_timeline:{tracks:[subtitle,a,filter,d,audio]},_syncTrackOrder(){}};
+    const order=method('_applyTrackTypeOrder');
+    order.call(editor);
+    assert.deepEqual(editor._timeline.tracks,[subtitle,a,filter,d,audio]);
+    assert(editor._canMoveTrack(filter,-1));
+    assert(editor._canMoveTrack(d,-1));
+    editor._moveTrack(filter,1);
+    order.call(editor);
+    assert.deepEqual(editor._timeline.tracks,[subtitle,a,d,filter,audio]);
+    assert(!editor._canMoveTrack(filter,1));
+    order.call(editor,{resetFilters:true});
+    assert.deepEqual(editor._timeline.tracks,[filter,subtitle,a,d,audio]);
+    undo=0;
+}
 assert(!app._canMoveTrack(subtitle,-1));
 assert(!app._canMoveTrack(subtitle,1));
 assert(!app._canMoveTrack(a,-1));

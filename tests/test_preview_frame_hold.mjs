@@ -135,24 +135,25 @@ try {
 const commits = [];
 const visible = {setTransform(){}, fillRect(){commits.push('black');}, drawImage(){commits.push('frame');}};
 const offctx = {setTransform(){}, fillRect(){}, save(){}, restore(){}, globalAlpha:1};
-const canvas = {width:864, height:480, getContext:()=>visible};
+const canvas = {width:864, height:480, style:{}, getContext:()=>visible};
 const offscreen = {width:864, height:480, getContext:()=>offctx};
 const layers = [
     {kind:'generated', file:'clip.mp4', clip:{startTime:0}},
     {kind:'image', mediaTrack:true, meta:{opacity:1}, clip:{src:'logo.png'}},
+    {kind:'subtitle', style:{}},
 ];
 let imageReady = true;
 const app = {
     programCanvas:canvas, _programOffscreen:offscreen, _programHadFrame:true,
     _programCanvasKey:'864x480', _timeline:{currentTime:2, _playing:false},
     _isGenEditModalOpen:()=>false,
-    _layoutProgramCanvas:()=>({canvasW:864,canvasH:480}), getFps:()=>24,
-    _collectPreviewLayers:()=>layers, _hasVisibleSubtitleAt:()=>true,
+    _layoutProgramCanvas:()=>({canvasW:864,canvasH:480}), getPreviewSize:()=>({w:864,h:480}), getFps:()=>24,
+    _collectProgramLayers:()=>layers,
     _ensurePreviewVideo:()=>entry, _syncPreviewVideo(){},
     _previewVideoCanDraw:canDraw, _drawCover:()=>true, _drawMediaLayer:()=>true,
     _ensurePreviewImage:()=>({ready:imageReady,el:{}}), _imgUrl:file=>file,
     _drawPreviewLayersOnce:method('_drawPreviewLayersOnce'),
-    _drawSubtitleOverlays(){}, _pauseUnusedPreviewVideos(){}, _scheduleProgramPreview(){},
+    _paintSubtitle(){}, _pauseUnusedPreviewVideos(){}, _scheduleProgramPreview(){},
 };
 const render = method('_renderProgramPreview');
 entry.seeking = true;
@@ -181,10 +182,11 @@ assert.deepEqual(commits, ['frame'], 'seek completion must retry the same timeli
 app._timeline._playing = false;
 commits.length = 0;
 layers.length = 0;
+layers.push({kind:'subtitle', style:{}});
 await render.call(app);
 assert.deepEqual(commits, ['frame'], 'subtitle-only scenes remain supported');
 commits.length = 0;
-app._hasVisibleSubtitleAt = ()=>false;
+layers.length = 0;
 await render.call(app);
 assert.deepEqual(commits, ['black'], 'seeking into a genuine empty interval must clear the scene');
 

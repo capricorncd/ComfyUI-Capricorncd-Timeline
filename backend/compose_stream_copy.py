@@ -40,6 +40,8 @@ def stream_copy_plan(plan, watermark_active):
     muted = None
     probes = {}
     for seg in segments:
+        if seg.get("color_adjustments"):
+            return None, "overlays"
         if seg.get("flip_horizontal") or seg.get("scale", 1) != 1 or seg.get("offset_x", 0) != 0 or seg.get("offset_y", 0) != 0:
             return None, "overlays"
         if seg.get("playback_rate", 1) != 1:

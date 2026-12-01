@@ -225,6 +225,10 @@ Use `tests/training_dataset.browser.html` with the isolated fixture server; usag
 
 Optional range labels `lock`, `match` and `advance` enable the trim toolbar's “Lock duration”, “Match Clip duration” and “Next segment” controls. Lock defaults off on configure; dragging or stepping either endpoint then translates the whole selection, clamped at source boundaries. `matchrange` asks the caller for a target; `setRangeLength(frames)` sets the length from the current start and emits `rangechange`. `advanceRange()` starts at the previous end. Both explicit actions may shorten the selection at the source end, even when dragging is locked. `hide-current-time` omits the duplicate playback position. `tests/export_range_advance.browser.html` covers these controls and boundary behavior.
 
+## Clip adjustments
+
+`<cap-clip-adjustments>` shows Basic and eight-band HSL controls for the selected director or media clip. Pass the clip and its adjustment settings to `showClip(clip, state)`. The `adjustmentchange` event exposes the clip ID, updated settings, and whether the edit begins a new undo step. Bypassing adjustments preserves their values. Each tab can be reset independently.
+
 ## Slider with reset
 
 Import `js/components/Slider.js`. `<cap-slider>` wraps a native range input and optional value label, with a shared `<cap-button>` at the end. Set `default-value` for the reset target and a localized `reset-label` for the accessible button name. Without `default-value`, reset uses the input's HTML `value` attribute. Changing the current value does not change that default.

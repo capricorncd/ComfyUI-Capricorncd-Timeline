@@ -1,3 +1,5 @@
+import {adjustmentCube, adjustmentEffects, sharpenPixels, finishPixels} from './ClipAdjustments.js';
+
 export const FILTER_PRESETS = ['fair', 'bright', 'natural'];
 export const isLocalPreset = preset => /^jy-[0-9]{1,24}-[a-f0-9]{32}$/.test(preset);
 
@@ -50,8 +52,9 @@ export class PortraitFilterRenderer {
 
     _init() {
         this.canvas = document.createElement('canvas');
-        const gl = this.gl = this.canvas.getContext('webgl2', { alpha: false, preserveDrawingBuffer: true });
+        const gl = this.gl = this.canvas.getContext('webgl2', {premultipliedAlpha: false, preserveDrawingBuffer: true});
         if (!gl) return;
+        this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
         const shader = (type, source) => {
             const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s);
             if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
@@ -63,10 +66,17 @@ export class PortraitFilterRenderer {
         const fragment = shader(gl.FRAGMENT_SHADER, `#version 300 es
             precision highp float;
             uniform sampler2D frame; uniform highp sampler3D lut;
-            uniform float strength; uniform float size;
+            uniform float strength; uniform float size; uniform vec4 effects;
             in vec2 uv; out vec4 result;
             void main(){
-                vec4 c=texture(frame,vec2(uv.x,1.0-uv.y));
+                vec2 at=vec2(uv.x,1.0-uv.y);
+                vec4 c=texture(frame,at);
+                if(effects.x>0.0){
+                    vec2 stepUV=1.0/vec2(textureSize(frame,0));
+                    vec2 dx=vec2(stepUV.x,0), dy=vec2(0,stepUV.y);
+                    c.rgb=clamp(c.rgb+effects.x*(4.0*c.rgb-texture(frame,at+dx).rgb-texture(frame,at-dx).rgb
+                        -texture(frame,at+dy).rgb-texture(frame,at-dy).rgb),0.0,1.0);
+                }
                 vec3 p=clamp(c.rgb,0.0,1.0)*(size-1.0);
                 ivec3 a=ivec3(floor(p)), b=min(a+1,ivec3(int(size)-1)); vec3 f=fract(p);
                 vec3 lo=mix(mix(texelFetch(lut,a,0).rgb,texelFetch(lut,ivec3(b.x,a.y,a.z),0).rgb,f.x),
@@ -74,6 +84,12 @@ export class PortraitFilterRenderer {
                 vec3 hi=mix(mix(texelFetch(lut,ivec3(a.x,a.y,b.z),0).rgb,texelFetch(lut,ivec3(b.x,a.y,b.z),0).rgb,f.x),
                     mix(texelFetch(lut,ivec3(a.x,b.y,b.z),0).rgb,texelFetch(lut,b,0).rgb,f.x),f.y);
                 result=vec4(mix(c.rgb,mix(lo,hi,f.z),strength),c.a);
+                if(effects.z!=0.0) result.rgb*=1.0-2.0*effects.z*dot(at-0.5,at-0.5);
+                if(effects.y>0.0){
+                    vec2 xy=floor(at*vec2(textureSize(frame,0)));
+                    float seed=mod(xy.x*37.0+xy.y*17.0+13.0*effects.w,251.0);
+                    result.rgb+=(mod((seed+19.0)*(seed+71.0)+mod(xy.x,251.0),251.0)/250.0-0.5)*effects.y;
+                }
             }`);
         const program = this.program = gl.createProgram();
         gl.attachShader(program, vertex); gl.attachShader(program, fragment); gl.linkProgram(program);
@@ -91,7 +107,6 @@ export class PortraitFilterRenderer {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.uniform1i(gl.getUniformLocation(program, 'frame'), 0);
         gl.uniform1i(gl.getUniformLocation(program, 'lut'), 1);
-        gl.uniform1f(gl.getUniformLocation(program, 'size'), this.data.size);
         this.textures = new Map();
     }
 
@@ -127,7 +142,7 @@ export class PortraitFilterRenderer {
         }
     }
 
-    _renderLut(source, width, height, key, size, colors, strength) {
+    _renderLut(source, width, height, key, size, colors, strength, effects = [0,0,0], frame = 0) {
         const gl = this.gl;
         if (this.canvas.width !== width) this.canvas.width = width;
         if (this.canvas.height !== height) this.canvas.height = height;
@@ -135,21 +150,47 @@ export class PortraitFilterRenderer {
         gl.useProgram(this.program);
         gl.activeTexture(gl.TEXTURE1);
         let texture = this.textures.get(key);
-        if (!texture) {
-            texture = gl.createTexture();
+        if (!texture || (key === 'adjust' && this._adjustColors !== colors)) {
+            texture ??= gl.createTexture();
             gl.bindTexture(gl.TEXTURE_3D, texture);
             gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
             gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
             gl.texImage3D(gl.TEXTURE_3D,0,gl.RGB32F,size,size,size,0,gl.RGB,gl.FLOAT,
                 colors instanceof Float32Array ? colors : new Float32Array(colors));
             this.textures.set(key, texture);
+            if (key === 'adjust') this._adjustColors = colors;
         } else gl.bindTexture(gl.TEXTURE_3D, texture);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D,this.frame);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
         gl.uniform1f(gl.getUniformLocation(this.program,'size'),size);
         gl.uniform1f(gl.getUniformLocation(this.program,'strength'),strength);
+        gl.uniform4f(gl.getUniformLocation(this.program,'effects'),...effects,frame%251);
         gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    }
+
+    adjustedMedia(media, state, frame) {
+        if (!this.canvas) this._init();
+        const w = media.videoWidth || media.naturalWidth || media.width;
+        const h = media.videoHeight || media.naturalHeight || media.height;
+        if (!w || !h) return media;
+        const cube = adjustmentCube(state), effects = adjustmentEffects(state);
+        if (this.gl && w <= this.maxTextureSize && h <= this.maxTextureSize) {
+            this._renderLut(media,w,h,'adjust',cube.size,cube.presets.adjust,1,effects,frame);
+            return this.canvas;
+        }
+        const off = this._adjustCanvas ??= document.createElement('canvas');
+        if (off.width !== w) off.width = w;
+        if (off.height !== h) off.height = h;
+        const ctx = off.getContext('2d',{willReadFrequently:true});
+        ctx.clearRect(0,0,w,h);
+        ctx.drawImage(media,0,0,w,h);
+        const image = ctx.getImageData(0,0,w,h);
+        sharpenPixels(image.data,w,h,effects[0]);
+        applyLutPixels(image.data,cube,'adjust',1);
+        finishPixels(image.data,w,h,effects[1],effects[2],frame);
+        ctx.putImageData(image,0,0);
+        return off;
     }
 
     dispose() {
@@ -163,18 +204,25 @@ export class PortraitFilterRenderer {
 }
 
 export function applyLutPixels(pixels, data, preset, strength) {
-    const colors=data.presets[preset]; if (!colors) return;
-    const n=data.size;
-    for(let i=0;i<pixels.length;i+=4){
-        const p=[pixels[i],pixels[i+1],pixels[i+2]].map(v=>v/255*(n-1));
-        const a=p.map(Math.floor), b=a.map(v=>Math.min(v+1,n-1)), f=p.map((v,k)=>v-a[k]);
-        for(let channel=0;channel<3;channel++){
-            let value=0;
-            for(let z=0;z<2;z++)for(let y=0;y<2;y++)for(let x=0;x<2;x++){
-                const index=(((z?b[2]:a[2])*n+(y?b[1]:a[1]))*n+(x?b[0]:a[0]))*3+channel;
-                value+=colors[index]*(x?f[0]:1-f[0])*(y?f[1]:1-f[1])*(z?f[2]:1-f[2]);
-            }
-            pixels[i+channel]=Math.round(pixels[i+channel]+(value*255-pixels[i+channel])*strength);
+    const colors = data.presets[preset];
+    if (!colors || !strength) return;
+    const n = data.size, row = 3*n, plane = row*n;
+    const low = new Uint8Array(256), fraction = new Float32Array(256);
+    for (let v = 0; v < 256; v++) {
+        const position = v*(n-1)/255;
+        low[v] = Math.min(n-2, Math.floor(position));
+        fraction[v] = position-low[v];
+    }
+    for (let i = 0; i < pixels.length; i+=4) {
+        const r=pixels[i], g=pixels[i+1], b=pixels[i+2];
+        const base=3*low[r]+row*low[g]+plane*low[b];
+        const x=fraction[r], y=fraction[g], z=fraction[b];
+        for (let c=0; c<3; c++) {
+            const a=base+c, d=a+plane;
+            const lower=(colors[a]*(1-x)+colors[a+3]*x)*(1-y)+(colors[a+row]*(1-x)+colors[a+row+3]*x)*y;
+            const upper=(colors[d]*(1-x)+colors[d+3]*x)*(1-y)+(colors[d+row]*(1-x)+colors[d+row+3]*x)*y;
+            const graded=(lower*(1-z)+upper*z)*255;
+            pixels[i+c]=Math.round(pixels[i+c]+(graded-pixels[i+c])*strength);
         }
     }
 }

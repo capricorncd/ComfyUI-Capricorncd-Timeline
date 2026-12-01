@@ -13,18 +13,19 @@ const other={id:'other',startTime:10,endTime:15,duration:5};
 const track={id:'track',type:'image',clips:[clip,other],visible:true,muted:false};
 clip.track=track;other.track=track;
 const video=(id,extra={})=>({id,file:`${id}.mp4`,duration_sec:5,...extra});
-const meta={previewMode:'media',volume:.5,generatedVideos:[
+const meta={previewMode:'media',volume:.5,colorAdjustments:{contrast:35},generatedVideos:[
     video('new',{edit_start_sec:2,trim_in_sec:1,trim_out_sec:3}),
     video('disabled',{enabled:false}),video('old',{muted:true}),
 ],genEditAudios:[{file:'voice.wav',edit_start_sec:1,duration:4,source_offset:2,volume_points:[{source_ms:2000,gain:.5}]}]};
 const app={_meta:new Map([[clip.id,meta],[other.id,{generatedVideos:[video('other')]}]]),_trackInfo:new Map(),
     _allImageTracks:()=>[track],_allRenderableTracks:()=>[track],
     _clipGeneratedVideos:m=>m.generatedVideos,_normalizeGenEditAudioDraft:rows=>rows||[],
-    _clipUsesGeneratedPreview:()=>false,_enabledClipItems:()=>[],
+    _clipUsesGeneratedPreview:()=>false,_enabledClipItems:()=>[],_clipItems:()=>[],
     _genEffectiveDurationSec:g=>(g.trim_out_sec??g.duration_sec)-(g.trim_in_sec||0),
 };
 for(const name of ['_collectPreviewLayers','_collectGeneratedVideoAudioJobs']) app[name]=method(name);
 assert.deepEqual(app._collectPreviewLayers(12.5,clip).map(l=>l.file),['old.mp4','new.mp4'],'newest paints on top, disabled skipped');
+assert(app._collectPreviewLayers(12.5,clip).every(layer=>layer.meta.colorAdjustments===meta.colorAdjustments));
 assert.deepEqual(app._collectPreviewLayers(14.5,clip).map(l=>l.file),['old.mp4'],'trimmed overlay no longer visible');
 assert.equal(app._collectPreviewLayers(15,clip).length,0,'clip boundary caps visual duration');
 const jobs=app._collectGeneratedVideoAudioJobs(10,clip);

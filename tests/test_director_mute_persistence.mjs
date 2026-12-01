@@ -1,4 +1,5 @@
 import { applyContinuationSettings, migrateContinuationSettings } from '../js/editor/ClipContinuation.js';
+import { normalizeClipAdjustments } from '../js/editor/ClipAdjustments.js';
 const copyPromptSkills = value => structuredClone(value || []);
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,7 +12,8 @@ const { normalizeVolumePoints, migrateAudioFades, volumeAt } = await import('../
 
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
 const globals = {
-    applyContinuationSettings, migrateContinuationSettings, copyPromptSkills,
+    applyContinuationSettings, migrateContinuationSettings, copyPromptSkills, normalizeClipAdjustments,
+    isDirectorTrackType: type => type === 'image',
     isSubtitleTrackType: () => false, isVoiceoverTrackType: () => false, isMediaTrackType: () => false,
     encodeClipTimingMs: (start, duration) => ({ startMs: start * 1000, durationMs: duration * 1000 }),
     decodeClipTimingSecs: (start, duration) => ({ startTime: start / 1000, duration: duration / 1000 }),
@@ -35,7 +37,7 @@ for (const kind of [null, 'image', 'video']) {
         const track = { id: 'track', type: 'image', clips: [clip] };
         const app = {
             _timeline: { tracks: [track], getZoom: () => 1 }, _trackInfo: new Map(),
-            _meta: new Map([[clip.id, { muted, items, useAudioTrackAudio: true }]]), getFps: () => 24, _trackIndex: () => 0,
+            _meta: new Map([[clip.id, { muted, items, useAudioTrackAudio: true, colorAdjustments:{red_hue:40,shadows:-10} }]]), getFps: () => 24, _trackIndex: () => 0,
             _normalizeVisualMeta() {}, _clipItems: meta => meta.items, _canChangeClipSpeed: () => false,
             _clampH3MotionContextLength: () => 0, _normalizeClipSeed: () => 42,
             _clipGeneratedVideos: () => [], _normalizeGenEditAudioDraft: () => [],
@@ -52,6 +54,7 @@ for (const kind of [null, 'image', 'video']) {
         await method('_addClipFromJson').call(app, row);
         assert.equal(app._meta.get(clip.id).muted, !!muted, `Restore ${kind || 'empty'} director mute`);
         assert.equal(app._meta.get(clip.id).useAudioTrackAudio, true, 'audio track opt-in survives save and restore');
+        assert.deepEqual(app._meta.get(clip.id).colorAdjustments, {red_hue:40,shadows:-10});
         delete row.muted;
         await method('_addClipFromJson').call(app, row);
         assert.equal(app._meta.get(clip.id).muted, false, 'Old projects default to unmuted');

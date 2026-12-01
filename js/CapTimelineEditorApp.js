@@ -19,6 +19,8 @@ import { selectedClipProject } from './editor/SelectedClipProject.js';
  */
 
 import "./components/TabButton.js";
+import {adjustT} from "./components/ClipAdjustments.js";
+import {normalizeClipAdjustments} from "./editor/ClipAdjustments.js";
 import { referenceTimeline, referenceTimelineControls, sliceReferenceTimeline } from './editor/ReferenceTimeline.js';
 import './components/PanelDivider.js';
 import { mergeReferenceProject } from './editor/MergeReferenceProject.js';
@@ -4059,9 +4061,11 @@ export class CapTimelineEditorApp {
             <aside class="cat-te-sidebar">
               <div class="cat-te-panel-title cat-te-sidebar-tabs" role="tablist">
                 <cap-tab-button variant="tab" class="cat-te-sidebar-title" aria-selected="true">${T("project_settings_title")}</cap-tab-button>
+                <cap-tab-button variant="tab" class="cat-te-clip-adjust-tab" aria-selected="false" hidden>${adjustT("adjust")}</cap-tab-button>
                 <cap-tab-button variant="tab" class="cat-te-project-videos-tab" aria-selected="false">${T("project_videos_title")}</cap-tab-button>
               </div>
               <cap-project-video-list hidden></cap-project-video-list>
+              <cap-clip-adjustments hidden></cap-clip-adjustments>
               <div class="cat-te-project-panel">
                 <div class="cat-te-project-body">
                   <div class="cat-te-project-name-row">
@@ -5196,6 +5200,22 @@ export class CapTimelineEditorApp {
         this.brandProjectBtn = el.querySelector(".cat-te-brand-project");
         this.sidebarTitle = el.querySelector(".cat-te-sidebar-title");
         this.projectVideosTab = el.querySelector('.cat-te-project-videos-tab');
+        this.clipAdjustTab = el.querySelector('.cat-te-clip-adjust-tab');
+        this.clipAdjustPanel = el.querySelector('cap-clip-adjustments');
+        this.clipAdjustTab.addEventListener('click', () => {
+            this._projectVideosActive = false;
+            this._clipAdjustActive = true;
+            this._syncSidebarMode(!!this._selClip);
+        });
+        this.clipAdjustPanel.addEventListener('adjustmentchange', ({detail}) => {
+            const clip = this._selClip;
+            if (!clip || clip.id !== detail.clipId || clip.track.locked) return;
+            if (detail.begin) this._recordUndo();
+            this._ensureClipMeta(clip).colorAdjustments = Object.keys(detail.state).length ? detail.state : null;
+            this._programFrameKey = null;
+            this._scheduleProgramPreview();
+            this._saveToWidgets();
+        });
         this.projectVideosPanel = el.querySelector('cap-project-video-list');
         this.sidebarTitle.addEventListener('click', () => this._selectProjectVideos(false));
         this.projectVideosTab.addEventListener('click', () => this._selectProjectVideos(true));
@@ -5203,8 +5223,11 @@ export class CapTimelineEditorApp {
             if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
             event.preventDefault();
             event.stopPropagation();
-            this._selectProjectVideos(!this._projectVideosActive);
-            (this._projectVideosActive ? this.projectVideosTab : this.sidebarTitle).focus();
+            const tabs = [this.sidebarTitle, this.clipAdjustTab, this.projectVideosTab].filter(tab => !tab.hidden);
+            const index = tabs.indexOf(event.target.closest('cap-tab-button'));
+            const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+            next.click();
+            next.focus();
         });
         this.projectPanel = el.querySelector(".cat-te-project-panel");
         this.clipPanel = el.querySelector(".cat-te-clip-panel");
@@ -8318,6 +8341,7 @@ export class CapTimelineEditorApp {
     }
 
     _selectProjectVideos(active) {
+        this._clipAdjustActive = false;
         if (this._mediaPreviewDocked) this._closeMediaPreview();
         this._projectVideosActive = active;
         this._syncSidebarMode(!!this._selClip);
@@ -11705,6 +11729,7 @@ export class CapTimelineEditorApp {
             layers.push({
                 kind: "generated",
                 clip: hostClip,
+                meta: this._meta.get(st.clipId),
                 transform: gen,
                 playbackRate: normalizePlaybackRate(gen.playback_rate),
                 file: gen.file,
@@ -16472,6 +16497,7 @@ export class CapTimelineEditorApp {
                 ...defaultImageMeta(trackIdx),
                 clipType: isMediaTrackType(track.type) ? "media" : "image",
                 mediaKind: isMediaTrackType(track.type) ? "media" : "clip",
+                ...(c.color_adjustments ? {colorAdjustments: normalizeClipAdjustments(c.color_adjustments)} : {}),
                 opacity: Math.max(0, Math.min(1, Number(c.opacity ?? 1))),
                 mediaFlipHorizontal: c.flip_horizontal === true,
                 mediaScale: Math.max(1, Math.min(300, Number(c.media_scale ?? 100))),
@@ -19759,6 +19785,11 @@ export class CapTimelineEditorApp {
         let drew = false;
         let pending = false;
         const filters = layers.filter(layer => layer.kind === 'filter');
+        const graded = (media, layer) => {
+            const state = layer.meta?.colorAdjustments;
+            if (!state || state.enabled === false) return media;
+            return this._getPortraitFilterRenderer().adjustedMedia(media,state,Math.round(t*this.getFps()));
+        };
 
         for (const layer of layers) {
             if (layer.kind === 'filter') {
@@ -19824,7 +19855,7 @@ export class CapTimelineEditorApp {
                     ctx.scale(-1, 1);
                 }
                 if (layer.mediaTrack) ctx.globalAlpha *= Math.max(0, Math.min(1, Number(layer.meta.opacity ?? 1)));
-                if (this._previewVideoCanDraw(entry) && drawLayer(ctx, entry.el, cw, ch)) {
+                if (this._previewVideoCanDraw(entry) && drawLayer(ctx, graded(entry.el,layer), cw, ch)) {
                     entry._hasDrawn = true;
                     drew = true;
                 } else {
@@ -19849,7 +19880,7 @@ export class CapTimelineEditorApp {
                     ctx.scale(-1, 1);
                 }
                 if (layer.mediaTrack) ctx.globalAlpha *= Math.max(0, Math.min(1, Number(layer.meta.opacity ?? 1)));
-                if (drawLayer(ctx, startEntry.el, cw, ch)) drew = true;
+                if (drawLayer(ctx, graded(startEntry.el,layer), cw, ch)) drew = true;
                 else pending = true;
                 ctx.restore();
             } else {
@@ -21141,6 +21172,16 @@ export class CapTimelineEditorApp {
     }
 
     _syncSidebarMode(hasClip) {
+        const selectedType = this._selClip?.track.type;
+        const count = this._timeline?.getSelectedClips().length || 0;
+        const canAdjust = hasClip && count <= 1 && !this._mediaPreviewDocked && !this._storyboardMode
+            && (isDirectorTrackType(selectedType) || isMediaTrackType(selectedType));
+        if (!canAdjust) this._clipAdjustActive = false;
+        const showAdjust = canAdjust && !!this._clipAdjustActive;
+        this.clipAdjustTab.hidden = !canAdjust;
+        this.clipAdjustTab.setAttribute('aria-selected',String(showAdjust));
+        this.clipAdjustPanel.hidden = !showAdjust;
+        if (showAdjust) this.clipAdjustPanel.showClip(this._selClip,this._ensureClipMeta(this._selClip).colorAdjustments);
         if (this._mediaPreviewDocked) {
             this.projectPanel.hidden = this.clipPanel.hidden = this.multiSelectionPanel.hidden = true;
             if (this.projectVideosPanel) this.projectVideosPanel.hidden = true;
@@ -21155,7 +21196,7 @@ export class CapTimelineEditorApp {
             this.projectVideosPanel.hidden = !showVideos;
             if (!showVideos) this.projectVideosPanel.stop();
         }
-        this.sidebarTitle?.setAttribute('aria-selected', String(!showVideos));
+        this.sidebarTitle?.setAttribute('aria-selected', String(!showVideos && !showAdjust));
         this.projectVideosTab?.setAttribute('aria-selected', String(showVideos));
         if (showVideos) {
             this.projectPanel.hidden = this.clipPanel.hidden = this.multiSelectionPanel.hidden = true;
@@ -21170,7 +21211,6 @@ export class CapTimelineEditorApp {
             this.multiSelectionPanel.hidden = true;
             return;
         }
-        const count = this._timeline?.getSelectedClips().length || 0;
         const multiple = hasClip && count > 1;
         if (this.multiSelectionPanel) {
             this.multiSelectionPanel.hidden = !multiple;
@@ -21179,7 +21219,7 @@ export class CapTimelineEditorApp {
         if (this.sidebarTitle) this.sidebarTitle.textContent = hasClip ? T("clip_settings_title") : T("project_settings_title");
         if (this.projectPanel) this.projectPanel.hidden = !!hasClip;
         if (this.clipPanel) {
-            this.clipPanel.hidden = !hasClip || multiple;
+            this.clipPanel.hidden = !hasClip || multiple || showAdjust;
             this.clipPanel.inert = multiple;
         }
         if (hasClip) {
@@ -22583,6 +22623,9 @@ export class CapTimelineEditorApp {
                     volume: normalizeClipVolume(m.volume),
                 };
                 if (Object.keys(source).length) row.source = source;
+                if (m.colorAdjustments && (isMediaTrackType(track.type) || isDirectorTrackType(track.type))) {
+                    row.color_adjustments = structuredClone(m.colorAdjustments);
+                }
                 if (isMediaTrackType(track.type)) row.opacity = Math.max(0, Math.min(1, Number(m.opacity ?? 1)));
                 if (isMediaTrackType(track.type)) {
                     row.flip_horizontal = m.mediaFlipHorizontal === true;

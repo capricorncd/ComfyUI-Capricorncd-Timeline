@@ -21,6 +21,7 @@ from PIL import Image, ImageFilter
 from .audio_envelope import normalize_volume_points, volume_points_filter
 from .media_speed import playback_rate, audio_speed_filter
 from .portrait_filters import collect_filters, write_lut
+from .clip_adjustments import active_adjustments, adjustment_filters
 from .compose_stream_copy import stream_copy_plan, copy_segments
 from .cap_i18n import get_last_known_lang, t as _t
 from .cap_compose_clip_videos import _probe_has_audio, _run_ffmpeg
@@ -160,6 +161,7 @@ def _collect_plan(
                 start_sec = _ms(clip.get("start_ms")) / 1000.0
                 clip_duration = max(1, _ms(clip.get("duration_ms"), 1)) / 1000.0
                 enabled_flags = _as_list(clip.get("media_enabled"))
+                adjustments = active_adjustments(clip["color_adjustments"]) if clip.get("color_adjustments") else {}
                 media_rows = []
                 for media_index, media_id in enumerate(_as_list(clip.get("media_ids"))):
                     if media_index < len(enabled_flags) and enabled_flags[media_index] is False:
@@ -183,6 +185,7 @@ def _collect_plan(
                         "path": path,
                         "kind": kind,
                         "layer": "media",
+                        "color_adjustments": adjustments,
                         "playback_rate": playback_rate(clip.get("playback_rate")) if kind == "video" else 1.0,
                         "opacity": max(0.0, min(1.0, float(clip.get("opacity", 1.0)))),
                         "flip_horizontal": clip.get("flip_horizontal") is True,
@@ -212,6 +215,7 @@ def _collect_plan(
                 start_sec = _ms(clip.get("start_ms")) / 1000.0
                 clip_duration = max(1, _ms(clip.get("duration_ms"), 1)) / 1000.0
                 # Saved rows follow subtrack order, top first; paint bottom first.
+                adjustments = active_adjustments(clip["color_adjustments"]) if clip.get("color_adjustments") else {}
                 for gen in reversed(_as_list(clip.get("generated_videos"))):
                     if not isinstance(gen, dict) or gen.get("enabled", True) is False:
                         continue
@@ -237,6 +241,7 @@ def _collect_plan(
                         "path": path,
                         "kind": "video",
                         "layer": "director",
+                        "color_adjustments": adjustments,
                         "playback_rate": rate,
                         "flip_horizontal": gen.get("flip_horizontal") is True,
                         "scale": max(1.0, min(300.0, float(gen.get("media_scale", 100)))) / 100,
@@ -784,6 +789,9 @@ def compose_timeline_project(
 
     subtitle_paths: list[str] = []
     lut_paths: list[str] = []
+    adjustment_paths = {}
+    adjustment_dir = (tempfile.TemporaryDirectory(prefix="cap_clip_grades_")
+                      if export_video and any(seg.get("color_adjustments") for seg in video_segs) else None)
     filters: list[str] = []
     wm_cleanup_path = None
     if export_video:
@@ -816,8 +824,11 @@ def compose_timeline_project(
                 f"fps={fps},trim=start_frame={source_frame}:end_frame={source_frame + round(count * rate)},"
                 f"{speed_filter}"
                 f"settb=expr=1/{fps},setpts=N+{start_frame},"
-                + ("hflip," if seg.get("flip_horizontal") else "")
             )
+            if seg.get("color_adjustments"):
+                timing_filter += adjustment_filters(seg["color_adjustments"], start_frame, adjustment_dir.name, adjustment_paths)
+            if seg.get("flip_horizontal"):
+                timing_filter += "hflip,"
             if (seg.get("layer") == "media" or seg.get("kind") == "image"
                     or seg.get("scale", 1) != 1 or seg.get("offset_x", 0) != 0 or seg.get("offset_y", 0) != 0):
                 scaled_width = max(1, round(width * seg.get("scale", 1)))
@@ -1002,6 +1013,8 @@ def compose_timeline_project(
             os.unlink(filter_path)
         if wm_cleanup_path and os.path.exists(wm_cleanup_path):
             os.unlink(wm_cleanup_path)
+        if adjustment_dir:
+            adjustment_dir.cleanup()
         for path in subtitle_paths + lut_paths:
             if os.path.exists(path):
                 os.unlink(path)

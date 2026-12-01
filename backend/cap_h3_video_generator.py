@@ -30,7 +30,7 @@ from .cap_h3_face_refine import FACE_NODES, validate_face_config
 from .cap_h3_prompt_generator import generate_h3_prompts
 from .cap_h3_interpolation import validate_interpolation_config
 from .h3_sampling import sampling_strategy
-from .cap_h3_drafts import DRAFT_ROOT, save_draft, finish_draft, restore_draft, load_draft_latent, latest_draft
+from .cap_h3_drafts import DRAFT_ROOT, save_draft, finish_draft, restore_draft, load_draft_latent, latest_draft, latest_draft_for_clip
 
 
 REFINE_SIGMAS = "0.9035, 0.8000, 0.6316, 0.3158, 0.0000"
@@ -364,14 +364,28 @@ class CAP_H3VideoGenerator:
         for name in required:
             _node_class(name)
         earlier = []
+        previous_preview_manifests = {}
         warnings = []
         for index, row in enumerate(data["clips"]):
             previous = _context_source(row, earlier)
+            previous_preview = None
+            if stage == "normal" and index not in previews and previous:
+                previous_video = _prev_clip_output_video_path(json.dumps(data), index, row.get("previous_output_video", ""))
+                if not previous_video:
+                    previous_media = _previous_reference_media(data, index)
+                    if not previous_media["videos"]:
+                        previous_row = next((p for p in reversed(data.get("composition_clips", [])) if _clip_id(p) == previous), None)
+                        previous_preview = latest_draft_for_clip(previous, previous_row)
+                        if previous_preview is not None:
+                            previous_preview_manifests[index] = previous_preview
             if stage != "refine" and index not in previews and previous and not any(_clip_id(p) == previous and p.get("save_latent") for p in earlier):
                 if not _prev_clip_output_video_path(json.dumps(data), index, row.get("previous_output_video", "")):
                     media = _previous_reference_media(data, index)
                     row["previous_reference_media"] = media
                     if media["videos"]:
+                        earlier.append(row)
+                        continue
+                    if previous_preview is not None:
                         earlier.append(row)
                         continue
                     if not media["audios"]:
@@ -462,6 +476,7 @@ class CAP_H3VideoGenerator:
             row["seed"] = seed
             previous = _context_source(row, data["clips"][:index])
             prior_paths = context_paths.get(previous) if stage == "normal" or (stage == "draft" and (segmented or chain_all_clips)) else None
+            prior_preview_manifest = previous_preview_manifests.get(index) if not prior_paths or not any(prior_paths) else None
             if previous and (stage == "normal" or (stage == "draft" and (segmented or chain_all_clips))):
                 for prior in reversed(data["clips"][:index]):
                     if _clip_id(prior) == previous and prior.get("output_video"):
@@ -476,12 +491,14 @@ class CAP_H3VideoGenerator:
                 clip_index, clip_stage = 0, "refine"
                 clip_low_width, clip_low_height = clip_manifest["width"], clip_manifest["height"]
                 prior_paths = None
+                prior_preview_manifest = None
             saved, contexts, composed_prompt = self._generate_clip(
                 model, base_model, clip, vae, audio_vae, clip_data, clip_index, width, height, clip_low_width, clip_low_height,
                 fps, steps, row.get("clip_role") == "first_last", second_sampling or clip_stage == "refine", upscaler_model, refine_sigmas,
                 audio_refine, audio_refine_steps, attention, prior_paths,
                 run_token, dict(records), extra_pnginfo,
-                f"{display_id}::h3:{run_token}_{index}" if sampling_preview else None, preview_tiny_vae, progress, generate_audio, face_refine_config, interpolation, audio_refine_config, clip_stage, clip_manifest, ref_image_size, sampling)
+                f"{display_id}::h3:{run_token}_{index}" if sampling_preview else None, preview_tiny_vae, progress, generate_audio, face_refine_config, interpolation, audio_refine_config, clip_stage, clip_manifest, ref_image_size, sampling,
+                prior_preview_manifest=prior_preview_manifest)
             filename = saved["result"][0]
             row["output_video"] = filename
             for owner in data["clips"]:
@@ -551,7 +568,7 @@ class CAP_H3VideoGenerator:
     def _generate_clip(self, model, base_model, clip, vae, audio_vae, data, index, width, height, low_width, low_height,
                        fps, steps, strict_keyframes, second_sampling, upscaler_model, refine_sigmas,
                        audio_refine, audio_refine_steps, attention, prior_paths,
-                       run_token, records, extra_pnginfo, preview_id=None, preview_tiny_vae="none", progress=None, generate_audio=True, face_refine_config=None, interpolation=None, audio_refine_config=None, stage="normal", draft_manifest=None, ref_image_size="match", sampling=None):
+                       run_token, records, extra_pnginfo, preview_id=None, preview_tiny_vae="none", progress=None, generate_audio=True, face_refine_config=None, interpolation=None, audio_refine_config=None, stage="normal", draft_manifest=None, ref_image_size="match", sampling=None, prior_preview_manifest=None):
         if sampling is None:
             sampling = sampling_strategy(None, steps, refine_sigmas)
         if progress:
@@ -559,10 +576,12 @@ class CAP_H3VideoGenerator:
         row = data["clips"][index]
         cid, seed = _clip_id(row), row["seed"]
         low_context = high_context = None
-        if prior_paths:
+        if prior_paths and prior_paths[0]:
             low_context, = _call("MiniMaxH3MotionContextLoadLatent", records, latent_path=prior_paths[0], clip_index=0)
-            if second_sampling:
+            if second_sampling and prior_paths[1]:
                 high_context, = _call("MiniMaxH3MotionContextLoadLatent", records, latent_path=prior_paths[1], clip_index=0)
+        elif prior_preview_manifest is not None:
+            low_context = load_draft_latent(prior_preview_manifest)
         prepared = CAP_MiniMaxH3ReferenceToVideo().execute(
             clip, vae, audio_vae, low_width, low_height, ref_image_size,
             json.dumps(data, ensure_ascii=False), index, context_latent=low_context, strict_keyframes=strict_keyframes)

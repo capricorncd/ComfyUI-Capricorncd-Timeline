@@ -82,6 +82,7 @@ class GeneratorTests(unittest.TestCase):
         scope["generate_h3_prompts"] = Mock()
         self.scope = load_definitions("cap_h3_video_generator.py", scope)
         scope["_node_class"] = lambda name: object
+        scope["latest_draft_for_clip"] = Mock(return_value=None)
 
         def call(name, records, **kw):
             owner.calls.append((name, kw))
@@ -1039,10 +1040,10 @@ class GeneratorTests(unittest.TestCase):
 
     def test_second_clip_failure_leaves_first_preview_without_composing(self):
         generate = self.node._generate_clip
-        def fail_second(*args):
+        def fail_second(*args, **kwargs):
             if args[6] == 1:
                 raise RuntimeError("sampling interrupted")
-            return generate(*args)
+            return generate(*args, **kwargs)
         self.node._generate_clip = fail_second
         with self.assertRaisesRegex(RuntimeError, "sampling interrupted"):
             self.run_node([{"id": "a", "start_ms": 0, "end_ms": 5000}, {"id": "b", "start_ms": 5000, "end_ms": 10000}])

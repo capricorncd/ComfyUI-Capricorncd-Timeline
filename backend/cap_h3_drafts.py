@@ -120,3 +120,23 @@ def latest_draft(data, row):
         except (ValueError, OSError, KeyError, IndexError):
             continue
     return None
+
+
+def latest_draft_for_clip(clip_id, row=None):
+    disabled = {str(version.get("id")) for version in (row or {}).get("h3_drafts", [])
+                if version.get("enabled") is False}
+    root = Path(folder_paths.get_output_directory()) / DRAFT_ROOT
+    try:
+        candidates = sorted((path for path in root.iterdir()
+                             if path.is_dir() and path.name not in disabled and (path / "version.json").is_file()),
+                            key=lambda path: (path / "version.json").stat().st_mtime_ns, reverse=True)
+    except (FileNotFoundError, OSError):
+        return None
+    for path in candidates:
+        try:
+            manifest = read_draft(path.name)
+        except (ValueError, OSError, KeyError):
+            continue
+        if manifest.get("clip_id") == str(clip_id) and manifest.get("layout", {}).get("samples", {}).get("count", 0):
+            return manifest
+    return None

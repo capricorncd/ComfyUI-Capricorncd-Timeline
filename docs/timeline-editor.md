@@ -38,6 +38,7 @@ Open the editor from the node launcher (fullscreen shell). Edits sync back into 
 - Audio-track clips: double-click the volume line to add a point, drag to adjust gain (default 100%, range 0–500%), and select a point then press Delete to remove it. A horizontal guide snaps to other point levels in the clip. Linear interpolation replaces the old fade handles; legacy fades become points on import. The curve multiplies clip volume for playback, Agent audio, mixing and export. Edits support undo; trimming and splitting preserve source-relative point positions.
 - Select any non-subtitle Clip to set **Clip volume** from 0–500%; stored as `volume` (`1.0` = 100%) and applied to editor playback, Agent audio mixes, `clips_audio`, and Compose Video
 - Audio-track clips and single-video media clips support **Playback speed** from 0.25–4× (default 1×). The start and source trim remain fixed; duration changes unless it would overlap another clip. Waveforms, volume points, preview and export follow the speed; audio pitch changes with speed. Optional project field `playback_rate` defaults to 1; `source` remains in original-media time. Director clips and still images do not expose this setting.
+- Media-track video clips can be reversed from the Clip context menu (**Reverse Video / Cancel Reverse**). This non-destructive setting affects timeline preview and Compose Video export, leaves the source file unchanged, and does not reverse the source audio. Optional project field `reverse_video` defaults to `false`.
 - When a director Clip uses generated-video preview, all enabled, unmuted generated-video audio mixes with detached audio, regardless of visual stacking order. The generated-video editor uses the same rule. Mute or disable other entries to hear only one.
 - Linking a new generated video disables that Clip's older versions and mutes its detached audio in the trim editor; batch links enable only the newest entry. Save Latent context splice segments are rebuilt separately, retaining required neighboring footage and muting detached audio from replaced splice segments only. Files are not deleted, and entries can be manually re-enabled. Independent audio tracks on the main timeline are unchanged.
 - Package clips and material insert at the playhead
@@ -70,6 +71,7 @@ Open the editor from the node launcher (fullscreen shell). Edits sync back into 
 - Director Clips offer **Clear Linked Videos**: after confirmation, remove all video links from that Clip only (including disabled links), without deleting files or changing timing. Ctrl+Z restores the links; locked tracks cannot use this action.
 - When the clip is in **generated-video preview** mode: **Mute / Unmute** for the active generated video
 - Media-video **Mute / Unmute** applies immediately during timeline playback, is saved for export, and supports undo. Muted video Clips show a speaker-off indicator in the lower-right corner.
+- Media-video **Reverse Video / Cancel Reverse** reverses or restores the video picture; the source audio keeps its original direction.
 - Copy / Paste; **Delete** shown in red
 
 ### AI optimize prompt
@@ -308,6 +310,7 @@ Times are milliseconds snapped to the project `fps` frame grid: `start_ms` / `du
 | `generated_videos` | Optional bound MP4s: `{ id, file, enabled, muted, note }` (`file` relative to `output/`) |
 | `preview_mode` | Optional; `"generated"` for generated-video preview |
 | `has_audio` / `muted` | Optional for video sources with audio |
+| `reverse_video` | Optional; `true` reverses video sources on media tracks in preview and export; default `false`. Source audio is unchanged |
 | `volume` | Clip audio gain from `0.0` to `2.0`; default `1.0` |
 
 #### Audio clip (`type: "audio"`)

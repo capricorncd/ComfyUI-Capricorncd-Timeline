@@ -16,6 +16,6 @@ export function applyContinuationSettings(tracks) {
 
 export function migrateContinuationSettings(tracks) {
     return tracks.map(track => ({ ...track, clips: (track.clips || []).map(clip => ({
-        ...clip, reference_previous: clip.reference_previous === true,
+        ...clip, reference_previous: clip.reference_previous ?? (Number(clip.h3_motion_context_length) > 0),
     })) }));
 }

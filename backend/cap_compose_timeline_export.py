@@ -187,6 +187,7 @@ def _collect_plan(
                         "layer": "media",
                         "color_adjustments": adjustments,
                         "playback_rate": playback_rate(clip.get("playback_rate")) if kind == "video" else 1.0,
+                        "reverse_video": kind == "video" and clip.get("reverse_video") is True,
                         "opacity": max(0.0, min(1.0, float(clip.get("opacity", 1.0)))),
                         "flip_horizontal": clip.get("flip_horizontal") is True,
                         "scale": max(1.0, min(300.0, float(clip.get("media_scale", 100)))) / 100,
@@ -822,6 +823,7 @@ def compose_timeline_project(
                             f"tpad=stop_mode=clone:stop_duration={1 / fps:.9f},trim=end_frame={count},") if rate != 1 else ""
             timing_filter = (
                 f"fps={fps},trim=start_frame={source_frame}:end_frame={source_frame + round(count * rate)},"
+                f"{'reverse,' if seg.get('reverse_video') else ''}"
                 f"{speed_filter}"
                 f"settb=expr=1/{fps},setpts=N+{start_frame},"
             )

@@ -23,6 +23,7 @@ import { referenceTimeline, referenceTimelineControls, sliceReferenceTimeline } 
 import './components/PanelDivider.js';
 import { mergeReferenceProject } from './editor/MergeReferenceProject.js';
 import "./components/ProjectVideoList.js";
+import "./components/PresetLibrary.js";
 import "./components/PromptHistoryActions.js";
 import { videoPromptUpdates } from './editor/VideoPromptRestore.js';
 import "./components/Slider.js";
@@ -101,6 +102,18 @@ const MIN_GEN_EDIT_PREVIEW_H = 120;
 const DEFAULT_GEN_EDIT_PREVIEW_H = 280;
 const MIN_GEN_EDIT_TL_H = 160;
 const STORAGE_MEDIA_LIST_VIEW = "cat-te-media-list-view";
+const FILTER_FAVORITE_PREFIX = "capricorncd.timeline.favorite_filter.";
+const TEXT_FAVORITE_PREFIX = "capricorncd.timeline.favorite_text_style.";
+const TEXT_STYLE_PRESETS = {
+    plain: {},
+    outline: { bold: true, strokeEnabled: true, strokeWidth: 7, strokeColor: "#17191f" },
+    gold: { color: "#ffd44f", bold: true, strokeEnabled: true, strokeWidth: 5, strokeColor: "#582e10" },
+    cinema: { fontFamily: "Georgia", color: "#f1dfba", letterSpacing: 6, shadowEnabled: true },
+    headline: { fontSize: 60, bold: true, italic: true, shadowEnabled: true, shadowColor: "#d64349", shadowBlur: 0, shadowOffsetX: 4, shadowOffsetY: 4 },
+    neon: { color: "#adffff", bold: true, shadowEnabled: true, shadowColor: "#00bace", shadowBlur: 12, shadowOffsetX: 0, shadowOffsetY: 0 },
+    rose: { color: "#ffc4d9", italic: true, strokeEnabled: true, strokeColor: "#693c62", strokeWidth: 4 },
+    typewriter: { fontFamily: "Courier New", color: "#c9deb9", letterSpacing: 3 },
+};
 /** Per-node timeline viewport (scroll) when project settings lack it. */
 const STORAGE_AI_PROMPT_MODEL = "cat-te-ai-prompt-model";
 const STORAGE_AI_PROMPT_LANG = "cat-te-ai-prompt-lang";
@@ -4017,7 +4030,7 @@ export class CapTimelineEditorApp {
           <div class="cat-te-main">
             <aside class="cat-te-media">
               <div class="cat-te-library-tabs" role="tablist" aria-label="${T("media_title")}">
-                ${['media','text','effects','filters','adjust'].map(id=>`<cap-tab-button variant="tab" class="cat-te-library-tab" data-library-tab="${id}" aria-selected="${id==='media'}">${T('library_'+id)}</cap-tab-button>`).join('')}
+                ${['media','text','effects','filters'].map(id=>`<cap-tab-button variant="tab" class="cat-te-library-tab" data-library-tab="${id}" aria-selected="${id==='media'}">${T('library_'+id)}</cap-tab-button>`).join('')}
               </div>
               <div class="cat-te-media-browser">
                 <div class="cat-te-media-tabs" role="tablist" aria-orientation="vertical" aria-label="${T("library_media")}">
@@ -14409,6 +14422,81 @@ export class CapTimelineEditorApp {
         }
     }
 
+    _renderPresetLibrary(category) {
+        const filters = category === 'filters';
+        const library = document.createElement('cap-preset-library');
+        const favoritePrefix = filters ? FILTER_FAVORITE_PREFIX : TEXT_FAVORITE_PREFIX;
+        if (filters) {
+            void this._loadFilterCatalog();
+            const sync = document.createElement('cap-button');
+            sync.slot = 'tools';
+            sync.textContent = T('filter_import_local');
+            sync.disabled = this._filterCatalogBusy;
+            sync.addEventListener('click', () => {
+                sync.disabled = true;
+                void this._loadFilterCatalog(true);
+            });
+            library.append(sync);
+            if (this._filterCatalogMessage) {
+                const status = document.createElement('cap-status-message');
+                status.slot = 'status';
+                status.textContent = this._filterCatalogMessage;
+                library.append(status);
+            }
+            library.addEventListener('preset-preview', ({detail: {id, active}}) => {
+                if (!active && this._portraitFilterPreview?.preset !== id) return;
+                this._portraitFilterPreview = active ? {preset: id, strength: 0.7} : null;
+                this._programFrameKey = null;
+                this._scheduleProgramPreview();
+            });
+        }
+        const ids = filters ? this._filterPresetIds() : Object.keys(TEXT_STYLE_PRESETS);
+        const rows = ids.map(id => {
+            let thumbnail;
+            if (filters) {
+                thumbnail = document.createElement('img');
+                thumbnail.loading = 'lazy';
+                thumbnail.alt = '';
+                thumbnail.src = filterAssetURL(id, 'webp');
+            } else {
+                thumbnail = document.createElement('canvas');
+                thumbnail.width = thumbnail.height = 192;
+                this._paintSubtitle(thumbnail.getContext('2d'), 192, 192, {
+                    ...defaultSubtitleMeta(), ...TEXT_STYLE_PRESETS[id], text: T('text_style_sample'), vAlign: 'middle', offsetY: 0,
+                }, 160);
+            }
+            return {id, name: filters ? this._filterName(id) : T('text_style_' + id), thumbnail,
+                favorite: localStorage.getItem(favoritePrefix + id) === '1'};
+        });
+        this._presetFavoritesOnly ??= {};
+        library.setPresets(rows, {
+            favoritesOnly: !!this._presetFavoritesOnly[category], filterLabel: T('preset_favorites'),
+            favoriteLabel: T(filters ? 'filter_favorite' : 'text_style_favorite'),
+            addLabel: T(filters ? 'filter_add_hint' : 'insert_subtitle_clip_menu'), emptyLabel: T('preset_favorites_empty'),
+        });
+        library.addEventListener('preset-filter', ({detail}) => {
+            this._presetFavoritesOnly[category] = detail;
+            if (filters && this._portraitFilterPreview) {
+                this._portraitFilterPreview = null;
+                this._programFrameKey = null;
+                this._scheduleProgramPreview();
+            }
+        });
+        library.addEventListener('preset-favorite', ({detail: {id, selected}}) => {
+            if (selected) localStorage.setItem(favoritePrefix + id, '1');
+            else localStorage.removeItem(favoritePrefix + id);
+        });
+        library.addEventListener('preset-add', ({detail: id}) => {
+            if (filters) {
+                this._portraitFilterPreview = null;
+                this._insertPortraitFilter(id);
+            } else {
+                this._insertSubtitleAtTime(this._timeline?.currentTime ?? 0, null, TEXT_STYLE_PRESETS[id]);
+            }
+        });
+        this.mediaGrid.append(library);
+    }
+
     _availableFilterTrack(start, duration) {
         const fits = track => track?.type === 'filter' && !track.locked && track.visible && this._trackHasRoom(track, start, duration);
         const selected = this._selClip?.track;
@@ -14481,6 +14569,7 @@ export class CapTimelineEditorApp {
             this._scheduleProgramPreview();
         }
         const category=this._assetLibraryTab || 'media';
+        this.mediaGrid.classList.toggle('cat-te-preset-library', category === 'filters' || category === 'text');
         this._overlay?.querySelectorAll('.cat-te-library-tab').forEach(tab=>{
             const active=tab.dataset.libraryTab===category;
             tab.setAttribute('aria-selected',String(active));tab.tabIndex=active ? 0 : -1;
@@ -14494,25 +14583,8 @@ export class CapTimelineEditorApp {
         if(footer)footer.hidden=!mediaActive;
         if(!mediaActive){
             this._closeMediaFilterPanel();this.mediaGrid.replaceChildren();
-            if(category==='text'){
-                const add=document.createElement('cap-button');add.textContent=T('insert_subtitle_clip_menu');
-                add.addEventListener('click',()=>this._insertSubtitleAtTime(this._timeline?.currentTime ?? 0));this.mediaGrid.append(add);
-            }else if(category==='filters'){
-                for(const preset of FILTER_PRESETS){
-                    const add=document.createElement('cap-button');add.textContent=T('filter_'+preset);
-                    add.title=T('filter_add_hint');
-                    const preview = active => {
-                        this._portraitFilterPreview = active ? { preset, strength: 0.7 } : null;
-                        this._programFrameKey = null;
-                        this._scheduleProgramPreview();
-                    };
-                    add.addEventListener('pointerenter',()=>preview(true));
-                    add.addEventListener('pointerleave',()=>preview(false));
-                    add.addEventListener('focus',()=>preview(true));
-                    add.addEventListener('blur',()=>preview(false));
-                    add.addEventListener('click',()=>{ preview(false); this._insertPortraitFilter(preset); });
-                    this.mediaGrid.append(add);
-                }
+            if(category==='text' || category==='filters'){
+                this._renderPresetLibrary(category);
             }else{
                 const empty=document.createElement('div');empty.className='cat-te-media-empty';
                 empty.textContent=T('library_category_empty');this.mediaGrid.append(empty);
@@ -15018,11 +15090,20 @@ export class CapTimelineEditorApp {
         this._scheduleProgramPreview();
     }
 
-    _insertSubtitleAtTime(atSec, preferredTrack = null) {
+    _insertSubtitleAtTime(atSec, preferredTrack = null, preset = null) {
         if (!this._timeline) return;
+        const dur = Math.min(2, this._timeline.duration / 4) || 1;
+        const style = preset && { ...pickSubtitleStyle(defaultSubtitleMeta()), ...preset };
         let track = preferredTrack && isSubtitleTrackType(preferredTrack.type) ? preferredTrack : null;
         if (track?.locked) track = null;
-        if (!track) {
+        if (style) {
+            // Subtitle style belongs to the track. Reuse a matching track or style an empty one.
+            const available = this._allTextTracks().filter(t => t.visible !== false && this._trackHasRoom(t, atSec, dur));
+            track = available.find(t => {
+                const current = this._trackInfo.get(t.id)?.subtitleStyle;
+                return current && SUBTITLE_STYLE_KEYS.every(key => current[key] === style[key]);
+            }) || available.find(t => !t.clips.length);
+        } else if (!track) {
             track = this._allTextTracks().find((t) => !t.locked && this._trackHasRoom(t, atSec, 0.05));
         }
         this._recordUndo();
@@ -15030,7 +15111,7 @@ export class CapTimelineEditorApp {
             track = this._addUserTrack("text");
         }
         if (!track || track.locked) return;
-        const dur = Math.min(2, this._timeline.duration / 4) || 1;
+        if (style) this._trackInfo.get(track.id).subtitleStyle = style;
         const text = T("subtitle_default_text");
         const clip = this._timeline.addClip(track.id, {
             name: text,
@@ -15047,6 +15128,7 @@ export class CapTimelineEditorApp {
         this._timeline.setCurrentTime(atSec);
         this._decorateClip(clip);
         this._refreshTimelineDuration();
+        this._saveToWidgets();
         this._scheduleProgramPreview();
     }
 

@@ -115,6 +115,10 @@ Use `variant="tab-button"` for tabs with the shared rounded button border and ba
 
 Run `node tests/test_dialog_buttons.mjs` for migration coverage, and open `tests/dialog_buttons.browser.html` for actual dialog markup, focus, disabled actions, tab/toggle states, watermark targets, dynamic font/confirmation actions and long-label layout checks.
 
+Use `variant="thumbnail" shape="circle" size="small"` for compact icon actions over images. The button uses the theme blue with a white icon. Setting `aria-pressed="true"` fills a toggle's SVG icon.
+
+`<cap-preset-library>` displays text styles and filters in a thumbnail grid. Its Favorites toggle filters the current list. Each card has separate favorite and insert actions. The editor supplies the preview canvas or image, stores favorites by preset ID, and handles insertion into the timeline.
+
 ## Storyboards
 
 `js/editor/StoryboardPage.js` provides the storyboard page and right-side settings form. The timeline More menu switches between storyboard and playback mode in the existing program area. Clicking a `js/components/StoryboardCard.js` card selects its settings; adding and changing shots use the editor's save and undo paths. Cards use `cap-button size="content"` for an accessible, variable-height selection surface. Images fit the project aspect ratio without cropping.

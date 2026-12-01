@@ -19,6 +19,7 @@
     --cat-accent-soft: #b1f0e4;
     --cat-action: #126b63;
     --cat-action-hover: #15766d;
+    --cat-blue: #2563b8;
     --cat-selected: #21443e;
     --cat-amber: #e9b767;
     --cap-dialog-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.65);
@@ -1110,6 +1111,11 @@ body.cat-te-row-resize * {
 
 .cat-te-media-grid > :not(.cat-te-media-item) {
     grid-column: 1 / -1;
+}
+
+.cat-te-preset-library {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
 }
 
 .cat-te-media-empty {
@@ -2302,6 +2308,10 @@ body.cat-te-media-dnd-over-tl {
 .cat-te-subtitle-panel .cat-te-clip-setting-row:has(.cat-te-clip-slider-controls) > span:first-child,
 .cat-te-clip-opacity-panel .cat-te-clip-setting-row > span:first-child {
     flex-shrink: 0;
+}
+
+.cat-te-filter-panel {
+    padding-inline: 12px;
 }
 
 .cat-te-clip-volume-panel,
@@ -4107,7 +4117,7 @@ body.cat-te-media-dnd-over-tl {
     color-scheme: light;
 }
 [data-cat-accent="jade"] { --cat-tone: #147d73; --cat-tone-bright: #60dbcb; }
-[data-cat-accent="blue"] { --cat-tone: #2563b8; --cat-tone-bright: #82b9ff; }
+[data-cat-accent="blue"] { --cat-tone: var(--cat-blue); --cat-tone-bright: #82b9ff; }
 [data-cat-accent="violet"] { --cat-tone: #7952b8; --cat-tone-bright: #c6a3ff; }
 [data-cat-accent="amber"] { --cat-tone: #9b6014; --cat-tone-bright: #efbf70; }
 .cat-te-overlay .cat-te-header { background: var(--cat-surface); box-shadow: none; border-bottom: 1px solid var(--cat-border-soft); height: 58px; }

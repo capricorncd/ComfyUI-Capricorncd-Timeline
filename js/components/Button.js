@@ -36,6 +36,7 @@ export class Button extends HTMLElement {
                 :host([shape="circle"]) button { width: 34px; height: 34px; padding: 0; border-radius: 50%; }
                 :host([size="small"]) button { height: 22px; padding: 0 6px; font-size: calc(var(--cat-font-size, 1rem) * 0.785714); }
                 :host([size="small"][shape="square"]) button { width: 22px; padding: 0; }
+                :host([size="small"][shape="circle"]) button { width: 24px; height: 24px; padding: 0; }
                 :host([size="regular"]) button { height: 36px; padding: 0 14px; font-size: calc(var(--cat-font-size, 1rem) * 0.928571); }
                 :host([size="regular"][shape="square"]) button { width: 36px; padding: 0; }
                 :host([size="large"]) button { height: 44px; font-size: calc(var(--cat-font-size, 1rem) * 1.142857); }
@@ -81,6 +82,10 @@ export class Button extends HTMLElement {
                 :host([variant="primary"]) button:hover { background: var(--cat-action-hover, #1b9186); }
                 :host([variant="primary"][aria-pressed="true"]) button { background: #ff4466; }
                 :host([variant="primary"][aria-pressed="true"]) button:hover { background: #ff6680; }
+                :host([variant="thumbnail"]) button, :host([variant="thumbnail"]) button:hover {
+                    color: #fff; background: var(--cat-blue, #2563b8); border: 0;
+                }
+                :host([variant="thumbnail"][aria-pressed="true"]) ::slotted(svg) { fill: currentColor; }
                 :host([disabled]) button:disabled, :host([disabled]) button:disabled:hover {
                     opacity: 0.35; cursor: default; background: var(--cat-raised, rgba(255,255,255,0.06));
                     color: var(--cat-muted, #94a3b8); border-color: var(--cat-border-soft, #344950);

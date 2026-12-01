@@ -519,6 +519,7 @@ function defaultImageMeta(trackIndex = 0) {
         agent: "MiniMaxH3",
         agentCustom: "",
         items: [],
+        reverseVideo: false,
         generatedVideos: [],
         genEditAudios: [],
         previewMode: "media",
@@ -2104,6 +2105,7 @@ export class CapTimelineEditorApp {
         const r = anchor.getBoundingClientRect();
         const menu = this._buildCtxMenu(items, r.right + 4, r.top, { ignoreNextClick: false });
         if (!menu) return;
+        this._setTrackMenuHighlight(track);
         menu.dataset.trackTypeMenu = "1";
         menu.addEventListener("mouseenter", () => clearTimeout(this._trackTypeMenuHideTimer));
         menu.addEventListener("mouseleave", () => this._scheduleTrackTypeMenuHide());
@@ -10643,6 +10645,7 @@ export class CapTimelineEditorApp {
                 fn: () => this._deleteGenEditClips(track.clips),
             }], rect.right + 4, rect.top, { ignoreNextClick: false });
             if (!menu) return;
+            this._setTrackMenuHighlight(track);
             menu.dataset.trackTypeMenu = "1";
             menu.addEventListener("mouseenter", () => clearTimeout(this._trackTypeMenuHideTimer));
             menu.addEventListener("mouseleave", () => this._scheduleTrackTypeMenuHide());
@@ -16500,6 +16503,7 @@ export class CapTimelineEditorApp {
                 ...(c.color_adjustments ? {colorAdjustments: normalizeClipAdjustments(c.color_adjustments)} : {}),
                 opacity: Math.max(0, Math.min(1, Number(c.opacity ?? 1))),
                 mediaFlipHorizontal: c.flip_horizontal === true,
+                reverseVideo: c.reverse_video === true,
                 mediaScale: Math.max(1, Math.min(300, Number(c.media_scale ?? 100))),
                 mediaOffsetX: Math.max(-100, Math.min(100, Number(c.media_offset_x ?? 0))),
                 mediaOffsetY: Math.max(-100, Math.min(100, Number(c.media_offset_y ?? 0))),
@@ -18355,8 +18359,15 @@ export class CapTimelineEditorApp {
         let removed = false;
         const m = this._overlay?.querySelector(".cat-te-ctx-menu");
         if (m) { m.remove(); removed = true; }
+        this._setTrackMenuHighlight(null);
         if (this._fontPicker.close()) removed = true;
         return removed;
+    }
+
+    _setTrackMenuHighlight(track) {
+        this._trackMenuHighlightTrack?.el?.classList.remove("cat-te-track-menu-open");
+        this._trackMenuHighlightTrack = track || null;
+        this._trackMenuHighlightTrack?.el?.classList.add("cat-te-track-menu-open");
     }
 
     _buildCtxMenu(items, x, y, { ignoreNextClick = true } = {}) {
@@ -18448,6 +18459,9 @@ export class CapTimelineEditorApp {
             );
         } else if (isMedia) {
             editing.push({ label: T("convert_to_director_clip"), icon: "clapperboard", fn: () => this._convertMediaClipToDirector(clip) });
+            if (this._clipItems(m).some(item => item.kind === "video" && item.enabled !== false)) {
+                media.push({ label: T(m.reverseVideo ? "video_reverse_cancel" : "video_reverse"), icon: "history", fn: () => this._toggleMediaVideoReverse(clip) });
+            }
             if (clip.hasAudio) audio.push(
                 { icon: m.muted ? "volume" : "volumeOff", label: m.muted ? T("unmute_label") : T("mute_label"), fn: () => this._setMediaClipMuted(clip, !m.muted) },
                 { label: T(m.audioSeparated ? "menu_restore_audio" : "menu_separate_audio"), icon: m.audioSeparated ? "volume" : "audio", fn: () => m.audioSeparated ? this._restoreClipAudio(clip) : void this._separateClipAudio(clip) },
@@ -18507,6 +18521,17 @@ export class CapTimelineEditorApp {
             items.push(...group);
         }
         this._buildCtxMenu(items, e.clientX, e.clientY);
+    }
+
+    _toggleMediaVideoReverse(clip) {
+        if (!clip || !isMediaTrackType(clip.track?.type)) return;
+        const meta = this._ensureClipMeta(clip);
+        if (!this._clipItems(meta).some(item => item.kind === "video" && item.enabled !== false)) return;
+        this._recordUndo();
+        meta.reverseVideo = meta.reverseVideo !== true;
+        this._meta.set(clip.id, meta);
+        this._saveToWidgets();
+        this._scheduleProgramPreview();
     }
 
     _initializeDirectorReferences(clip) {
@@ -19482,7 +19507,7 @@ export class CapTimelineEditorApp {
         v.muted = true;
         v.playsInline = true;
         v.preload = "auto";
-        entry = { key, el: v, active: false, ready: false, seeking: false, wantTime: 0, _seekTimer: 0, _hasDrawn: false };
+        entry = { key, el: v, active: false, ready: false, seeking: false, wantTime: 0, _seekTimer: 0, _hasDrawn: false, _reverseFrameReady: false, _reverse: false };
         const kickPreview = () => {
             if (this._isGenEditModalOpen()) this._scheduleGenEditPreview();
             else this._scheduleProgramPreview();
@@ -19498,6 +19523,7 @@ export class CapTimelineEditorApp {
             this._clearPreviewSeekWatch(entry);
             entry.seeking = false;
             entry.ready = v.readyState >= 2;
+            if (entry._reverse) entry._reverseFrameReady = true;
             const playing = entry._playSynced || (this._isGenEditModalOpen()
                 ? !!(this._genEditState?.timeline?._playing)
                 : !!this._timeline?._playing);
@@ -19547,13 +19573,16 @@ export class CapTimelineEditorApp {
         }
     }
 
-    _syncPreviewVideo(entry, mediaTime, { audible = false, playing = null, segmentKey = null } = {}) {
+    _syncPreviewVideo(entry, mediaTime, { audible = false, playing = null, segmentKey = null, reverse = false } = {}) {
         if (!entry?.el) return;
         if (segmentKey !== null && entry._segmentKey !== segmentKey) {
             entry._segmentKey = segmentKey;
             entry._playSynced = false;
+            entry._reverseFrameReady = false;
         }
         entry.active = true;
+        entry._reverse = reverse;
+        if (!reverse) entry._reverseFrameReady = false;
         const v = entry.el;
         const t = Math.max(0, Number(mediaTime) || 0);
         const dur = Number.isFinite(v.duration) ? v.duration : null;
@@ -19568,6 +19597,13 @@ export class CapTimelineEditorApp {
         // produces crackle/noise; real audio is played via Web Audio.
         v.muted = true;
         if (isPlaying) {
+            if (reverse) {
+                if (!v.paused) v.pause();
+                entry._playSynced = false;
+                if (entry._reverseFrameReady) return;
+                this._seekPreviewVideo(entry, clamped, { force: true });
+                return;
+            }
             const drift = Math.abs((v.currentTime || 0) - clamped);
             // Once positioned, allow the decoder to deliver its first frame before
             // correcting small drift; otherwise each render tick starts another seek.
@@ -19642,6 +19678,18 @@ export class CapTimelineEditorApp {
         if (layer.kind === "generated") {
             mediaTime = Math.max(0, Number(layer.trimInSec) || 0)
                 + Math.max(0, nextTime - layer.clip.startTime - (Number(layer.editStartSec) || 0)) * (layer.playbackRate || 1);
+        } else if (layer.mediaTrack && layer.meta?.reverseVideo === true) {
+            const rate = layer.clip.playbackRate || 1;
+            const localTime = Math.max(0, nextTime - layer.clip.startTime);
+            const slice = layer.clip.duration / layer.items.length;
+            const segmentDuration = layer.items.length > 1
+                ? Math.min(slice, layer.clip.duration - (layer.itemIndex || 0) * slice)
+                : layer.clip.duration;
+            const segmentElapsed = layer.items.length > 1
+                ? Math.max(0, localTime - (layer.itemIndex || 0) * slice)
+                : localTime;
+            mediaTime = (layer.items.length > 1 ? 0 : layer.clip.sourceOffset || 0)
+                + Math.max(0, (segmentDuration - segmentElapsed) * rate - 1 / this.getFps());
         }
         entry.active = false;
         entry.el.muted = true;
@@ -19834,12 +19882,27 @@ export class CapTimelineEditorApp {
                     mediaTime = Math.max(0, (t - layer.clip.startTime) - (layer.itemIndex || 0) * slice) * (layer.clip.playbackRate || 1);
                 }
                 entry.el.playbackRate = layer.kind === "generated" ? (layer.playbackRate || 1) : layer.mediaTrack ? (layer.clip.playbackRate || 1) : 1;
+                const reverse = layer.kind === "video" && layer.mediaTrack && layer.meta?.reverseVideo === true;
+                if (reverse) {
+                    const rate = layer.clip.playbackRate || 1;
+                    const localTime = Math.max(0, t - layer.clip.startTime);
+                    const slice = layer.clip.duration / items.length;
+                    const segmentDuration = items.length > 1
+                        ? Math.min(slice, layer.clip.duration - (layer.itemIndex || 0) * slice)
+                        : layer.clip.duration;
+                    const segmentElapsed = items.length > 1
+                        ? Math.max(0, localTime - (layer.itemIndex || 0) * slice)
+                        : localTime;
+                    mediaTime = (items.length > 1 ? 0 : layer.clip.sourceOffset || 0)
+                        + Math.max(0, (segmentDuration - segmentElapsed) * rate - 1 / this.getFps());
+                }
                 this._syncPreviewVideo(entry, mediaTime, {
                     audible: layer.kind === "generated" && layer.muted !== true,
                     playing,
+                    reverse,
                     segmentKey: JSON.stringify([layer.clip.id, layer.clip.startTime,
                         layer.kind === "generated" ? layer.transform?.id : layer.itemIndex,
-                        layer.trimInSec ?? layer.clip.sourceOffset, layer.editStartSec, entry.el.playbackRate]),
+                        layer.trimInSec ?? layer.clip.sourceOffset, layer.editStartSec, entry.el.playbackRate, reverse]),
                 });
                 const drawLayer = layer.mediaTrack
                     ? (c, m, w, h) => this._drawMediaLayer(c, m, w, h, layer.meta)
@@ -19857,6 +19920,7 @@ export class CapTimelineEditorApp {
                 if (layer.mediaTrack) ctx.globalAlpha *= Math.max(0, Math.min(1, Number(layer.meta.opacity ?? 1)));
                 if (this._previewVideoCanDraw(entry) && drawLayer(ctx, graded(entry.el,layer), cw, ch)) {
                     entry._hasDrawn = true;
+                    if (reverse) entry._reverseFrameReady = false;
                     drew = true;
                 } else {
                     pending = true;
@@ -22628,6 +22692,7 @@ export class CapTimelineEditorApp {
                 }
                 if (isMediaTrackType(track.type)) row.opacity = Math.max(0, Math.min(1, Number(m.opacity ?? 1)));
                 if (isMediaTrackType(track.type)) {
+                    row.reverse_video = m.reverseVideo === true;
                     row.flip_horizontal = m.mediaFlipHorizontal === true;
                     row.media_scale = Math.max(1, Math.min(300, Number(m.mediaScale ?? 100)));
                     row.media_offset_x = Math.max(-100, Math.min(100, Number(m.mediaOffsetX ?? 0)));

@@ -2,11 +2,14 @@
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 
 
-LUT_FILE = Path(__file__).resolve().parents[1] / "js" / "filters" / "portrait.json"
+FILTER_DIR = Path(__file__).resolve().parents[1] / "js" / "filters"
+LUT_FILE = FILTER_DIR / "portrait.json"
+LOCAL_PRESET = re.compile(r"jy-[0-9]{1,24}-[a-f0-9]{32}")
 
 
 def collect_filters(tracks, fps):
@@ -27,11 +30,20 @@ def collect_filters(tracks, fps):
 
 
 def write_lut(preset, strength):
-    data = json.loads(LUT_FILE.read_text(encoding="utf-8"))
-    if preset not in data["presets"]:
-        raise ValueError(f"Unknown portrait filter: {preset}")
-    size = data["size"]
-    colors = data["presets"][preset]
+    if LOCAL_PRESET.fullmatch(preset):
+        path = FILTER_DIR / "local" / (preset + ".rgb")
+        if not path.is_file():
+            raise ValueError(f"Missing imported local filter: {preset}")
+        colors = memoryview(path.read_bytes()).cast("f")
+        size = round((len(colors) / 3) ** (1 / 3))
+        if not 2 <= size <= 65 or len(colors) != size**3 * 3:
+            raise ValueError(f"Invalid local LUT: {preset}")
+    else:
+        data = json.loads(LUT_FILE.read_text(encoding="utf-8"))
+        if preset not in data["presets"]:
+            raise ValueError(f"Unknown portrait filter: {preset}")
+        size = data["size"]
+        colors = data["presets"][preset]
     fd, path = tempfile.mkstemp(suffix=".cube", prefix="cap_portrait_")
     with os.fdopen(fd, "w", encoding="ascii", newline="\n") as stream:
         stream.write(f"LUT_3D_SIZE {size}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n")

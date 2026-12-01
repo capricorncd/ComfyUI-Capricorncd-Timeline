@@ -1,4 +1,11 @@
 export const FILTER_PRESETS = ['fair', 'bright', 'natural'];
+export const isLocalPreset = preset => /^jy-[0-9]{1,24}-[a-f0-9]{32}$/.test(preset);
+
+export function filterAssetURL(preset, extension) {
+    const directory = isLocalPreset(preset) ? 'local/' : '';
+    if (!directory && !FILTER_PRESETS.includes(preset)) throw new Error('Unknown filter');
+    return new URL(`../filters/${directory}${preset}.${extension}`, import.meta.url);
+}
 
 export function activePortraitFilters(tracks, meta, time) {
     return [...tracks].reverse().flatMap(track => {
@@ -14,11 +21,31 @@ export function activePortraitFilters(tracks, meta, time) {
 // The same sampled RGB cube is consumed by FFmpeg's trilinear LUT filter.
 export class PortraitFilterRenderer {
     constructor(refresh) {
+        this.refresh = refresh;
+        this.imported = new Map();
         this.ready = fetch(new URL('../filters/portrait.json', import.meta.url)).then(response => {
             if (!response.ok) throw new Error('Portrait filters could not be loaded');
             return response.json();
-        }).then(data => { this.data = data; refresh(); });
+        }).then(data => { this.data = data; this.refresh?.(); });
         this.ready.catch(error => console.error('[CapTE] portrait filters', error));
+    }
+
+    _lut(preset) {
+        if (!isLocalPreset(preset)) return this.data;
+        if (!this.imported.has(preset)) {
+            const entry = {};
+            this.imported.set(preset, entry);
+            fetch(filterAssetURL(preset, 'rgb')).then(async response => {
+                if (!response.ok) throw new Error(`Missing local filter: ${preset}`);
+                const colors = new Float32Array(await response.arrayBuffer());
+                const size = Math.round(Math.cbrt(colors.length / 3));
+                if (size < 2 || size > 65 || size ** 3 * 3 !== colors.length) throw new Error('Invalid local LUT');
+                if (this.imported.get(preset) !== entry) return;
+                entry.data = {size, presets: {[preset]: colors}};
+                this.refresh?.();
+            }).catch(error => console.error('[CapTE] local filter', error));
+        }
+        return this.imported.get(preset).data;
     }
 
     _init() {
@@ -66,42 +93,68 @@ export class PortraitFilterRenderer {
         gl.uniform1i(gl.getUniformLocation(program, 'lut'), 1);
         gl.uniform1f(gl.getUniformLocation(program, 'size'), this.data.size);
         this.textures = new Map();
-        for (const [preset, colors] of Object.entries(this.data.presets)) {
-            const rgba = new Float32Array(colors.length / 3 * 4);
-            for (let i=0; i<colors.length/3; i++) rgba.set([...colors.slice(i*3,i*3+3),1],i*4);
-            const texture=gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D,texture);
-            gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
-            gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
-            gl.texImage3D(gl.TEXTURE_3D,0,gl.RGBA32F,this.data.size,this.data.size,this.data.size,0,gl.RGBA,gl.FLOAT,rgba);
-            this.textures.set(preset,texture);
-        }
     }
 
-    apply(canvas, filters) {
+    apply(canvas, filters, frameFilters = filters) {
         if (!filters.length || !this.data) return;
         if (!this.canvas) this._init();
         const gl = this.gl;
+        // Keep a few recent hover previews, plus every LUT in the current stack.
+        for (const preset of this.imported.keys()) {
+            if (this.imported.size <= 6) break;
+            if (frameFilters.some(filter => filter.preset === preset)) continue;
+            this.imported.delete(preset);
+            if (this.textures?.has(preset)) {
+                gl.deleteTexture(this.textures.get(preset));
+                this.textures.delete(preset);
+            }
+        }
         if (!gl) {
             const ctx=canvas.getContext('2d'), image=ctx.getImageData(0,0,canvas.width,canvas.height);
-            for (const filter of filters) applyLutPixels(image.data,this.data,filter.preset,filter.strength);
+            for (const {preset, strength} of filters) {
+                const lut = this._lut(preset);
+                if (lut) applyLutPixels(image.data, lut, preset, strength);
+            }
             ctx.putImageData(image,0,0); return;
         }
-        if (this.canvas.width!==canvas.width || this.canvas.height!==canvas.height) {
-            this.canvas.width=canvas.width; this.canvas.height=canvas.height;
-        }
-        gl.viewport(0,0,canvas.width,canvas.height); gl.useProgram(this.program);
         const ctx=canvas.getContext('2d');
         for (const filter of filters) {
-            const texture=this.textures.get(filter.preset); if (!texture) continue;
-            gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,this.frame);
-            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
-            gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_3D,texture);
-            gl.uniform1f(gl.getUniformLocation(this.program,'strength'),filter.strength);
-            gl.drawArrays(gl.TRIANGLE_STRIP,0,4); ctx.drawImage(this.canvas,0,0);
+            const lut = this._lut(filter.preset);
+            const colors = lut?.presets[filter.preset];
+            if (!colors) continue;
+            this._renderLut(canvas, canvas.width, canvas.height, filter.preset, lut.size, colors, filter.strength);
+            ctx.drawImage(this.canvas,0,0);
         }
     }
 
+    _renderLut(source, width, height, key, size, colors, strength) {
+        const gl = this.gl;
+        if (this.canvas.width !== width) this.canvas.width = width;
+        if (this.canvas.height !== height) this.canvas.height = height;
+        gl.viewport(0,0,width,height);
+        gl.useProgram(this.program);
+        gl.activeTexture(gl.TEXTURE1);
+        let texture = this.textures.get(key);
+        if (!texture) {
+            texture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_3D, texture);
+            gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+            gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+            gl.texImage3D(gl.TEXTURE_3D,0,gl.RGB32F,size,size,size,0,gl.RGB,gl.FLOAT,
+                colors instanceof Float32Array ? colors : new Float32Array(colors));
+            this.textures.set(key, texture);
+        } else gl.bindTexture(gl.TEXTURE_3D, texture);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D,this.frame);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+        gl.uniform1f(gl.getUniformLocation(this.program,'size'),size);
+        gl.uniform1f(gl.getUniformLocation(this.program,'strength'),strength);
+        gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    }
+
     dispose() {
+        this.refresh = null;
+        this.imported.clear();
         const gl=this.gl; if (!gl) return;
         this.textures.forEach(texture=>gl.deleteTexture(texture));
         gl.deleteTexture(this.frame); gl.deleteBuffer(this.buffer); gl.deleteProgram(this.program);

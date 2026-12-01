@@ -1,5 +1,5 @@
 import {createProjectIdentity, projectIdentity} from './editor/ProjectIdentity.js';
-import { FILTER_PRESETS, PortraitFilterRenderer, activePortraitFilters } from "./editor/PortraitFilters.js";
+import { FILTER_PRESETS, PortraitFilterRenderer, activePortraitFilters, filterAssetURL, isLocalPreset } from "./editor/PortraitFilters.js";
 import "./components/ImageCompare.js";
 import "./components/SkillPicker.js";
 import './components/RefModBrowser.js';
@@ -4154,7 +4154,7 @@ export class CapTimelineEditorApp {
               </div>
               <div class="cat-te-filter-panel" hidden>
                 <label class="cat-te-clip-setting-row"><span>${T("library_filters")}</span>
-                  <select>${FILTER_PRESETS.map(p=>`<option value="${p}">${T('filter_'+p)}</option>`).join('')}</select>
+                  <select></select>
                 </label>
                 <label class="cat-te-clip-setting-row"><span>${T("filter_strength")}</span>
                   <cap-slider default-value="70" reset-label="${T('slider_reset')}">
@@ -14360,6 +14360,55 @@ export class CapTimelineEditorApp {
         host.appendChild(panel);
     }
 
+    _filterPresetIds() {
+        return [...FILTER_PRESETS, ...(this._localFilters?.keys() ?? [])];
+    }
+
+    _filterName(preset, fallback) {
+        if (FILTER_PRESETS.includes(preset)) return T('filter_' + preset);
+        return this._localFilters?.get(preset) || fallback || T('filter_unnamed', {id: preset.split('-')[1]?.slice(-8)});
+    }
+
+    _resolveFilterClipName(clip) {
+        const preset = this._meta.get(clip.id)?.filterPreset;
+        if (!isLocalPreset(preset)) return;
+        const id = preset.split('-')[1].slice(-8);
+        if (!['滤镜 #', 'Filter #', 'フィルター #'].some(prefix => clip.name === prefix + id)) return;
+        const name = this._localFilters?.get(preset);
+        if (!name) {
+            void this._loadFilterCatalog();
+            return;
+        }
+        clip.name = name;
+        const label = clip.el?.querySelector('.tl-clip-label');
+        if (label) label.textContent = name;
+    }
+
+    async _loadFilterCatalog(sync = false) {
+        if (this._filterCatalogBusy || (!sync && this._filterCatalogRequested)) return;
+        this._filterCatalogRequested = true;
+        this._filterCatalogBusy = true;
+        this._filterCatalogMessage = '';
+        try {
+            const response = await api.fetchApi('/audio_keyframe_timeline/local_filters', {method: sync ? 'POST' : 'GET'});
+            const rows = await response.json().catch(() => null);
+            if (!response.ok || !Array.isArray(rows)) {
+                throw new Error(T(rows?.error === 'cache_missing' ? 'filter_cache_missing' : 'filter_catalog_failed'));
+            }
+            this._localFilters = new Map(rows.filter(row => isLocalPreset(row.id)).map(row => [row.id, row.name || row.suggested_name]));
+            for (const track of this._timeline?.tracks ?? []) {
+                if (track.type === 'filter') track.clips.forEach(clip => this._resolveFilterClipName(clip));
+            }
+            if (sync && !rows.length) this._filterCatalogMessage = T('filter_no_local_luts');
+        } catch (error) {
+            this._filterCatalogMessage = error.message;
+        } finally {
+            this._filterCatalogBusy = false;
+            if (this._overlay && this._assetLibraryTab === 'filters') this._renderMediaGrid();
+            if (this._overlay && this._selClip?.track.type === 'filter') this._fillFilterPanel(this._selClip);
+        }
+    }
+
     _availableFilterTrack(start, duration) {
         const fits = track => track?.type === 'filter' && !track.locked && track.visible && this._trackHasRoom(track, start, duration);
         const selected = this._selClip?.track;
@@ -14368,12 +14417,12 @@ export class CapTimelineEditorApp {
 
     _insertPortraitFilter(preset) {
         const tl = this._timeline;
-        if (!tl || !FILTER_PRESETS.includes(preset)) return;
+        if (!tl || !(FILTER_PRESETS.includes(preset) || this._localFilters?.has(preset))) return;
         this._recordUndo();
         const start = tl.currentTime ?? 0;
         const duration = Math.max(1 / this.getFps(), this._selClip?.duration ?? 5);
         const track = this._availableFilterTrack(start, duration) ?? this._addUserTrack('filter');
-        const clip = tl.addClip(track.id, { id: uid(), name: T('filter_' + preset), startTime: start, duration, color: track.color });
+        const clip = tl.addClip(track.id, { id: uid(), name: this._filterName(preset), startTime: start, duration, color: track.color });
         this._meta.set(clip.id, { clipType: 'filter', filterPreset: preset, filterStrength: 0.7, disabled: false, visible: true });
         this._ensureTimelineLength(clip.endTime);
         this._decorateClip(clip);
@@ -14391,6 +14440,14 @@ export class CapTimelineEditorApp {
         if (!active) return;
         const m = this._ensureClipMeta(clip);
         const preset = panel.querySelector('select'), input = panel.querySelector('input'), value = panel.querySelector('output');
+        void this._loadFilterCatalog();
+        preset.replaceChildren();
+        for (const id of this._filterPresetIds()) {
+            preset.add(new Option(this._filterName(id), id));
+        }
+        if (isLocalPreset(m.filterPreset) && !this._localFilters?.has(m.filterPreset)) {
+            preset.add(new Option(this._filterName(m.filterPreset, clip.name), m.filterPreset));
+        }
         preset.value = m.filterPreset;
         input.value = Math.round(m.filterStrength * 100);
         value.textContent = input.value + '%';
@@ -14398,12 +14455,14 @@ export class CapTimelineEditorApp {
         const change = () => {
             if (clip.track.locked || this._selClip !== clip) return;
             if (!panel._undoArmed) { this._recordUndo(); panel._undoArmed = true; }
-            m.filterPreset = preset.value;
+            if (m.filterPreset !== preset.value) {
+                m.filterPreset = preset.value;
+                clip.name = this._filterName(m.filterPreset, preset.selectedOptions[0]?.textContent);
+                const label = clip.el.querySelector('.tl-clip-label');
+                if (label) label.textContent = clip.name;
+            }
             m.filterStrength = Number(input.value) / 100;
             value.textContent = input.value + '%';
-            clip.name = T('filter_' + m.filterPreset);
-            const label = clip.el.querySelector('.tl-clip-label');
-            if (label) label.textContent = clip.name;
             this._saveToWidgets();
             this._programFrameKey = null;
             this._scheduleProgramPreview();
@@ -16180,8 +16239,9 @@ export class CapTimelineEditorApp {
         const dur = Math.max(1 / fps, decoded.duration);
 
         if (track.type === 'filter') {
-            const clip=this._addRestoredClip(track,{id:c.id || uid(),groupId:c.group_id,name:c.name || T('filter_'+(c.filter_preset || 'fair')),startTime,duration:dur,color:track.color});
+            const clip=this._addRestoredClip(track,{id:c.id || uid(),groupId:c.group_id,name:c.name || this._filterName(c.filter_preset || 'fair'),startTime,duration:dur,color:track.color});
             this._meta.set(clip.id,{clipType:'filter',filterPreset:c.filter_preset || 'fair',filterStrength:Number(c.filter_strength ?? 0.7),disabled:c.disabled === true,visible:c.visible !== false});
+            this._resolveFilterClipName(clip);
             this._decorateClip(clip);return;
         }
         if (clipType === "audio") {
@@ -20387,7 +20447,8 @@ export class CapTimelineEditorApp {
             this._meta.set(clip.id, m);
         }
         if (clip.track?.type === 'filter') {
-            m.clipType='filter';m.filterPreset=FILTER_PRESETS.includes(m.filterPreset) ? m.filterPreset : 'fair';
+            m.clipType='filter';
+            if (!FILTER_PRESETS.includes(m.filterPreset) && !isLocalPreset(m.filterPreset)) m.filterPreset = 'fair';
             m.filterStrength=Math.max(0,Math.min(1,Number(m.filterStrength ?? 0.7)));return m;
         }
         m.volume = normalizeClipVolume(m.volume);

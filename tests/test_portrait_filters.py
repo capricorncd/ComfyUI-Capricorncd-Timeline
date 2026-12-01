@@ -1,8 +1,10 @@
 import json
 import os
+import struct
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_compose_frame_boundaries import portrait, scope, run
 
@@ -71,6 +73,22 @@ class PortraitFilterTests(unittest.TestCase):
         finally:
             os.unlink(path)
         with self.assertRaises(ValueError):portrait.write_lut('../invalid',1)
+
+    def test_imported_rgb_lut_strength_and_missing_asset(self):
+        preset = 'jy-123-' + 'a' * 32
+        with tempfile.TemporaryDirectory() as directory, patch.object(portrait, 'FILTER_DIR', Path(directory)):
+            folder = Path(directory) / 'local'
+            folder.mkdir()
+            with self.assertRaisesRegex(ValueError, 'Missing imported'):
+                portrait.write_lut(preset, 1)
+            path = folder / (preset + '.rgb')
+            path.write_bytes(b''.join(struct.pack('<3f', b, g, r)
+                                      for b in range(2) for g in range(2) for r in range(2)))
+            cube = Path(portrait.write_lut(preset, 0.75))
+            try:
+                self.assertEqual(cube.read_text().splitlines()[4], '0.2500000 0.0000000 0.7500000')
+            finally:
+                cube.unlink()
 
 
 if __name__ == '__main__':unittest.main()

@@ -229,3 +229,4 @@ agent_prompts/*
 !agent_prompts/.gitkeep
 
 /user_skills/
+/js/filters/local/

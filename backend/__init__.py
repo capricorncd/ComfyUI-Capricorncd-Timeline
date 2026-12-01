@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 import folder_paths
+from .local_filters import catalog as local_filter_catalog, import_filters as import_local_filters
 
 from .cap_reveal_file import reveal_file
 from .cap_training_dataset import CAP_TrainingDataset, register_training_dataset_routes
@@ -1385,6 +1386,17 @@ def _register_routes():
         except Exception as exc:
             logging.exception("[CapricorncdTools] h3_skills_sync error")
             return web.json_response({"error": str(exc)}, status=500)
+
+    @routes.get("/audio_keyframe_timeline/local_filters")
+    async def api_local_filters(_request):
+        return web.json_response(await asyncio.to_thread(local_filter_catalog))
+
+    @routes.post("/audio_keyframe_timeline/local_filters")
+    async def api_import_local_filters(_request):
+        try:
+            return web.json_response(await asyncio.to_thread(import_local_filters))
+        except FileNotFoundError:
+            return web.json_response({"error": "cache_missing"}, status=404)
 
     @routes.get("/audio_keyframe_timeline/system_fonts")
     async def api_system_fonts(_request: web.Request) -> web.Response:

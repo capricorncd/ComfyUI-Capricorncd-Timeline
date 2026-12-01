@@ -2326,11 +2326,13 @@ body.cat-te-media-dnd-over-tl {
     display: none !important;
 }
 
+.cat-te-filter-panel cap-slider,
 .cat-te-clip-volume-control {
     flex: 1;
     min-width: 72px;
 }
 
+.cat-te-filter-panel output,
 .cat-te-clip-volume-value {
     width: 38px;
     color: var(--cat-text);

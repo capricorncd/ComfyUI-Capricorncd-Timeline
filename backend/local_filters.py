@@ -218,7 +218,8 @@ def _package_lut(package):
     links = config.get("effect", {}).get("Link", [])
     if len(links) != 1 or links[0].get("type") != "AmazingFeature":
         return None
-    shaders = [p for p in package.rglob("*.frag") if "metal" not in p.relative_to(package).parts]
+    shaders = [p for p in package.rglob("*.frag") if not p.name.startswith("._")
+               and not {"metal", "__MACOSX"}.intersection(p.relative_to(package).parts)]
     by_name = {p.name: p for p in shaders}
     if not shaders or len(by_name) != len(shaders):
         return None
@@ -274,7 +275,7 @@ def _package_lut(package):
         return _regional_lut(volume("bg"), volume("skin"), lips), {}
     if ("texture(inputImageTexture2, baseColor.rgb)" in shader
             and shader.count("uniform sampler3D") == shader.count("uniform sampler2D") == 1):
-        sources = [p for p in texture.glob("*") if p.suffix in {".vf", ".cube", ".3dl"}]
+        sources = [p for p in texture.glob("*") if p.suffix in {".vf", ".cube", ".3dl"} and not p.name.startswith("._")]
         if len(sources) != 1:
             return None
         return _read_volume(sources[0]), {}

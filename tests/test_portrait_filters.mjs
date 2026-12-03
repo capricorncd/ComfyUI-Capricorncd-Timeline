@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { applyLutPixels, activePortraitFilters, FILTER_PRESETS, isLocalPreset, filterAssetURL } from '../js/editor/PortraitFilters.js';
+import { applyLutPixels, activePortraitFilters, FILTER_PRESETS, isLocalPreset, normalizePreset, filterAssetURL } from '../js/editor/PortraitFilters.js';
 import {decodeClipTimingSecs} from '../js/timecode.js';
 import {migrateContinuationSettings} from '../js/editor/ClipContinuation.js';
 import {restoreH3ClipTiming} from '../js/editor/H3Timing.js';
@@ -24,8 +24,8 @@ assert.equal(activePortraitFilters(tracks,meta,1).length,0);
 const source=await readFile(new URL('../js/CapTimelineEditorApp.js',import.meta.url),'utf8');
 function method(name, async=false){
     const start=source.indexOf(`    ${async?'async ':''}${name}(`);
-    return new Function('decodeClipTimingSecs','migrateContinuationSettings','restoreH3ClipTiming','T','uid','FILTER_PRESETS','isLocalPreset','isSubtitleTrackType','activePortraitFilters',
-        `return ({${source.slice(start,source.indexOf('\n    }',start)+6)}}).${name}`)(decodeClipTimingSecs,migrateContinuationSettings,restoreH3ClipTiming,key=>key,()=> 'filter-id',FILTER_PRESETS,isLocalPreset,t=>t==='subtitle',activePortraitFilters);
+    return new Function('decodeClipTimingSecs','migrateContinuationSettings','restoreH3ClipTiming','T','uid','FILTER_PRESETS','isLocalPreset','normalizePreset','isSubtitleTrackType','activePortraitFilters',
+        `return ({${source.slice(start,source.indexOf('\n    }',start)+6)}}).${name}`)(decodeClipTimingSecs,migrateContinuationSettings,restoreH3ClipTiming,key=>key,()=> 'filter-id',FILTER_PRESETS,isLocalPreset,normalizePreset,t=>t==='subtitle',activePortraitFilters);
 }
 {
     const bottom={type:'director'}, upper={type:'media'}, caption={type:'subtitle'};
@@ -52,8 +52,8 @@ await method('_addClipFromJson',true).call(app,rows[0]);
 assert.equal(loadedClip.startTime,0.5);assert.equal(loadedClip.duration,1);
 assert.equal(loadedMeta.get('filter-id').filterPreset,'bright');assert.equal(loadedMeta.get('filter-id').filterStrength,0.25);
 assert.equal(loadedMeta.get('filter-id').disabled,true);
-const imported = 'jy-123-' + 'a'.repeat(32);
-await method('_addClipFromJson',true).call(app,{...rows[0],filter_preset:imported});
+const imported = 'local-123-' + 'a'.repeat(32);
+await method('_addClipFromJson',true).call(app,{...rows[0],filter_preset:imported.replace('local-', 'xx-')});
 assert.equal(method('_ensureClipMeta').call(app,loadedClip).filterPreset,imported);
 {
     const label = {};

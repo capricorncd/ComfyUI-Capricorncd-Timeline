@@ -1,5 +1,5 @@
 import {createProjectIdentity, projectIdentity} from './editor/ProjectIdentity.js';
-import { FILTER_PRESETS, PortraitFilterRenderer, activePortraitFilters, filterAssetURL, isLocalPreset } from "./editor/PortraitFilters.js";
+import { FILTER_PRESETS, PortraitFilterRenderer, activePortraitFilters, filterAssetURL, isLocalPreset, normalizePreset } from "./editor/PortraitFilters.js";
 import "./components/ImageCompare.js";
 import "./components/SkillPicker.js";
 import './components/RefModBrowser.js';
@@ -14435,6 +14435,19 @@ export class CapTimelineEditorApp {
                 throw new Error(T(rows?.error === 'cache_missing' ? 'filter_cache_missing' : 'filter_catalog_failed'));
             }
             this._localFilters = new Map(rows.filter(row => isLocalPreset(row.id)).map(row => [row.id, row.name || row.suggested_name]));
+            this._filterSpatial = new Map(rows.filter(row => row.spatial).map(row => [row.id, row.spatial]));
+            for (const key of Object.keys(localStorage)) {
+                if (!key.startsWith(FILTER_FAVORITE_PREFIX)) continue;
+                const id = key.slice(FILTER_FAVORITE_PREFIX.length), current = normalizePreset(id);
+                if (id !== current) {
+                    if (localStorage.getItem(key) === '1') localStorage.setItem(FILTER_FAVORITE_PREFIX + current, '1');
+                    localStorage.removeItem(key);
+                }
+            }
+            if (this._portraitFilterRenderer) {
+                this._programFrameKey = null;
+                this._scheduleProgramPreview();
+            }
             for (const track of this._timeline?.tracks ?? []) {
                 if (track.type === 'filter') track.clips.forEach(clip => this._resolveFilterClipName(clip));
             }
@@ -16347,8 +16360,9 @@ export class CapTimelineEditorApp {
         const dur = Math.max(1 / fps, decoded.duration);
 
         if (track.type === 'filter') {
-            const clip=this._addRestoredClip(track,{id:c.id || uid(),groupId:c.group_id,name:c.name || this._filterName(c.filter_preset || 'fair'),startTime,duration:dur,color:track.color});
-            this._meta.set(clip.id,{clipType:'filter',filterPreset:c.filter_preset || 'fair',filterStrength:Number(c.filter_strength ?? 0.7),disabled:c.disabled === true,visible:c.visible !== false});
+            const preset = normalizePreset(c.filter_preset || 'fair');
+            const clip=this._addRestoredClip(track,{id:c.id || uid(),groupId:c.group_id,name:c.name || this._filterName(preset),startTime,duration:dur,color:track.color});
+            this._meta.set(clip.id,{clipType:'filter',filterPreset:preset,filterStrength:Number(c.filter_strength ?? 0.7),disabled:c.disabled === true,visible:c.visible !== false});
             this._resolveFilterClipName(clip);
             this._decorateClip(clip);return;
         }
@@ -19841,7 +19855,12 @@ export class CapTimelineEditorApp {
 
         for (const layer of layers) {
             if (layer.kind === 'filter') {
-                this._getPortraitFilterRenderer().apply(ctx.canvas, [layer], filters);
+                if (isLocalPreset(layer.preset) && !this._filterSpatial) {
+                    void this._loadFilterCatalog();
+                    if (this._filterCatalogBusy) continue;
+                }
+                const spatial = this._filterSpatial?.get(layer.preset);
+                this._getPortraitFilterRenderer().apply(ctx.canvas, [{...layer, spatial}], filters, Math.round(t*this.getFps()));
                 continue;
             }
             if (layer.kind === 'subtitle') {
@@ -20615,6 +20634,7 @@ export class CapTimelineEditorApp {
         }
         if (clip.track?.type === 'filter') {
             m.clipType='filter';
+            m.filterPreset = normalizePreset(m.filterPreset);
             if (!FILTER_PRESETS.includes(m.filterPreset) && !isLocalPreset(m.filterPreset)) m.filterPreset = 'fair';
             m.filterStrength=Math.max(0,Math.min(1,Number(m.filterStrength ?? 0.7)));return m;
         }

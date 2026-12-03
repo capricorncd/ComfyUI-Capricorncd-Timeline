@@ -20,8 +20,8 @@ from PIL import Image, ImageFilter
 
 from .audio_envelope import normalize_volume_points, volume_points_filter
 from .media_speed import playback_rate, audio_speed_filter
-from .portrait_filters import collect_filters, write_lut
-from .clip_adjustments import active_adjustments, adjustment_filters
+from .portrait_filters import collect_filters, sharpen_kernel, write_lut
+from .clip_adjustments import active_adjustments, adjustment_filters, grain_vignette_filter
 from .compose_stream_copy import stream_copy_plan, copy_segments
 from .cap_i18n import get_last_known_lang, t as _t
 from .cap_compose_clip_videos import _probe_has_audio, _run_ffmpeg
@@ -884,7 +884,20 @@ def compose_timeline_project(
             lut_paths.append(path)
             escaped = path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
             enable = "+".join(visible_between(start, end) for start, end in windows)
-            picture_layers.append((effect["paint_order"], f"lut3d=file='{escaped}':interp=trilinear:enable='{enable}'"))
+            spatial = effect.get("spatial", {})
+            chain = []
+            if spatial:
+                chain.append("format=gbrap")
+            if spatial.get("sharpen"):
+                kernel = sharpen_kernel(spatial, width, height, effect["strength"])
+                matrix = " ".join(str(round(k*10000)) for k in kernel)
+                planes = [f"{i}m='{matrix}':{i}rdiv=0.0001" for i in range(3)]
+                chain.append("convolution=" + ":".join(planes) + f":enable='{enable}'")
+            chain.append(f"lut3d=file='{escaped}':interp=trilinear:enable='{enable}'")
+            if spatial.get("grain"):
+                grain = grain_vignette_filter(spatial["grain"] * effect["strength"], 0)
+                chain.append(f"{grain}:enable='{enable}'")
+            picture_layers.append((effect["paint_order"], ",".join(chain)))
         top_picture = max((order for order, _ in picture_layers), default=-1)
         top_captions = []
         for i, seg in enumerate(subtitle_segs):

@@ -1,9 +1,10 @@
-"""Import downloaded single-LUT filters from local material packages."""
+"""Import color filters from locally installed material packages."""
 
 import json
 import logging
 import os
 import re
+import sqlite3
 import struct
 import threading
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-from .portrait_filters import FILTER_DIR, LOCAL_PRESET
+from .portrait_filters import FILTER_DIR, LOCAL_PRESET, local_filter_dir, sharpen_kernel
 
 IMPORTED = FILTER_DIR / "local"
 _import_lock = threading.Lock()
@@ -19,7 +20,7 @@ log = logging.getLogger(__name__)
 
 
 def _read_catalog():
-    path = IMPORTED / "index.json"
+    path = local_filter_dir() / "index.json"
     return json.loads(path.read_bytes()) if path.is_file() else []
 
 
@@ -90,7 +91,7 @@ def _suggest_names(rows):
         tags = [labels[i][int(delta[i] > 0)] for i in ranked]
         candidates = [base + "·" + tag for i, tag in zip(ranked, tags) if abs(delta[i]) >= cutoff]
         if not candidates:
-            candidates.append(base + "·近似")
+            candidates.append(base)
         if len(tags) > 1:
             candidates.append(base + "·" + tags[0] + tags[1])
         name = next((candidate for candidate in candidates if candidate not in used), candidates[0])
@@ -135,6 +136,22 @@ def _draft_names(user_data):
     return names
 
 
+def _panel_names(cache):
+    database = cache / "rp.db"
+    if database.is_file():
+        for query in ("mode=ro", "mode=ro&immutable=1"):
+            try:
+                db = sqlite3.connect(f"{database.as_uri()}?{query}", uri=True)
+                try:
+                    return {str(key): title for key, title in db.execute(
+                        "SELECT effect_id, title FROM effect WHERE effect_type = 12 AND title != ''")}
+                finally:
+                    db.close()
+            except sqlite3.Error:
+                continue
+    return {}
+
+
 def _read_cube(path):
     lines = [line.split("#", 1)[0].strip() for line in path.read_text("utf-8-sig").splitlines()]
     lines = [line for line in lines if line and not line.startswith("TITLE ")]
@@ -158,80 +175,165 @@ def _read_cube(path):
     return np.loadtxt([line for line in lines if not line[0].isalpha()], dtype="<f4").reshape(size, size, size, 3)
 
 
+def _read_volume(path):
+    if path.suffix != ".vf":
+        return _read_cube(path)
+    raw = path.read_bytes()
+    if len(raw) < 10 or raw[:4] != b"VF_V":
+        raise ValueError("Invalid VF volume")
+    x, y, z = struct.unpack_from("<3H", raw, 4)
+    if x != y or y != z or not 2 <= x <= 65:
+        raise ValueError("Unsupported VF volume dimensions")
+    return np.frombuffer(raw, dtype="<f4", offset=10).reshape(z, y, x, 3)
+
+
+def _read_atlas(path):
+    with Image.open(path) as image:
+        if image.size != (512, 512):
+            raise ValueError("Expected an 8 by 8 LUT atlas")
+        tiles = np.asarray(image.convert("RGB")).reshape(8, 64, 8, 64, 3)
+    return tiles.transpose(0, 2, 1, 3, 4).reshape(64, 64, 64, 3) / np.float32(255)
+
+
+def _regional_lut(background, skin, lips=None):
+    # Estimate soft skin/lip masks in input color space and bake the original
+    # regional grades into one cube shared by the thumbnail, preview and export.
+    if background.shape != skin.shape or (lips is not None and lips.shape != skin.shape):
+        raise ValueError("Regional LUT dimensions differ")
+    b, g, r = np.meshgrid(*[np.linspace(0, 1, len(skin), dtype=np.float32)] * 3, indexing="ij")
+    y = 0.299*r + 0.587*g + 0.114*b
+    cb, cr = (b-y)*0.564, (r-y)*0.713
+    def ramp(x):
+        x = x.clip(0, 1)
+        return x*x*(3-2*x)
+    skin_mask = ramp((cr-0.012)/0.065)*ramp((0.065-cb)/0.10)*ramp((0.27-cr)/0.10)*ramp((cb+0.24)/0.10)
+    if lips is not None:
+        lip_mask = ramp((cr-0.06)/0.08)*ramp((b-g+0.035)/0.08)*ramp((0.86-y)/0.22)
+        skin = skin + (lips-skin)*lip_mask[..., None]
+    return background + (skin-background)*skin_mask[..., None]
+
+
 def _package_lut(package):
     config = json.loads((package / "config.json").read_bytes())
     links = config.get("effect", {}).get("Link", [])
     if len(links) != 1 or links[0].get("type") != "AmazingFeature":
         return None
     shaders = [p for p in package.rglob("*.frag") if "metal" not in p.relative_to(package).parts]
-    if len(shaders) != 1:
+    by_name = {p.name: p for p in shaders}
+    if not shaders or len(by_name) != len(shaders):
         return None
-    shader = shaders[0].read_text("utf-8")
+    names = set(by_name)
+    passes = {"pass0.frag", "pass1.frag", "pass3.frag", "pass4.frag", "pass6.frag"}
+    spatial = {}
+    if names == {"pass6.frag"} or names in (passes, passes | {"fshader.frag"}):
+        path = by_name["pass6.frag"]
+        shader = path.read_text("utf-8")
+        if "lm_take_effect_filter" not in shader or "blueColor=textureColor.b*63." not in shader:
+            return None
+        feature = path.parents[1]
+        if names != {"pass6.frag"}:
+            if "firstBlurColor-resultColor" not in by_name["pass4.frag"].read_text("utf-8"):
+                return None
+            lua = (feature / "lua/SeekModeScript.lua").read_text("utf-8-sig")
+            params = {k: float(v) for k, v in re.findall(
+                r"^\s*local (blurRadius|sharpenRadius|sharpness|standard_side|slider_value)\s*=\s*(\d+(?:\.\d+)?)\s*$", lua, re.M)}
+            # The material sends both radii to integer uniforms.
+            if int(params.get("blurRadius", -1)) != 0 or int(params.get("sharpenRadius", -1)) not in (0, 1):
+                return None
+            if int(params["sharpenRadius"]):
+                if not (0 < params.get("standard_side", 0) and 0 < params.get("sharpness", 0) <= 8):
+                    return None
+                spatial.update(sharpen=params["sharpness"], reference_side=params["standard_side"])
+            if "fshader.frag" in names:
+                if not (0 <= params.get("slider_value", -1) <= 1 and "uTime" in by_name["fshader.frag"].read_text("utf-8")):
+                    return None
+                spatial["grain"] = 0.16 * params["slider_value"]
+        return _read_atlas(feature / "image/filter.png"), spatial
+    if names == {"skinseg.frag"}:
+        path = by_name["skinseg.frag"]
+        if "mix(newColor12.rgb, newColor22.rgb, mask)" not in path.read_text("utf-8"):
+            return None
+        images = path.parents[1] / "image"
+        return _regional_lut(_read_atlas(images / "filter_bg.png"), _read_atlas(images / "filter_skin.png")), {}
+    if names not in ({"filter.frag"}, {"filter.frag", "pass3.frag"}, {"filter.frag", "gles2_anlrol.frag"}) and len(shaders) != 1:
+        return None
+    path = by_name.get("filter.frag", shaders[0])
+    shader = path.read_text("utf-8")
+    feature = path.relative_to(package).parts[0]
+    texture = package / feature / "texture"
+    if len(shaders) > 1:
+        # These templates include auxiliary passes. The final grade samples
+        # the source frame directly, plus a face mask for the lip variant.
+        material = package / feature / "material/Filter.material"
+        if not material.is_file() or b"share://input.texture" not in material.read_bytes():
+            return None
+    if ("mix(newColor.rgb, bgColor.rgb, 1.0-mask)" in shader or "mix(skinColor, lipsColor, lipsMask)" in shader):
+        def volume(region):
+            return _read_volume(texture / f"filter_{region}.3dl.vf")
+        lips = volume("lips") if "mix(skinColor, lipsColor, lipsMask)" in shader else None
+        return _regional_lut(volume("bg"), volume("skin"), lips), {}
     if ("texture(inputImageTexture2, baseColor.rgb)" in shader
             and shader.count("uniform sampler3D") == shader.count("uniform sampler2D") == 1):
-        feature = shaders[0].relative_to(package).parts[0]
-        sources = [p for p in (package / feature / "texture").glob("*") if p.suffix in {".vf", ".cube", ".3dl"}]
+        sources = [p for p in texture.glob("*") if p.suffix in {".vf", ".cube", ".3dl"}]
         if len(sources) != 1:
             return None
-        path = sources[0]
-        if path.suffix != ".vf":
-            return _read_cube(path)
-        raw = path.read_bytes()
-        if len(raw) < 10 or raw[:4] != b"VF_V":
-            raise ValueError("Invalid VF volume")
-        x, y, z = struct.unpack_from("<3H", raw, 4)
-        if x != y or y != z or not 2 <= x <= 65:
-            raise ValueError("Unsupported VF volume dimensions")
-        return np.frombuffer(raw, dtype="<f4", offset=10).reshape(z, y, x, 3)
-    if shaders[0].name == "pass6.frag" and "lm_take_effect_filter" in shader and "blueColor=textureColor.b*63." in shader:
-        path = shaders[0].parents[1] / "image/filter.png"
-        with Image.open(path) as image:
-            if image.size != (512, 512):
-                raise ValueError("Expected an 8 by 8 LUT atlas")
-            tiles = np.asarray(image.convert("RGB")).reshape(8, 64, 8, 64, 3)
-        return tiles.transpose(0, 2, 1, 3, 4).reshape(64, 64, 64, 3) / np.float32(255)
+        return _read_volume(sources[0]), {}
     return None
 
 
-def filter_thumbnail(photo, colors):
+def filter_thumbnail(photo, colors, spatial=None):
     """Preview a LUT on the shared portrait at the timeline's default strength."""
     size = colors.shape[0]
     lut = ImageFilter.Color3DLUT(size, np.ascontiguousarray(colors, dtype=np.float32).reshape(-1, 3))
-    return Image.blend(photo, photo.filter(lut), 0.7)
+    spatial = spatial or {}
+    if spatial.get("sharpen"):
+        kernel = sharpen_kernel(spatial, photo.width, photo.height, 0.7)
+        photo = photo.filter(ImageFilter.Kernel((3, 3), kernel, scale=1))
+    result = Image.blend(photo, photo.filter(lut), 0.7)
+    if spatial.get("grain"):
+        y, x = np.indices((photo.height, photo.width))
+        seed = (37*x + 17*y) % 251
+        noise = (((seed+19)*(seed+71) + x%251)%251/250 - 0.5) * spatial["grain"]*0.7*255
+        result = Image.fromarray(np.rint(np.asarray(result) + noise[..., None]).clip(0, 255).astype(np.uint8))
+    return result
 
 
 def import_filters():
     local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-    user_data = next((p.parents[1] for p in sorted(local.glob("*/User Data/Cache/artistEffect"))), local / "User Data")
-    cache = user_data / "Cache/artistEffect"
-    if not cache.is_dir():
+    caches = sorted(local.glob("*/User Data/Cache/artistEffect"))
+    if not caches:
         raise FileNotFoundError("Local filter cache missing")
     with _import_lock:
-        IMPORTED.mkdir(exist_ok=True)
         entries = {row["id"].split("-")[1]: row for row in _read_catalog()}
-        names = _draft_names(user_data)
+        IMPORTED.mkdir(exist_ok=True)
+        names = {}
+        for cache in caches:
+            names.update(_draft_names(cache.parents[1]) | _panel_names(cache.parent))
         sample = FILTER_DIR / "sample.webp"
         sample_mtime = sample.stat().st_mtime_ns
         with Image.open(sample) as image:
             photo = image.convert("RGB")
-        for metadata in cache.glob("*/cache.json"):
+        for metadata in (file for cache in caches for file in cache.glob("*/cache.json")):
             resource = metadata.parent.name
             if not re.fullmatch(r"[0-9]{1,24}", resource):
                 continue
             try:
                 common = json.loads(metadata.read_bytes()).get("common_attr", {})
-                preset = f"jy-{resource}-{common.get('md5', '')}"
+                preset = f"local-{resource}-{common.get('md5', '')}"
                 if common.get("effect_type") != 12 or not LOCAL_PRESET.fullmatch(preset):
                     continue
                 path = IMPORTED / (preset + ".rgb")
                 thumb = path.with_suffix(".webp")
-                if not path.is_file():
+                previous = entries.get(resource, {})
+                spatial = previous.get("spatial", {}) if previous.get("id") == preset else {}
+                if not path.is_file() or previous.get("id") != preset:
                     package = metadata.parent / common["md5"]
                     if not (package / "config.json").is_file():
                         continue
-                    colors = _package_lut(package)
-                    if colors is None:
+                    result = _package_lut(package)
+                    if result is None:
                         continue
+                    colors, spatial = result
                     if not 2 <= len(colors) <= 65 or not np.isfinite(colors).all():
                         raise ValueError("Invalid LUT samples")
                     colors = np.ascontiguousarray(colors, dtype="<f4")
@@ -241,11 +343,12 @@ def import_filters():
                     values = np.fromfile(path, dtype="<f4")
                     size = round((values.size / 3) ** (1 / 3))
                     colors = values.reshape(size, size, size, 3)
-                    filter_thumbnail(photo, colors).save(thumb.with_suffix(".tmp"), format="WEBP", quality=90)
+                    filter_thumbnail(photo, colors, spatial).save(thumb.with_suffix(".tmp"), format="WEBP", quality=90)
                     thumb.with_suffix(".tmp").replace(thumb)
-                previous = entries.get(resource, {})
                 name = names.get(resource) or common.get("name") or previous.get("name", "")
                 entries[resource] = {"id": preset, "name": name}
+                if spatial:
+                    entries[resource]["spatial"] = spatial
                 if not name and previous.get("id") == preset and previous.get("suggested_name"):
                     entries[resource]["suggested_name"] = previous["suggested_name"]
             except (ValueError, OSError, IndexError) as exc:

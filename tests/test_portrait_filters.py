@@ -10,6 +10,26 @@ from test_compose_frame_boundaries import portrait, scope, run
 
 
 class PortraitFilterTests(unittest.TestCase):
+    def test_existing_filter_cache_upgrades_with_old_project_references(self):
+        previous = "xx-123-" + "a"*32
+        current = portrait.normalize_preset(previous)
+        with tempfile.TemporaryDirectory() as directory, patch.object(portrait, 'FILTER_DIR', Path(directory)):
+            old = Path(directory) / "previous"
+            old.mkdir()
+            spatial = {"sharpen": 1.35, "reference_side": 1000}
+            (old / "index.json").write_text(json.dumps([{"id": previous, "spatial": spatial}]))
+            (old / (previous + ".rgb")).write_bytes(struct.pack("<24f", *([0.5]*24)))
+            (old / (previous + ".webp")).write_bytes(b"thumbnail")
+            rows = portrait.collect_filters([{"type":"filter", "clips":[{"filter_preset":previous, "duration_ms":1000}]}], 24)
+            self.assertEqual(rows[0]["preset"], current)
+            self.assertEqual(rows[0]["spatial"], spatial)
+            self.assertTrue((Path(directory) / "local" / (current + ".webp")).is_file())
+            cube = Path(portrait.write_lut(previous, 1))
+            try:
+                self.assertIn("0.5000000 0.5000000 0.5000000", cube.read_text())
+            finally:
+                cube.unlink()
+
     def test_only_layers_below_filter_change_color(self):
         with tempfile.TemporaryDirectory(prefix='cap_filter_stack_') as directory:
             folder = Path(directory)
@@ -75,7 +95,7 @@ class PortraitFilterTests(unittest.TestCase):
         with self.assertRaises(ValueError):portrait.write_lut('../invalid',1)
 
     def test_imported_rgb_lut_strength_and_missing_asset(self):
-        preset = 'jy-123-' + 'a' * 32
+        preset = 'local-123-' + 'a' * 32
         with tempfile.TemporaryDirectory() as directory, patch.object(portrait, 'FILTER_DIR', Path(directory)):
             folder = Path(directory) / 'local'
             folder.mkdir()

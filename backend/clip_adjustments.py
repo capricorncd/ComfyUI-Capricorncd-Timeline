@@ -57,6 +57,17 @@ def adjustment_cube(state, size=17):
     return np.clip(rgb*(1-0.32*fade)+0.20*fade, 0, 1)
 
 
+def grain_vignette_filter(grain, vignette, start_frame=0):
+    gain, noise = "1", "0"
+    if vignette:
+        gain = f"(1-({vignette*2})*(pow((X+0.5)/W-0.5,2)+pow((Y+0.5)/H-0.5,2)))"
+    if grain:
+        seed = f"mod(37*X+17*Y+13*mod(N+{start_frame},251),251)"
+        noise = f"(mod(({seed}+19)*({seed}+71)+mod(X,251),251)/250-0.5)*{grain*255}"
+    planes = [f"{p}='clip({p}(X,Y)*{gain}+{noise},0,255)'" for p in "rgb"]
+    return "geq=" + ":".join(planes) + ":a='alpha(X,Y)':interpolation=nearest"
+
+
 def adjustment_filters(state, start_frame, cube_directory, cube_paths):
     chain = ["format=gbrap"]
     if "sharpen" in state:
@@ -77,12 +88,5 @@ def adjustment_filters(state, start_frame, cube_directory, cube_paths):
         escaped = cube_paths[key].replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
         chain.append(f"lut3d=file='{escaped}':interp=trilinear")
     if "grain" in state or "vignette" in state:
-        gain, noise = "1", "0"
-        if "vignette" in state:
-            gain = f"(1-({state['vignette']*0.016})*(pow((X+0.5)/W-0.5,2)+pow((Y+0.5)/H-0.5,2)))"
-        if "grain" in state:
-            seed = f"mod(37*X+17*Y+13*mod(N+{start_frame},251),251)"
-            noise = f"(mod(({seed}+19)*({seed}+71)+mod(X,251),251)/250-0.5)*{state['grain']*0.0022*255}"
-        planes = [f"{p}='clip({p}(X,Y)*{gain}+{noise},0,255)'" for p in "rgb"]
-        chain.append("geq=" + ":".join(planes) + ":a='alpha(X,Y)':interpolation=nearest")
+        chain.append(grain_vignette_filter(state.get("grain", 0)*0.0022, state.get("vignette", 0)*0.008, start_frame))
     return ",".join(chain) + ","

@@ -1,7 +1,9 @@
 import {adjustmentCube, adjustmentEffects, sharpenPixels, finishPixels} from './ClipAdjustments.js';
 
 export const FILTER_PRESETS = ['fair', 'bright', 'natural'];
-export const isLocalPreset = preset => /^jy-[0-9]{1,24}-[a-f0-9]{32}$/.test(preset);
+export const isLocalPreset = preset => /^local-[0-9]{1,24}-[a-f0-9]{32}$/.test(preset);
+export const normalizePreset = preset => typeof preset === 'string'
+    ? preset.replace(/^[a-z]{2}-(\d{1,24}-[a-f0-9]{32})$/, 'local-$1') : preset;
 
 export function filterAssetURL(preset, extension) {
     const directory = isLocalPreset(preset) ? 'local/' : '';
@@ -18,6 +20,31 @@ export function activePortraitFilters(tracks, meta, time) {
                 ? [{ preset: m.filterPreset, strength: m.filterStrength }] : [];
         });
     });
+}
+
+function sharpenWeights(profile, width, height, strength) {
+    if (!profile?.sharpen) return [0, 0];
+    const side = Math.max(width, height);
+    const step = Math.min(1, (side > 1000 ? 1000 / 1.1 : side) / profile.reference_side);
+    const weight = Math.exp(-1 / 224);
+    const tap = step * weight / (1 + 2 * weight), gain = profile.sharpen * strength;
+    return [gain*tap*(1-2*tap), gain*tap*tap];
+}
+
+function sharpenPortrait(pixels, width, height, edge, corner) {
+    const source = pixels.slice();
+    for (let y=0; y<height; y++) {
+        const up = Math.max(0,y-1)*width*4, down = Math.min(height-1,y+1)*width*4;
+        for (let x=0; x<width; x++) {
+            const left = Math.max(0,x-1)*4, right = Math.min(width-1,x+1)*4;
+            for (let c=0; c<3; c++) {
+                const mid = x*4+c, row = y*width*4, value = source[row+mid];
+                pixels[row+mid] = value
+                    + edge*(4*value-source[row+left+c]-source[row+right+c]-source[up+mid]-source[down+mid])
+                    + corner*(4*value-source[up+left+c]-source[up+right+c]-source[down+left+c]-source[down+right+c]);
+            }
+        }
+    }
 }
 
 // The same sampled RGB cube is consumed by FFmpeg's trilinear LUT filter.
@@ -66,16 +93,19 @@ export class PortraitFilterRenderer {
         const fragment = shader(gl.FRAGMENT_SHADER, `#version 300 es
             precision highp float;
             uniform sampler2D frame; uniform highp sampler3D lut;
-            uniform float strength; uniform float size; uniform vec4 effects;
+            uniform float strength; uniform float size; uniform vec4 effects; uniform vec2 unsharp;
             in vec2 uv; out vec4 result;
             void main(){
                 vec2 at=vec2(uv.x,1.0-uv.y);
                 vec4 c=texture(frame,at);
-                if(effects.x>0.0){
+                if(effects.x>0.0 || unsharp.x>0.0){
                     vec2 stepUV=1.0/vec2(textureSize(frame,0));
                     vec2 dx=vec2(stepUV.x,0), dy=vec2(0,stepUV.y);
-                    c.rgb=clamp(c.rgb+effects.x*(4.0*c.rgb-texture(frame,at+dx).rgb-texture(frame,at-dx).rgb
-                        -texture(frame,at+dy).rgb-texture(frame,at-dy).rgb),0.0,1.0);
+                    vec3 detail=(effects.x+unsharp.x)*(4.0*c.rgb-texture(frame,at+dx).rgb-texture(frame,at-dx).rgb
+                        -texture(frame,at+dy).rgb-texture(frame,at-dy).rgb);
+                    if(unsharp.y>0.0) detail+=unsharp.y*(4.0*c.rgb-texture(frame,at+dx+dy).rgb
+                        -texture(frame,at+dx-dy).rgb-texture(frame,at-dx+dy).rgb-texture(frame,at-dx-dy).rgb);
+                    c.rgb=clamp(c.rgb+detail,0.0,1.0);
                 }
                 vec3 p=clamp(c.rgb,0.0,1.0)*(size-1.0);
                 ivec3 a=ivec3(floor(p)), b=min(a+1,ivec3(int(size)-1)); vec3 f=fract(p);
@@ -110,7 +140,7 @@ export class PortraitFilterRenderer {
         this.textures = new Map();
     }
 
-    apply(canvas, filters, frameFilters = filters) {
+    apply(canvas, filters, frameFilters = filters, frame = 0) {
         if (!filters.length || !this.data) return;
         if (!this.canvas) this._init();
         const gl = this.gl;
@@ -126,23 +156,28 @@ export class PortraitFilterRenderer {
         }
         if (!gl) {
             const ctx=canvas.getContext('2d'), image=ctx.getImageData(0,0,canvas.width,canvas.height);
-            for (const {preset, strength} of filters) {
+            for (const {preset, strength, spatial} of filters) {
                 const lut = this._lut(preset);
-                if (lut) applyLutPixels(image.data, lut, preset, strength);
+                if (!lut || !strength) continue;
+                if (spatial?.sharpen) sharpenPortrait(image.data, canvas.width, canvas.height,
+                    ...sharpenWeights(spatial, canvas.width, canvas.height, strength));
+                applyLutPixels(image.data, lut, preset, strength);
+                if (spatial?.grain) finishPixels(image.data, canvas.width, canvas.height, spatial.grain*strength, 0, frame);
             }
             ctx.putImageData(image,0,0); return;
         }
         const ctx=canvas.getContext('2d');
-        for (const filter of filters) {
-            const lut = this._lut(filter.preset);
-            const colors = lut?.presets[filter.preset];
-            if (!colors) continue;
-            this._renderLut(canvas, canvas.width, canvas.height, filter.preset, lut.size, colors, filter.strength);
+        for (const {preset, strength, spatial} of filters) {
+            const lut = this._lut(preset);
+            const colors = lut?.presets[preset];
+            if (!colors || !strength) continue;
+            this._renderLut(canvas, canvas.width, canvas.height, preset, lut.size, colors, strength,
+                [0, (spatial?.grain || 0)*strength, 0], frame, spatial);
             ctx.drawImage(this.canvas,0,0);
         }
     }
 
-    _renderLut(source, width, height, key, size, colors, strength, effects = [0,0,0], frame = 0) {
+    _renderLut(source, width, height, key, size, colors, strength, effects = [0,0,0], frame = 0, spatial) {
         const gl = this.gl;
         if (this.canvas.width !== width) this.canvas.width = width;
         if (this.canvas.height !== height) this.canvas.height = height;
@@ -166,6 +201,7 @@ export class PortraitFilterRenderer {
         gl.uniform1f(gl.getUniformLocation(this.program,'size'),size);
         gl.uniform1f(gl.getUniformLocation(this.program,'strength'),strength);
         gl.uniform4f(gl.getUniformLocation(this.program,'effects'),...effects,frame%251);
+        gl.uniform2f(gl.getUniformLocation(this.program,'unsharp'),...sharpenWeights(spatial, width, height, strength));
         gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
     }
 

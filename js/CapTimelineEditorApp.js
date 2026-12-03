@@ -8354,7 +8354,7 @@ export class CapTimelineEditorApp {
         this.projectVideosPanel?.setVideos(this._projectVideos || [], file => this._outputVideoUrl(file), (row, rect) =>
             this._buildCtxMenu([
                 { label: T('project_video_details'), icon: 'info', fn: () => this._openProjectVideoDetails(row) },
-                { label: T('open_output_directory'), icon: 'squareArrowOutUpRight', fn: () => void this._revealOutput({ filename: row.file }) },
+                { label: T('open_output_directory'), icon: 'folderOpen', fn: () => void this._revealOutput({ filename: row.file }) },
                 { label: T('delete_btn'), icon: 'trash', danger: true, fn: () => {
                     this._openDeleteConfirm(T("confirm_recycle_generated_file", { name: row.file }), async () => {
                         await this._recycleGeneratedFile(row.file);
@@ -9732,7 +9732,7 @@ export class CapTimelineEditorApp {
                         catch (error) { showCapAlert(T("import_asset_failed", { msg: error instanceof Error ? error.message : String(error) })); }
                         finally { more.disabled = false; }
                     } },
-                    { label: T("open_output_directory"), icon: "squareArrowOutUpRight", fn: () => void this._revealOutput({ filename: row.file }) },
+                    { label: T("open_output_directory"), icon: "folderOpen", fn: () => void this._revealOutput({ filename: row.file }) },
                     { label: row.enabled !== false ? T("disable_label") : T("enable_label"), icon: row.enabled !== false ? "eyeOff" : "eye", fn: () => this._setGeneratedVideoEnabled(clip, row.id, row.enabled === false) },
                     { label: row.muted ? T("unmute_label") : T("mute_label"), icon: row.muted ? "volume" : "volumeOff", fn: () => this._setGeneratedVideoMuted(clip, row.id, !row.muted) },
                     { label: T("delete_btn"), icon: "trash", danger: true, fn: () => this._deleteGeneratedVideo(clip, row.id) },
@@ -14791,7 +14791,7 @@ export class CapTimelineEditorApp {
                 },
             });
             items.push({
-                label: T("open_folder_btn"), icon: "squareArrowOutUpRight",
+                label: T("open_folder_btn"), icon: "folderOpen",
                 disabled: status.location === "missing",
                 fn: () => void this._revealOutput({filename: file, location: status.location || "input", kind}),
             });
@@ -18472,14 +18472,17 @@ export class CapTimelineEditorApp {
                 ? { label: T("menu_abort"), icon: "stop", fn: () => void this._abortClipDownstream(clip) }
                 : { label: T("menu_run"), icon: "play", fn: () => void this._runClipDownstream(clip) });
             generation.push(
-                { label: draftT("generate"), icon: "listCollapse", fn: () => void this._runH3Stage(clip, "draft") },
+                { label: draftT("generate"), icon: "layers", fn: () => void this._runH3Stage(clip, "draft") },
                 { label: T("run_track_right_menu"), icon: "chevronRight", fn: () => void this._runSelectedTrackSide("right", clip) },
                 { label: T("run_track_left_menu"), icon: "chevronLeft", fn: () => void this._runSelectedTrackSide("left", clip) },
             );
             prompts.push({ label: T("menu_ai_optimize_prompt"), icon: "sparkles", fn: () => void this._openAiOptimizeModal(clip) });
-            if (this._clipGeneratedVideos(m).length) media.push({ label: T("menu_trim_video"), icon: "timeline", fn: () => void this._openGenEditModal(clip) });
-            media.push({ label: T("reference_timeline"), icon: "timeline", fn: () => void this._openGenEditModal(clip, {reference: true}) });
-            media.push({ label: T("linked_generated_videos_title"), icon: "link", fn: () => void this._openOutputVideosPicker(clip) });
+            media.push({ label: T("reference_timeline"), icon: "scissors", fn: () => void this._openGenEditModal(clip, {reference: true}) });
+            if (this._clipGeneratedVideos(m).length) media.push({ label: T("menu_trim_video"), icon: "video", fn: () => void this._openGenEditModal(clip) });
+            media.push(
+                { label: T("linked_generated_videos_title"), icon: "link", fn: () => void this._openOutputVideosPicker(clip) },
+                { label: draftCountLabel(m.h3Drafts), icon: "layoutList", fn: () => this._h3DraftVersions.open(clip) },
+            );
             if (clip.hasAudio || this._clipGeneratedVideos(m).length || m.genEditAudios?.length
                 || m.referenceTimeline?.audios?.some(row => row.enabled !== false)
                 || this._clipItems(m).some(item => item.kind === "audio" && item.enabled !== false)) audio.push({
@@ -18504,7 +18507,6 @@ export class CapTimelineEditorApp {
         if (clip.track.type !== "filter" && !isAudio && !isVoiceover && !isSubtitle && !isMedia) media.push(
             { label: T("clear_clip_video_links"), icon: "close", danger: true, disabled: !this._clipGeneratedVideos(m).length,
                 fn: () => void this._clearClipGeneratedVideoLinks(clip) },
-            { label: draftCountLabel(m.h3Drafts), icon: "video", fn: () => this._h3DraftVersions.open(clip) },
         );
         const grouping = [
             { label: T("menu_group_clips"), icon: "grid", fn: () => this._setClipGroup(false), disabled: this._timeline.getSelectedClips().length < 2 },
@@ -20143,7 +20145,7 @@ export class CapTimelineEditorApp {
                     fn: () => void this._newProjectFromSelectedClips() },
                 ...(this._launcherProject ? [
                     { label: launcherT("save"), icon: "save", fn: () => void this._saveLauncherProject(false) },
-                    { label: launcherT("folder"), icon: "squareArrowOutUpRight", disabled: !this._launcherProject.session, fn: () => void this._openLauncherProjectFolder() },
+                    { label: launcherT("folder"), icon: "folderOpen", disabled: !this._launcherProject.session, fn: () => void this._openLauncherProjectFolder() },
                 ] : []),
                 { label: referenceT("title"), icon: "insert", fn: () => {
                     this._referenceProject ??= new ReferenceProject({ host: this._overlay, apiURL: path => api.apiURL(path),

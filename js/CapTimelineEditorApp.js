@@ -15060,7 +15060,7 @@ export class CapTimelineEditorApp {
         return true;
     }
 
-    _createInsertTrack(kind) {
+    _createInsertTrack(kind, index = null) {
         const type = kind === "audio"
             ? "audio"
             : kind === "voiceover"
@@ -15068,7 +15068,7 @@ export class CapTimelineEditorApp {
                 : isMediaTrackType(kind)
                     ? "video"
                     : "image";
-        const track = this._timeline.addTrack({
+        const options = {
             type,
             name: type === "audio"
                 ? T("audio_track_name")
@@ -15078,13 +15078,15 @@ export class CapTimelineEditorApp {
                         ? T("media_track_name")
                         : T("director_track_name"),
             height: trackHeightFor(type),
-        });
+        };
+        const track = index === null ? this._timeline.addTrack(options) : this._timeline.addTrackAt(options, index);
         this._trackInfo.set(track.id, {
             trackIndex: this._nextTrackIndex(),
             role: type === "audio" ? "audio" : type === "voiceover" ? "voiceover" : isMediaTrackType(type) ? "media" : "director",
         });
         this._setupTrackControls(track);
-        this._applyTrackTypeOrder();
+        if (index === null) this._applyTrackTypeOrder();
+        else this._syncTrackOrder();
         return track;
     }
 
@@ -18804,8 +18806,15 @@ export class CapTimelineEditorApp {
                 };
                 this._trackInfo.set(track.id, info);
             }
+        } else if (isMediaTrackType(snap.trackType)) {
+            track = this._createInsertTrack("video");
         } else {
-            track = this._createInsertTrack(isMediaTrackType(snap.trackType) ? "video" : "image");
+            const tracks = this._timeline.tracks;
+            const source = this._timeline.getTrack(snap.trackId);
+            const before = isDirectorTrackType(source?.type) ? source
+                : tracks.find(t => isDirectorTrackType(t.type))
+                    ?? tracks.find(t => isVoiceoverTrackType(t.type) || t.type === "audio");
+            track = this._createInsertTrack("image", before ? tracks.indexOf(before) : tracks.length);
         }
         return track;
     }

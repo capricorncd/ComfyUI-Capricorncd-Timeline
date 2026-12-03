@@ -13,18 +13,20 @@ function method(name) {
     const start = source.indexOf(`    ${name}(`);
     assert(start >= 0, name);
     const body = source.slice(start, source.indexOf('\n    }', start) + 6);
-    return new Function('CapTimelineEditorApp', 'uid', 'pickSubtitleStyle', 'defaultSubtitleMeta',
-        `${helpers}\nreturn ({${body}}).${name}`)(ClipApp, () => `id_${++serial}`, value => ({...value}), () => ({}));
+    return new Function('CapTimelineEditorApp', 'uid', 'pickSubtitleStyle', 'defaultSubtitleMeta', 'T', 'trackHeightFor',
+        `${helpers}\nreturn ({${body}}).${name}`)(ClipApp, () => `id_${++serial}`, value => ({...value}), () => ({}), key => key, () => 48);
 }
 function fixture() {
     const tracks = [], selected = [];
-    const addTrack = type => {
+    const addTrack = (type, index = tracks.length) => {
         const track = { id: `track_${++serial}`, type, clips: [], locked: false, visible: true };
-        tracks.push(track);
+        tracks.splice(index, 0, track);
         return track;
     };
     const tl = {
         tracks, currentTime: 12, _selectedIds: new Set(),
+        addTrack: ({type}) => addTrack(type),
+        addTrackAt: ({type}, index) => addTrack(type, index),
         getTrack: id => tracks.find(t => t.id === id),
         getSelectedClips: () => selected,
         addClip(trackId, data) {
@@ -42,7 +44,8 @@ function fixture() {
     const app = {
         _timeline: tl, _meta: new Map(), _trackInfo: new Map(),
         _cloneClipMeta: value => structuredClone(value),
-        _createInsertTrack: addTrack, _addUserTrack: addTrack,
+        _addUserTrack: addTrack, _nextTrackIndex: () => tracks.length,
+        _setupTrackControls() {}, _syncTrackOrder() {}, _applyTrackTypeOrder() {},
         _allAudioTracks: () => tracks.filter(t => t.type === 'audio'),
         _allVoiceoverTracks: () => tracks.filter(t => t.type === 'voiceover'),
         _allTextTracks: () => tracks.filter(t => t.type === 'text'),
@@ -52,7 +55,7 @@ function fixture() {
         _recordUndo() {}, _ensureTimelineLength() {}, _decorateClip() {},
         _updatePromptPanel() {}, _refreshTimelineDuration() {}, _scheduleProgramPreview() {}, _saveToWidgets() {},
     };
-    for (const name of ['_snapshotClip', '_copySelectedClips', '_pasteTrackCandidates', '_resolvePasteTrack', '_createPasteTrack', '_trackHasRoom', '_pasteGroupFitsAt', '_pasteClips']) app[name] = method(name);
+    for (const name of ['_snapshotClip', '_copySelectedClips', '_pasteTrackCandidates', '_resolvePasteTrack', '_createInsertTrack', '_createPasteTrack', '_trackHasRoom', '_pasteGroupFitsAt', '_pasteClips']) app[name] = method(name);
     const copy = type => {
         const track = addTrack(type);
         const clip = tl.addClip(track.id, {name:'source', src:'video.mp4', startTime:2, duration:5,
@@ -164,3 +167,23 @@ for (const type of ['image', 'video', 'audio', 'text', 'voiceover', 'filter']) {
     assert.deepEqual(tl.getSelectedClips().map(c => c.startTime), [2,10]);
 }
 console.log('Paste reuses compatible free tracks, skips locked/hidden tracks, and checks whole groups.');
+
+for (const sourceState of ['occupied', 'removed', 'no directors']) {
+    const {app, tl, tracks, addTrack, copy} = fixture();
+    const subtitle = addTrack('text'), media = addTrack('video');
+    const otherDirector = addTrack('image');
+    otherDirector.locked = true;
+    const filter = addTrack('filter');
+    const source = copy('image');
+    const voiceover = addTrack('voiceover'), audio = addTrack('audio');
+    tl.currentTime = source.startTime;
+    if (sourceState !== 'occupied') tracks.splice(tracks.indexOf(source.track), 1);
+    if (sourceState === 'no directors') tracks.splice(tracks.indexOf(otherDirector), 1);
+    assert(app._pasteClips());
+    const pasted = tl.getSelectedClips()[0];
+    assert.equal(pasted.track.type, 'image');
+    const expected = sourceState === 'occupied' ? [otherDirector, filter, pasted.track, source.track]
+        : sourceState === 'removed' ? [pasted.track, otherDirector, filter] : [filter, pasted.track];
+    assert.deepEqual(tracks.map(t => t.id), [subtitle, media, ...expected, voiceover, audio].map(t => t.id), sourceState);
+}
+console.log('New director tracks are pasted just above their source and preserve surrounding track order.');

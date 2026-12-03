@@ -49,7 +49,7 @@ import { StoryboardPage, normalizeStoryboards, storyboardT } from "./editor/Stor
 import { parseStoryboardDocument, buildStoryboardDocument } from "./editor/StoryboardDocument.js";
 import { FontPicker } from "./editor/FontPicker.js";
 import { stripH3Timing, h3TimingFromFilename, applyH3VideoTrim, restoreH3ClipTiming, replaceH3ContextTail } from "./editor/H3Timing.js";
-import { confirmKeyframeRun, selectedKeyframeRun, addKeyframeVideo } from "./editor/KeyframeRun.js";
+import { confirmKeyframeRun, selectedKeyframeRun, keyframeIntervals, addKeyframeVideo } from "./editor/KeyframeRun.js";
 import { applyContinuationSettings, migrateContinuationSettings } from "./editor/ClipContinuation.js";
 import { planClipRunLayout, clipLayoutList, relatedH3ClipIds } from "./editor/ClipRunValidation.js";
 import { app } from "../../scripts/app.js";
@@ -1495,6 +1495,7 @@ export class CapTimelineEditorApp {
         if (save && this._launcherProject?.session) void this._saveLauncherProject(true);
         this._referenceProject?.dialog.close();
         this._h3DraftVersions?.dialog.close();
+        if (this.aiOptimizeModal && !this.aiOptimizeModal.hidden) this._closeAiOptimizeModal();
         // Invalidate any in-flight _openEditor so it won't rebuild after close.
         this._openGen += 1;
         this._historyReady = false;
@@ -4847,6 +4848,8 @@ export class CapTimelineEditorApp {
                   <div class="cat-te-ai-optimize-tabs cat-te-ai-right-tabs" role="tablist">
                     <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab is-active" data-right-tab="ai">${T("ai_optimize_tab")}</cap-tab-button>
                     <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="preview">${T("video_preview_tab")}</cap-tab-button>
+                    <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="drafts">${T("preview_sampling_btn")} (0/0)</cap-tab-button>
+                    <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="videos">${T("gen_video_label")} (0/0)</cap-tab-button>
                   </div>
                   <div class="cat-te-ai-right-pane cat-te-ai-right-ai" data-right-pane="ai">
                   <div class="cat-te-prompt-includes" aria-label="${T("prompt_includes_label")}">
@@ -5001,6 +5004,12 @@ export class CapTimelineEditorApp {
                       <span>${T("preview_timeline_audio_label")}</span>
                     </label>
                   </div>
+                  </div>
+                  <div class="cat-te-ai-right-pane" data-right-pane="drafts" hidden></div>
+                  <div class="cat-te-ai-right-pane" data-right-pane="videos" hidden>
+                    <div class="cat-te-clip-videos-list"></div>
+                    <p class="cat-te-h3-drafts-hint" hidden>${T("no_matching_videos")}</p>
+                    <cap-button class="cat-te-ai-link-videos">${T("linked_generated_videos_title")}</cap-button>
                   </div>
                 </div>
               </div>
@@ -5595,6 +5604,13 @@ export class CapTimelineEditorApp {
         this._subtitleSpeech = new SubtitleSpeech(this, el);
         this._localAudioJobs = new LocalAudioJobs(this, el);
         this._h3DraftVersions = new H3DraftVersions(this, el);
+        this._promptDrafts = new H3DraftVersions(this, el.querySelector('[data-right-pane="drafts"]'), true);
+        this.aiVideosPane = el.querySelector('[data-right-pane="videos"]');
+        this.aiLinkVideos = this.aiVideosPane.querySelector(".cat-te-ai-link-videos");
+        this.aiLinkVideos.addEventListener("click", () => {
+            const clip = this._findClipById(this._aiOptimizeClipId);
+            if (clip && !clip.track.locked) void this._openOutputVideosPicker(clip);
+        });
         el.querySelector(".cat-te-h3-drafts-open").addEventListener("click", () => this._h3DraftVersions.open(this._selClip));
         this._clipExport = new ClipExport(el);
         this._directorKeyframes = new DirectorKeyframes(this, el.querySelector('.cat-te-director-keyframe'), isDirectorTrackType);
@@ -8798,7 +8814,7 @@ export class CapTimelineEditorApp {
 
     _renderModelPreview(entry = this._modelPreviewEntry, status = "") {
         this._syncPreviewSeedButton();
-        if (!this.aiPreviewPanel) return;
+        if (!this.aiPreviewPanel || this._aiOptimizeRightTab === "drafts" || this._aiOptimizeRightTab === "videos") return;
         this.aiPreviewPanel.hidden = false;
         if (this.aiPreviewStatus) this.aiPreviewStatus.textContent = status;
         const video = this.aiPreviewVideo;
@@ -9681,10 +9697,13 @@ export class CapTimelineEditorApp {
     _renderClipGeneratedVideosList(clip, meta, isAudio) {
         const rows = isAudio ? [] : this._clipGeneratedVideos(meta);
         if (this.clipVideosHost) this.clipVideosHost.hidden = !rows.length;
-        if (!this.clipVideosList) return;
-        if (this.clipVideosList.contains(this._outputVideoHoverAnchor)) this._hideOutputVideoHoverPreview();
-        this.clipVideosList.replaceChildren();
-        for (const [index, row] of rows.entries()) {
+        if (this.clipVideosList) this._renderGeneratedVideoRows(this.clipVideosList, clip, rows);
+    }
+
+    _renderGeneratedVideoRows(list, clip, rows) {
+        if (list.contains(this._outputVideoHoverAnchor)) this._hideOutputVideoHoverPreview();
+        list.replaceChildren();
+        for (const row of rows) {
             const item = document.createElement("div");
             item.className = "cat-te-clip-video-row";
             if (!row.enabled) item.classList.add("is-disabled");
@@ -9693,6 +9712,7 @@ export class CapTimelineEditorApp {
             enable.type = "checkbox";
             enable.className = "cat-te-clip-video-enabled";
             enable.checked = row.enabled !== false;
+            enable.disabled = !!clip.track.locked;
             enable.title = row.enabled ? T("disable_label") : T("enable_label");
             enable.addEventListener("click", (e) => e.stopPropagation());
             enable.addEventListener("change", () => {
@@ -9713,7 +9733,14 @@ export class CapTimelineEditorApp {
             name.setAttribute("truncate", "");
             name.textContent = String(row.file || "").split(/[\\/]/).pop() || T("asset_fallback_name");
             name.title = row.file || "";
-            name.addEventListener("click", () => this._openGenVideoModal(clip, index));
+            name.addEventListener("click", () => {
+                const all = this._clipGeneratedVideos(this._ensureClipMeta(clip));
+                let index = all.findIndex(item => item.id === row.id);
+                if (index < 0) index = all.findIndex(item => item.file === row.file);
+                if (index < 0) return;
+                if (clip.track.locked) this._openProjectVideoDetails(row);
+                else this._openGenVideoModal(clip, index);
+            });
 
             const more = document.createElement("cap-dropdown-button");
             more.className = "cat-te-clip-video-more";
@@ -9731,9 +9758,10 @@ export class CapTimelineEditorApp {
                         finally { more.disabled = false; }
                     } },
                     { label: T("open_output_directory"), icon: "folderOpen", fn: () => void this._revealOutput({ filename: row.file }) },
-                    { label: row.enabled !== false ? T("disable_label") : T("enable_label"), icon: row.enabled !== false ? "eyeOff" : "eye", fn: () => this._setGeneratedVideoEnabled(clip, row.id, row.enabled === false) },
-                    { label: row.muted ? T("unmute_label") : T("mute_label"), icon: row.muted ? "volume" : "volumeOff", fn: () => this._setGeneratedVideoMuted(clip, row.id, !row.muted) },
-                    { label: T("delete_btn"), icon: "trash", danger: true, fn: () => this._deleteGeneratedVideo(clip, row.id) },
+                    { label: row.enabled !== false ? T("disable_label") : T("enable_label"), icon: row.enabled !== false ? "eyeOff" : "eye", disabled: !!clip.track.locked, fn: () => this._setGeneratedVideoEnabled(clip, row.id, row.enabled === false) },
+                    { label: row.muted ? T("unmute_label") : T("mute_label"), icon: row.muted ? "volume" : "volumeOff", disabled: !!clip.track.locked, fn: () => this._setGeneratedVideoMuted(clip, row.id, !row.muted) },
+                    { label: draftT("unlink"), icon: "unlink", disabled: !!clip.track.locked, fn: () => this._removeGeneratedVideo(clip, row.id) },
+                    { label: T("delete_btn"), icon: "trash", danger: true, disabled: !!clip.track.locked, fn: () => this._deleteGeneratedVideo(clip, row.id) },
                 ], rect.left, rect.bottom + 4, { ignoreNextClick: false });
                 item.classList.add("menu-open");
                 menu.addEventListener("menu-dismissed", () => item.classList.remove("menu-open"), { once: true });
@@ -9741,7 +9769,7 @@ export class CapTimelineEditorApp {
             });
 
             item.append(enable, thumb, name, more);
-            this.clipVideosList.appendChild(item);
+            list.appendChild(item);
             void this._getOutputVideoThumbnail(row.file).then((url) => {
                 if (url && thumb.isConnected) thumb.src = url;
             });
@@ -9975,6 +10003,7 @@ export class CapTimelineEditorApp {
         for (const { destination } of updates) if (destination.target) this._directorKeyframes.save(destination.target);
         this._syncSelectedClip();
         this._refreshFinalPromptDisplay();
+        if (this._aiOptimizeClipId && this._aiOptimizeSrc === "clip" && updates.some(row => row.id === String(this._aiOptimizeClipId))) this._fillAiOptimizeSrc();
         this._saveToWidgets();
         return updates.length;
     }
@@ -12763,7 +12792,7 @@ export class CapTimelineEditorApp {
             });
         }
         this._outputPickerSource = source;
-        if (source) this.outputVideosModal.style.setProperty("--cap-dialog-z-index", "100020");
+        if (source || (this.aiOptimizeModal && this._blockingModal === this.aiOptimizeModal)) this.outputVideosModal.style.setProperty("--cap-dialog-z-index", "100020");
         else this.outputVideosModal.style.removeProperty("--cap-dialog-z-index");
         this._outputPickerKind = kind;
         this._outputVideosClipId = clip.id;
@@ -21887,7 +21916,12 @@ export class CapTimelineEditorApp {
     }
 
     _setAiOptimizeRightTab(tab = "ai") {
-        const next = tab === "preview" ? "preview" : "ai";
+        const next = ["preview", "drafts", "videos"].includes(tab) ? tab : "ai";
+        if (this._aiOptimizeRightTab === "drafts" && next !== "drafts") {
+            this._promptDrafts.stop();
+            this._promptDrafts.inline.replaceChildren();
+        }
+        if (this._aiOptimizeRightTab === "videos" && next !== "videos") this._hideOutputVideoHoverPreview();
         this._aiOptimizeRightTab = next;
         if (this.aiGenerateBtn) this.aiGenerateBtn.hidden = next !== "ai";
         this.aiRightTabs?.forEach((button) => {
@@ -21898,6 +21932,7 @@ export class CapTimelineEditorApp {
         this.aiRightPanes?.forEach((pane) => {
             pane.hidden = pane.dataset.rightPane !== next;
         });
+        if (this._aiOptimizeClipId && this._promptDrafts) this._refreshPromptVersionTabs(true);
         if (next !== "preview") {
             this.aiPreviewVideo?.pause();
             this._stopModelPreviewAudio();
@@ -21929,6 +21964,52 @@ export class CapTimelineEditorApp {
         const tab = this._aiOptimizeSrc || "clip";
         setRichPromptValue(this.aiSrcText, this._promptManagerValue(tab, clip), true);
         this.aiSrcText.placeholder = "";
+    }
+
+    _promptVersionInterval(clip) {
+        const keyframe = this._aiOptimizeKeyframe;
+        if (!keyframe) return null;
+        const {target, point} = keyframe;
+        const fps = this.getFps();
+        const localTime = p => (p.time - target.start) / target.rate;
+        const start = Math.round(localTime(point) * fps);
+        const points = this._directorKeyframes.points(target).map(p => ({time: localTime(p)}));
+        const interval = keyframeIntervals(clip.duration, fps, points).find(row => row.start_frame === start);
+        return {fps, start_frame: start, end_frame: interval?.end_frame ?? start};
+    }
+
+    _refreshPromptVersionTabs(force = false) {
+        if (!this._aiOptimizeClipId || this.aiOptimizeModal.hidden) return;
+        const clip = this._findClipById(this._aiOptimizeClipId);
+        if (!clip) { this._closeAiOptimizeModal(); return; }
+        const manager = this._promptDrafts;
+        const interval = this._promptVersionInterval(clip);
+        const drafts = manager.rows(clip, interval);
+        const videos = this._clipGeneratedVideos(this._ensureClipMeta(clip)).filter(row => manager.inInterval(row, interval));
+        const tab = this._aiOptimizeRightTab;
+        for (const button of this.aiRightTabs) {
+            const kind = button.dataset.rightTab;
+            if (kind !== "drafts" && kind !== "videos") continue;
+            const label = kind === "drafts" ? draftCountLabel(drafts, T("preview_sampling_btn")) : draftCountLabel(videos, T("gen_video_label"));
+            if (button.textContent !== label) button.textContent = label;
+        }
+        if (tab !== "drafts" && tab !== "videos") return;
+        const rows = tab === "drafts" ? drafts : videos;
+        const state = JSON.stringify([clip.id, interval, !!clip.track.locked, tab, rows.map(row => [row.id, row.file, row.enabled, row.muted])]);
+        if (!force && this._promptVersionState === state) return;
+        this._promptVersionState = state;
+        if (tab === "drafts") {
+            manager.clipId = clip.id;
+            manager.interval = interval;
+            manager.render();
+            if (force) void this._restoreH3DraftHistory(clip).catch(() => {});
+        }
+        if (tab === "videos") {
+            this._renderGeneratedVideoRows(this.aiVideosPane.querySelector(".cat-te-clip-videos-list"), clip, videos);
+            this.aiVideosPane.querySelector("p").hidden = videos.length > 0;
+            this.aiLinkVideos.hidden = !!interval;
+            this.aiLinkVideos.disabled = !!clip.track.locked;
+        }
     }
 
     _restoreAiOutputLanguage() {
@@ -22028,6 +22109,11 @@ export class CapTimelineEditorApp {
         this._cancelAiOptimize();
         if (!this.aiOptimizeModal) return;
         this.aiOptimizeModal.hidden = true;
+        this._promptDrafts.stop();
+        this._promptDrafts.inline.replaceChildren();
+        this._promptDrafts.clipId = null;
+        this._promptVersionState = null;
+        this._hideOutputVideoHoverPreview();
         this.aiPreviewVideo?.pause();
         this._aiOptimizeClipId = null;
         this._aiOptimizeKeyframe = null;
@@ -22069,6 +22155,8 @@ export class CapTimelineEditorApp {
         this.aiGenerateStatus.setStatus("");
         const meta = this._ensureClipMeta(clip);
         this._aiOptimizeClipId = clip.id;
+        this._promptDrafts.previewId = null;
+        this._refreshPromptVersionTabs(true);
         this._syncPreviewSeedButton();
         this._syncWorkflowRunButton();
         void this._refreshWorkflowQueue();
@@ -22932,6 +23020,7 @@ export class CapTimelineEditorApp {
         const storyboardWidget = this._w("storyboard_json");
         if (storyboardWidget && !this._storyboardLoadError) storyboardWidget.value = JSON.stringify(this._buildStoryboardDocument());
         this._writeProjectJson(JSON.stringify(this._buildProject()));
+        if (this._aiOptimizeClipId) this._refreshPromptVersionTabs();
         try { this._persistViewToLocalCache(); } catch { /* ignore */ }
         try { this._persistPanelLayout(); } catch { /* ignore */ }
     }
@@ -23192,6 +23281,7 @@ export class CapTimelineEditorApp {
         this._renderMediaGrid();
         if (this._aiOptimizeClipId && this._aiOptimizeSrc === "resource") this._renderAiResource();
         if (this._h3DraftVersions?.dialog.open) this._h3DraftVersions.render();
+        if (this._aiOptimizeClipId) this._refreshPromptVersionTabs(true);
         if (this.aiOptimizeModal && !this.aiOptimizeModal.hidden) this._syncAiPromptTargetControls();
     }
 

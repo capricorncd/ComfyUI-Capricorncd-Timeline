@@ -58,8 +58,8 @@ export const draftT = makeT({
     },
 });
 
-export function draftCountLabel(rows = []) {
-    return `${draftT('title')} (${rows.filter(row => row.enabled !== false).length}/${rows.length})`;
+export function draftCountLabel(rows = [], title = draftT('title')) {
+    return `${title} (${rows.filter(row => row.enabled !== false).length}/${rows.length})`;
 }
 
 export function draftStartTime(row) {
@@ -76,8 +76,12 @@ export function draftGeneratedTime(row) {
 }
 
 export class H3DraftVersions {
-    constructor(editor, host) {
+    constructor(editor, host, inline = false) {
         this.editor = editor;
+        if (inline) {
+            this.inline = host;
+            return;
+        }
         this.dialog = document.createElement('cap-dialog');
         this.dialog.className = 'cat-te-h3-drafts';
         this.dialog.setAttribute('close-label', draftT('close'));
@@ -86,7 +90,7 @@ export class H3DraftVersions {
     }
 
     stop() {
-        this.dialog.querySelectorAll('video').forEach(video => video.pause());
+        (this.inline || this.dialog).querySelectorAll('video').forEach(video => video.pause());
     }
 
     open(clip, interval = null) {
@@ -95,7 +99,7 @@ export class H3DraftVersions {
         this.interval = interval;
         this.previewId = null;
         this.render();
-        if (!this.dialog.open) this.dialog.show();
+        if (this.dialog && !this.dialog.open) this.dialog.show();
         void this.editor._restoreH3DraftHistory(clip).catch(() => {});
     }
 
@@ -160,7 +164,16 @@ export class H3DraftVersions {
         if (this.editor._selClip?.id === clip.id) {
             this.editor._setVisualSettingsEnabled(true, this.editor._ensureClipMeta(clip));
         }
-        this.render();
+        this.refreshAfterChange(clip.id);
+    }
+
+    refreshAfterChange(clipId = this.clipId) {
+        if (!this.inline) {
+            this.render();
+            return;
+        }
+        const manager = this.editor._h3DraftVersions;
+        if (manager.dialog.open && manager.clipId === clipId) manager.render();
     }
 
     disableAll(clips = this.clips(), interval = null) {
@@ -179,7 +192,7 @@ export class H3DraftVersions {
         }
         this.editor._scheduleProgramPreview();
         if (this.editor._timeline?._playing) this.editor._startAudioPlayback();
-        if (this.dialog.open) this.render();
+        if (this.inline || this.dialog.open) this.refreshAfterChange();
     }
 
     unlink(clip, ids) {
@@ -238,11 +251,8 @@ export class H3DraftVersions {
                 const result = await editor._requestH3DraftFiles('associate', {
                     directory: 'capricorncd-timeline/h3_drafts', clip_id: clip.id,
                 });
-                return result.versions.filter(row => {
-                    const part = row.keyframe_segment;
-                    return !interval || (part && part.fps === interval.fps
-                        && part.start_frame >= interval.start_frame && part.end_frame <= interval.end_frame);
-                }).map(row => ({...row, mtime: Date.parse(draftGeneratedTime(row).replace(' ', 'T')) / 1000 || 0}));
+                return result.versions.filter(row => this.inInterval(row, interval))
+                    .map(row => ({...row, mtime: Date.parse(draftGeneratedTime(row).replace(' ', 'T')) / 1000 || 0}));
             },
             add: row => {
                 if (editor._openGen !== openGen || editor._findClipById(clip.id) !== clip
@@ -258,23 +268,17 @@ export class H3DraftVersions {
         });
     }
 
-    rows(clip, interval = this.interval) {
-        return (this.editor._ensureClipMeta(clip).h3Drafts || []).filter(row => {
-            if (!interval) return true;
-            const part = row.keyframe_segment;
-            return part && part.fps === interval.fps && part.start_frame >= interval.start_frame
-                && part.end_frame <= interval.end_frame;
-        });
+    inInterval(row, interval) {
+        const part = row.keyframe_segment;
+        return !interval || (part && part.fps === interval.fps && part.start_frame >= interval.start_frame
+            && part.end_frame <= interval.end_frame);
     }
 
-    render() {
-        const clip = this.editor._findClipById(this.clipId);
-        if (!clip) { this.dialog.close(); return; }
-        const rows = [...this.rows(clip)].sort((a, b) => draftGeneratedTime(b).localeCompare(draftGeneratedTime(a)));
-        const current = rows.find(row => row.id === this.previewId) || rows[0];
-        const listScroll = this.dialog.querySelector(".cat-te-h3-drafts-list")?.scrollTop || 0;
-        this.stop();
-        this.dialog.replaceChildren();
+    rows(clip, interval = this.interval) {
+        return (this.editor._ensureClipMeta(clip).h3Drafts || []).filter(row => this.inInterval(row, interval));
+    }
+
+    renderHeader(clip) {
         const title = document.createElement('span');
         title.className = 'cat-te-h3-drafts-title';
         title.textContent = `${clip.name || clip.id} · ${draftT('title')}`;
@@ -287,6 +291,7 @@ export class H3DraftVersions {
         const clips = this.clips();
         const index = clips.findIndex(item => item.id === clip.id);
         header.append(title);
+        this.dialog.append(header);
         for (const [delta, key, icon] of [[-1, 'previous_clip', 'chevronLeft'], [1, 'next_clip', 'chevronRight']]) {
             const button = document.createElement('cap-button');
             button.slot = delta < 0 ? 'previous' : 'next';
@@ -299,6 +304,19 @@ export class H3DraftVersions {
             button.addEventListener('click', () => this.step(delta));
             this.dialog.append(button);
         }
+    }
+
+    render() {
+        const clip = this.editor._findClipById(this.clipId);
+        const host = this.inline || this.dialog;
+        if (!clip) { this.dialog?.close(); this.inline?.replaceChildren(); return; }
+        if (this.inline?.hidden) return;
+        const rows = [...this.rows(clip)].sort((a, b) => draftGeneratedTime(b).localeCompare(draftGeneratedTime(a)));
+        const current = rows.find(row => row.id === this.previewId) || rows[0];
+        const listScroll = host.querySelector(".cat-te-h3-drafts-list")?.scrollTop || 0;
+        this.stop();
+        host.replaceChildren();
+        if (this.dialog) this.renderHeader(clip);
         const body = document.createElement('div');
         body.className = 'cat-te-h3-drafts-body cat-te-h3-drafts-manager-body';
         if (!rows.length) {
@@ -467,9 +485,10 @@ export class H3DraftVersions {
         associate.textContent = draftT('associate'); associate.disabled = !!clip.track?.locked;
         associate.addEventListener('click', () => this.associate(clip));
         footer.append(associate);
-        for (const action of ['draft']) {
+        if (!this.inline) {
+            const action = 'draft';
             const button = document.createElement('cap-button');
-            button.textContent = draftT(action === 'draft' ? 'generate' : 'hd');
+            button.textContent = draftT('generate');
             button.disabled = !!clip.track?.locked;
             button.addEventListener('click', async () => {
                 button.disabled = true;
@@ -486,7 +505,7 @@ export class H3DraftVersions {
             });
             footer.append(button);
         }
-        this.dialog.append(header, body, footer);
+        host.append(body, footer);
         list.scrollTop = listScroll;
     }
 }

@@ -3705,6 +3705,10 @@ body.cat-te-media-dnd-over-tl {
 .cat-te-ai-right-pane[hidden] {
     display: none !important;
 }
+.cat-te-ai-right-pane > .cat-te-h3-drafts-body { padding: 4px 0; }
+.cat-te-ai-right-pane > .cat-te-clip-videos-list { min-height: 0; max-height: none; }
+.cat-te-ai-right-pane .cat-te-clip-video-row { box-sizing: border-box; }
+.cat-te-ai-link-videos { align-self: flex-start; }
 .cat-te-ai-src-text,
 .cat-te-ai-resource-description,
 .cat-te-ai-system {

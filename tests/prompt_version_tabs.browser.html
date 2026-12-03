@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Prompt Manager version tabs</title>
+<script type="importmap">
+{"imports":{"../../scripts/app.js":"data:text/javascript,export const app={}","../../scripts/api.js":"data:text/javascript,export const api={}"}}
+</script>
+<link rel="stylesheet" href="../js/cap_timeline_editor.css">
+<div id="fixture" class="cat-te-ai-optimize-right" style="width:480px;height:560px"></div>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import '../js/components/TabButton.js';
+import {H3DraftVersions, draftCountLabel, draftT} from '../js/editor/H3DraftVersions.js';
+import {keyframeIntervals} from '../js/editor/KeyframeRun.js';
+import {iconHtml} from '../js/cap_icons.js';
+
+const assert = (ok, message) => { if (!ok) throw Error(message); };
+try {
+    const source = await (await fetch('../js/CapTimelineEditorApp.js')).text();
+    const tabs = source.slice(source.indexOf('<div class="cat-te-ai-optimize-tabs cat-te-ai-right-tabs"'), source.indexOf('<div class="cat-te-ai-right-pane'));
+    const panes = source.slice(source.indexOf('<div class="cat-te-ai-right-pane" data-right-pane="drafts"'), source.indexOf('</cap-button>', source.indexOf('<cap-button class="cat-te-ai-link-videos"')) + '</cap-button>'.length) + '</div>';
+    const T = key => key;
+    const fixture = document.querySelector('#fixture');
+    fixture.innerHTML = new Function('T', 'return `' + tabs + panes + '`')(T);
+    const manager = {aiOptimizeModal: fixture, aiRightTabs: [...fixture.querySelectorAll('[data-right-tab]')], aiRightPanes: fixture.querySelectorAll('[data-right-pane]'),
+        aiVideosPane: fixture.querySelector('[data-right-pane="videos"]'), aiLinkVideos: fixture.querySelector('.cat-te-ai-link-videos'),
+        _getOutputVideoThumbnail: async () => '', _outputVideoUrl: () => '', _restoreH3DraftHistory: async () => {},
+        _stopModelPreviewAudio() {}, _hideOutputVideoHoverPreview() {}, _recordUndo() {}, _scheduleProgramPreview() {},
+        _generatedPromptTarget: () => null, _ensureClipMeta: c => c.meta, _clipGeneratedVideos: m => m.generatedVideos,
+        _saveToWidgets() { this._refreshPromptVersionTabs(); }, getFps: () => 24,
+        _openGenVideoModal(clip, index) { this.opened = [clip, index]; },
+        _confirmDraftRemoval: async () => true, _requestH3DraftFiles: async () => {},
+        _setGeneratedVideoEnabled(clip, id, enabled) { clip.meta.generatedVideos.find(row => row.id === id).enabled = enabled; this._saveToWidgets(); },
+    };
+    for (const name of ['_refreshPromptVersionTabs', '_setAiOptimizeRightTab', '_promptVersionInterval', '_renderGeneratedVideoRows']) {
+        const start = source.indexOf('    ' + name + '(');
+        const method = source.slice(start, source.indexOf('\n    }', start) + 6);
+        manager[name] = new Function('T', 'draftCountLabel', 'keyframeIntervals', 'iconHtml', 'storyboardT', 'draftT',
+            'return ({' + method + '}).' + name)(T, draftCountLabel, keyframeIntervals, iconHtml, T, draftT);
+    }
+    const segment = (start_frame, end_frame) => ({fps:24, start_frame, end_frame});
+    const rows = [{id:'a', enabled:false}, {id:'b', keyframe_segment:segment(0,24)}, {id:'c', keyframe_segment:segment(24,48)}];
+    const clip = {id:'one', duration:2, track:{type:'image'}, meta:{h3Drafts:structuredClone(rows), generatedVideos:rows.map(row => ({...row, file:row.id+'.mp4'}))}};
+    const empty = {id:'two', duration:2, track:clip.track, meta:{h3Drafts:[], generatedVideos:[]}};
+    manager._findClipById = id => [clip, empty].find(c => c.id === id);
+    manager._h3DraftVersions = new H3DraftVersions(manager, fixture);
+    manager._promptDrafts = new H3DraftVersions(manager, fixture.querySelector('[data-right-pane="drafts"]'), true);
+    manager._aiOptimizeClipId = clip.id;
+    const [ai, preview, drafts, videos] = manager.aiRightTabs;
+    assert([ai, preview, drafts, videos].map(b => b.dataset.rightTab).join() === 'ai,preview,drafts,videos', 'tab order');
+    const select = tab => manager._setAiOptimizeRightTab(tab.dataset.rightTab);
+    const count = (tab, text) => assert(tab.textContent.endsWith('('+text+')'), tab.textContent + ' expected ' + text);
+    select(drafts);
+    count(drafts,'2/3'); count(videos,'2/3');
+    const panel = manager._promptDrafts.inline;
+    assert(panel.querySelectorAll('.cat-te-h3-draft-row').length === 3, 'embedded draft cards');
+    panel.querySelector('input[type=checkbox]').click(); count(drafts,'3/3');
+    panel.querySelector('.cat-te-h3-draft-row [aria-label="' + draftT('unlink') + '"]').click(); count(drafts,'2/2');
+    const playing = panel.querySelector('.cat-te-h3-drafts-manager-body');
+    clip.meta.generatedVideos.push({id:'new', file:'new.mp4'});
+    manager._saveToWidgets(); count(videos,'3/4');
+    assert(panel.contains(playing), 'a new generated version keeps the active draft preview mounted');
+    clip.meta.generatedVideos.pop(); manager._saveToWidgets(); count(videos,'2/3');
+    await manager._promptDrafts.deleteVersions(clip, [clip.meta.h3Drafts[0]]);
+    count(drafts,'1/1');
+    select(videos);
+    assert(panel.hidden && !panel.querySelector('video'), 'leaving drafts releases player');
+    manager.aiVideosPane.querySelector('input').click(); count(videos,'3/3');
+    const points = [{time:10}, {time:12}];
+    manager._directorKeyframes = {points:() => points};
+    manager._aiOptimizeKeyframe = {target:{clip,start:10,rate:2},point:points[1]};
+    manager._refreshPromptVersionTabs(true);
+    count(drafts,'1/1'); count(videos,'1/1');
+    const row = manager.aiVideosPane.querySelector('.cat-te-clip-video-name');
+    assert(row.textContent === 'c.mp4', 'only selected interval');
+    row.click(); assert(manager.opened[0] === clip && manager.opened[1] === 2, 'filtered row opens its original video');
+    clip.track.locked = true; manager._refreshPromptVersionTabs(); assert(manager.aiVideosPane.querySelector('input').disabled, 'locked track');
+    manager._aiOptimizeKeyframe = null; manager._aiOptimizeClipId = empty.id; manager._refreshPromptVersionTabs(true);
+    count(drafts,'0/0'); count(videos,'0/0'); assert(!manager.aiVideosPane.querySelector('p').hidden, 'empty Clip');
+    document.querySelector('#result').textContent = 'PASS: version management, live counts, interval scope, locks, empty Clips and playback cleanup';
+} catch (error) { document.querySelector('#result').textContent = 'FAIL: ' + error.stack; }
+</script>

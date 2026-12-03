@@ -2029,20 +2029,6 @@ body.cat-te-media-dnd-over-tl {
     transform: translateY(-50%);
 }
 
-.cat-te-clip-thumb-subtitle:not([hidden]) {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    font-size: calc(var(--cat-font-size, 1rem) * 2);
-    font-weight: 700;
-    color: #ff9e4a;
-    background: rgba(255, 158, 74, 0.12);
-    border-radius: 4px;
-}
-
 .cat-te-subtitle-panel {
     display: flex;
     flex-direction: column;

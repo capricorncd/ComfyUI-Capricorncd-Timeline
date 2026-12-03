@@ -4111,8 +4111,7 @@ export class CapTimelineEditorApp {
                         <img class="cat-te-clip-thumb" alt="" />
                         <video class="cat-te-clip-thumb-video" muted playsinline hidden></video>
                         <audio class="cat-te-clip-thumb-player" controls preload="metadata" hidden></audio>
-                        <div class="cat-te-clip-thumb-empty" hidden>${T("empty_clip")}</div>
-                        <div class="cat-te-clip-thumb-subtitle" hidden>T</div>
+                        <div class="cat-te-clip-thumb-empty" hidden>${T("resource_no_enabled")}</div>
                       </div>
                     </cap-media-carousel>
                     <div class="cat-te-clip-meta">
@@ -5351,7 +5350,6 @@ export class CapTimelineEditorApp {
         this.clipThumbVideo = el.querySelector(".cat-te-clip-thumb-video");
         this.clipThumbAudio = el.querySelector(".cat-te-clip-thumb-player");
         this.clipThumbEmpty = el.querySelector(".cat-te-clip-thumb-empty");
-        this.clipThumbSubtitle = el.querySelector(".cat-te-clip-thumb-subtitle");
         this.clipVideosHost = el.querySelector(".cat-te-clip-videos");
         this.clipVideosList = el.querySelector(".cat-te-clip-videos-list");
         this.clipVideosOpenBtn = el.querySelector(".cat-te-clip-videos-open");
@@ -20479,7 +20477,6 @@ export class CapTimelineEditorApp {
             this.clipThumbVideo.hidden = true;
         }
         if (this.clipThumbEmpty) this.clipThumbEmpty.hidden = true;
-        if (this.clipThumbSubtitle) this.clipThumbSubtitle.hidden = true;
         if (this.clipVideosHost) this.clipVideosHost.hidden = true;
         if (this.clipVideosList?.contains(this._outputVideoHoverAnchor)) this._hideOutputVideoHoverPreview();
         this.clipVideosList?.replaceChildren();
@@ -20509,7 +20506,6 @@ export class CapTimelineEditorApp {
             this.clipThumbVideo.hidden = true;
         }
         if (this.clipThumbEmpty) this.clipThumbEmpty.hidden = true;
-        if (this.clipThumbSubtitle) this.clipThumbSubtitle.hidden = true;
         this.clipThumbWrap?.classList.remove("cat-te-clip-thumb-audio");
         if (this.clipThumb) {
             this.clipThumb.style.display = "";
@@ -20520,6 +20516,7 @@ export class CapTimelineEditorApp {
         const items = (isAudio || isVoiceover || isSubtitle) ? [] : this._clipItems(m);
         const idx = this._configureClipResourceCarousel(this.clipSwiper, clip, items, this._clipPreviewItemIndex(clip, m));
         const current = items[idx] || null;
+        this.clipSwiper.hidden = isAudio ? !clip.src : isVoiceover ? !this._firstEnabledGeneratedAudio(m) : items.length === 0;
         if (this.clipInfoDetail) this.clipInfoDetail.hidden = false;
 
         if (isAudio || isVoiceover || current?.kind === "audio") {
@@ -20534,21 +20531,12 @@ export class CapTimelineEditorApp {
                 this.clipThumbAudio.src = this._audioUrl(file);
                 this.clipThumbAudio.hidden = false;
             }
-        } else if (isSubtitle) {
-            if (this.clipThumb) {
-                this.clipThumb.removeAttribute("src");
-                this.clipThumb.style.display = "none";
-            }
-            if (this.clipThumbSubtitle) this.clipThumbSubtitle.hidden = false;
         } else if (!current) {
             if (this.clipThumb) {
                 this.clipThumb.removeAttribute("src");
                 this.clipThumb.style.display = "none";
             }
-            if (this.clipThumbEmpty) {
-                this.clipThumbEmpty.hidden = false;
-                this.clipThumbEmpty.textContent = items.length ? T("resource_no_enabled") : T("empty_clip");
-            }
+            if (this.clipThumbEmpty) this.clipThumbEmpty.hidden = !items.length;
         } else if (current.kind === "video") {
             if (this.clipThumb) {
                 this.clipThumb.removeAttribute("src");

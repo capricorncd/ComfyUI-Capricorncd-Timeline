@@ -306,7 +306,7 @@ export class H3DraftVersions {
         }
     }
 
-    render() {
+    render(autoplay = !this.inline) {
         const clip = this.editor._findClipById(this.clipId);
         const host = this.inline || this.dialog;
         if (!clip) { this.dialog?.close(); this.inline?.replaceChildren(); return; }
@@ -335,7 +335,7 @@ export class H3DraftVersions {
             card.classList.toggle('is-playing', current?.id === row.id);
             card.addEventListener('click', event => {
                 if (event.target.closest('cap-button, input, label')) return;
-                this.previewId = row.id; this.render();
+                this.previewId = row.id; this.render(true);
             });
             const label = document.createElement('label');
             const enabled = document.createElement('input');
@@ -352,7 +352,7 @@ export class H3DraftVersions {
             view.setAttribute('aria-pressed', String(current?.id === row.id));
             view.textContent = `${row.width} × ${row.height} · seed ${row.seed}`;
             view.title = view.textContent;
-            view.addEventListener('click', () => { this.previewId = row.id; this.render(); });
+            view.addEventListener('click', () => { this.previewId = row.id; this.render(true); });
             const actions = document.createElement('div');
             actions.className = 'cat-te-h3-draft-actions';
             const unlink = document.createElement('cap-button');
@@ -430,7 +430,7 @@ export class H3DraftVersions {
             detail.className = 'cat-te-h3-draft-detail';
             const video = document.createElement('video');
             video.controls = true;
-            video.autoplay = true;
+            video.autoplay = autoplay;
             video.loop = true;
             video.muted = false;
             video.playsInline = true;

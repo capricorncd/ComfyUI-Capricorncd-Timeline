@@ -84,7 +84,7 @@ console.log('PASS: keyframe manager includes its continuation parts and excludes
 
 const generatedTime = new Function(source.slice(source.indexOf('export function draftGeneratedTime'),
     source.indexOf('export class H3DraftVersions')).replace('export function', 'return function'))();
-const renderStart = source.indexOf('    render() {');
+const renderStart = source.indexOf('    render(');
 const sorted = new Function('draftGeneratedTime', 'clip',
     source.slice(source.indexOf('        const rows =', renderStart), source.indexOf('        const listScroll =', renderStart))
     + 'return {rows, current};');

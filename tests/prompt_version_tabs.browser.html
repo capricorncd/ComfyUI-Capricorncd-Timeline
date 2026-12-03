@@ -53,6 +53,12 @@ try {
     count(drafts,'2/3'); count(videos,'2/3');
     const panel = manager._promptDrafts.inline;
     assert(panel.querySelectorAll('.cat-te-h3-draft-row').length === 3, 'embedded draft cards');
+    const player = () => panel.querySelector('video');
+    assert(player().controls && player().paused && !player().autoplay, 'entering drafts waits for playback input');
+    panel.querySelector('.cat-te-h3-draft-row cap-button').click();
+    assert(player().autoplay, 'selecting a preview explicitly requests playback');
+    select(videos); select(drafts);
+    assert(player().paused && !player().autoplay, 'returning to drafts also starts paused');
     panel.querySelector('input[type=checkbox]').click(); count(drafts,'3/3');
     panel.querySelector('.cat-te-h3-draft-row [aria-label="' + draftT('unlink') + '"]').click(); count(drafts,'2/2');
     const playing = panel.querySelector('.cat-te-h3-drafts-manager-body');

@@ -14404,20 +14404,32 @@ export class CapTimelineEditorApp {
     }
 
     _filterName(preset, fallback) {
-        if (FILTER_PRESETS.includes(preset)) return T('filter_' + preset);
-        return this._localFilters?.get(preset) || fallback || T('filter_unnamed', {id: preset.split('-')[1]?.slice(-8)});
+        const row = this._localFilters?.get(preset);
+        const builtin = FILTER_PRESETS.includes(preset);
+        const base = builtin ? T('filter_' + preset) : row?.name || row?.suggested_name;
+        if (!base) return fallback || T('filter_unnamed', {id: preset.split('-')[1]?.slice(-8)});
+        const labels = [base];
+        if (row?.spatial?.sharpen > 0) labels.push(T('filter_sharpen'));
+        if (row?.spatial?.grain > 0) labels.push(T('filter_grain'));
+        const regions = row?.regions || (['fair','bright','natural'].includes(preset) ? ['skin'] : []);
+        for (const region of regions) labels.push(T('filter_' + region));
+        return labels.join(' · ');
     }
 
     _resolveFilterClipName(clip) {
         const preset = this._meta.get(clip.id)?.filterPreset;
-        if (!isLocalPreset(preset)) return;
-        const id = preset.split('-')[1].slice(-8);
-        if (!['滤镜 #', 'Filter #', 'フィルター #'].some(prefix => clip.name === prefix + id)) return;
-        const name = this._localFilters?.get(preset);
-        if (!name) {
+        if (!preset) return;
+        if (isLocalPreset(preset) && !this._localFilters) {
             void this._loadFilterCatalog();
             return;
         }
+        const row = this._localFilters?.get(preset);
+        const base = FILTER_PRESETS.includes(preset) ? T('filter_' + preset) : row?.name || row?.suggested_name;
+        const id = isLocalPreset(preset) ? preset.split('-')[1].slice(-8) : '';
+        const unnamed = id && ['滤镜 #', 'Filter #', 'フィルター #'].some(prefix => clip.name === prefix + id);
+        if (!base) return;
+        if (!unnamed && clip.name !== base) return;
+        const name = this._filterName(preset);
         clip.name = name;
         const label = clip.el?.querySelector('.tl-clip-label');
         if (label) label.textContent = name;
@@ -14434,8 +14446,7 @@ export class CapTimelineEditorApp {
             if (!response.ok || !Array.isArray(rows)) {
                 throw new Error(T(rows?.error === 'cache_missing' ? 'filter_cache_missing' : 'filter_catalog_failed'));
             }
-            this._localFilters = new Map(rows.filter(row => isLocalPreset(row.id)).map(row => [row.id, row.name || row.suggested_name]));
-            this._filterSpatial = new Map(rows.filter(row => row.spatial).map(row => [row.id, row.spatial]));
+            this._localFilters = new Map(rows.filter(row => isLocalPreset(row.id)).map(row => [row.id, row]));
             for (const key of Object.keys(localStorage)) {
                 if (!key.startsWith(FILTER_FAVORITE_PREFIX)) continue;
                 const id = key.slice(FILTER_FAVORITE_PREFIX.length), current = normalizePreset(id);
@@ -14463,31 +14474,38 @@ export class CapTimelineEditorApp {
 
     _renderPresetLibrary(category) {
         const filters = category === 'filters';
-        const library = document.createElement('cap-preset-library');
+        const existing = this.mediaGrid.querySelector(`cap-preset-library[data-category="${category}"]`);
+        const library = existing || document.createElement('cap-preset-library');
+        library.dataset.category = category;
         const favoritePrefix = filters ? FILTER_FAVORITE_PREFIX : TEXT_FAVORITE_PREFIX;
         if (filters) {
             void this._loadFilterCatalog();
-            const sync = document.createElement('cap-button');
-            sync.slot = 'tools';
-            sync.textContent = T('filter_import_local');
-            sync.disabled = this._filterCatalogBusy;
-            sync.addEventListener('click', () => {
-                sync.disabled = true;
-                void this._loadFilterCatalog(true);
-            });
-            library.append(sync);
-            if (this._filterCatalogMessage) {
+            if (!existing) {
+                const sync = document.createElement('cap-button');
+                sync.slot = 'tools';
+                sync.setAttribute('shape', 'square');
+                sync.innerHTML = iconHtml('import', 16);
+                sync.title = T('filter_import_local');
+                sync.setAttribute('aria-label', sync.title);
+                sync.addEventListener('click', () => {
+                    sync.disabled = true;
+                    void this._loadFilterCatalog(true);
+                });
                 const status = document.createElement('cap-status-message');
                 status.slot = 'status';
-                status.textContent = this._filterCatalogMessage;
-                library.append(status);
+                library.append(sync, status);
+                library.addEventListener('preset-search', ({detail}) => { this._filterSearchQuery = detail; });
+                library.addEventListener('preset-preview', ({detail: {id, active}}) => {
+                    if (!active && this._portraitFilterPreview?.preset !== id) return;
+                    this._portraitFilterPreview = active ? {preset: id, strength: 0.7} : null;
+                    this._programFrameKey = null;
+                    this._scheduleProgramPreview();
+                });
             }
-            library.addEventListener('preset-preview', ({detail: {id, active}}) => {
-                if (!active && this._portraitFilterPreview?.preset !== id) return;
-                this._portraitFilterPreview = active ? {preset: id, strength: 0.7} : null;
-                this._programFrameKey = null;
-                this._scheduleProgramPreview();
-            });
+            library.querySelector('[slot="tools"]').disabled = this._filterCatalogBusy;
+            const status = library.querySelector('[slot="status"]');
+            status.textContent = this._filterCatalogMessage || '';
+            status.hidden = !this._filterCatalogMessage;
         }
         const ids = filters ? this._filterPresetIds() : Object.keys(TEXT_STYLE_PRESETS);
         const rows = ids.map(id => {
@@ -14510,9 +14528,12 @@ export class CapTimelineEditorApp {
         this._presetFavoritesOnly ??= {};
         library.setPresets(rows, {
             favoritesOnly: !!this._presetFavoritesOnly[category], filterLabel: T('preset_favorites'),
+            searchLabel: filters ? T('filter_search') : '', searchQuery: filters ? this._filterSearchQuery : '',
+            noMatchesLabel: T('filter_no_matches'),
             favoriteLabel: T(filters ? 'filter_favorite' : 'text_style_favorite'),
             addLabel: T(filters ? 'filter_add_hint' : 'insert_subtitle_clip_menu'), emptyLabel: T('preset_favorites_empty'),
         });
+        if (existing) return;
         library.addEventListener('preset-filter', ({detail}) => {
             this._presetFavoritesOnly[category] = detail;
             if (filters && this._portraitFilterPreview) {
@@ -14533,7 +14554,7 @@ export class CapTimelineEditorApp {
                 this._insertSubtitleAtTime(this._timeline?.currentTime ?? 0, null, TEXT_STYLE_PRESETS[id]);
             }
         });
-        this.mediaGrid.append(library);
+        this.mediaGrid.replaceChildren(library);
     }
 
     _availableFilterTrack(start, duration) {
@@ -14621,12 +14642,12 @@ export class CapTimelineEditorApp {
         const footer=this._overlay?.querySelector('.cat-te-media-footer');
         if(footer)footer.hidden=!mediaActive;
         if(!mediaActive){
-            this._closeMediaFilterPanel();this.mediaGrid.replaceChildren();
+            this._closeMediaFilterPanel();
             if(category==='text' || category==='filters'){
                 this._renderPresetLibrary(category);
             }else{
                 const empty=document.createElement('div');empty.className='cat-te-media-empty';
-                empty.textContent=T('library_category_empty');this.mediaGrid.append(empty);
+                empty.textContent=T('library_category_empty');this.mediaGrid.replaceChildren(empty);
             }
             return;
         }
@@ -19855,11 +19876,11 @@ export class CapTimelineEditorApp {
 
         for (const layer of layers) {
             if (layer.kind === 'filter') {
-                if (isLocalPreset(layer.preset) && !this._filterSpatial) {
+                if (isLocalPreset(layer.preset) && !this._localFilters) {
                     void this._loadFilterCatalog();
                     if (this._filterCatalogBusy) continue;
                 }
-                const spatial = this._filterSpatial?.get(layer.preset);
+                const spatial = this._localFilters?.get(layer.preset)?.spatial;
                 this._getPortraitFilterRenderer().apply(ctx.canvas, [{...layer, spatial}], filters, Math.round(t*this.getFps()));
                 continue;
             }

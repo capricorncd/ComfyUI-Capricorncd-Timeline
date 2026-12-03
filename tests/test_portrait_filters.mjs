@@ -46,7 +46,8 @@ const rows=method('_clipsFromProjectTracks').call({_jsonClipMediaRows:()=>[]},{t
 const loadedMeta=new Map(), track={id:'track',type:'filter'};
 let loadedClip;
 const app={_meta:loadedMeta,_resolveTrackForClip:()=>track,getFps:()=>24,
-    _resolveFilterClipName:method('_resolveFilterClipName'),
+    _loadFilterCatalog(){},
+    _resolveFilterClipName:method('_resolveFilterClipName'),_filterName:method('_filterName'),
     _addRestoredClip(t,c){loadedClip={...c,track:t};return loadedClip;},_decorateClip(){}};
 await method('_addClipFromJson',true).call(app,rows[0]);
 assert.equal(loadedClip.startTime,0.5);assert.equal(loadedClip.duration,1);
@@ -58,13 +59,21 @@ assert.equal(method('_ensureClipMeta').call(app,loadedClip).filterPreset,importe
 {
     const label = {};
     loadedClip.el = {querySelector: () => label};
-    app._localFilters = new Map([[imported,'深沉·冷调']]);
+    app._localFilters = new Map([[imported,{name:'深沉·冷调'}]]);
     for (const name of ['Filter #123','滤镜 #123','フィルター #123']) {
         loadedClip.name = name;
         app._resolveFilterClipName(loadedClip);
         assert.equal(loadedClip.name, '深沉·冷调');
         assert.equal(label.textContent, loadedClip.name);
     }
+    const row = app._localFilters.get(imported);
+    row.spatial = {sharpen: 1, grain: 0};
+    app._resolveFilterClipName(loadedClip);
+    assert.equal(label.textContent, '深沉·冷调 · filter_sharpen');
+    row.spatial = {grain: 0.08};
+    row.regions = ['skin', 'lips', 'background'];
+    assert.equal(app._filterName(imported), '深沉·冷调 · filter_grain · filter_skin · filter_lips · filter_background');
+    assert.equal(app._filterName('sharpen'), 'filter_sharpen');
     loadedClip.name = '我的片头';
     app._resolveFilterClipName(loadedClip);
     assert.equal(loadedClip.name, '我的片头');

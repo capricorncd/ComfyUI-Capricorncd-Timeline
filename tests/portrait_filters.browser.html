@@ -5,9 +5,10 @@ main{display:flex;gap:24px;flex-wrap:wrap}canvas{width:256px;height:256px;image-
 </style></head><body><h2>Portrait filters</h2><p id="status">Loading…</p><main></main><div id="tracks"></div>
 <script type="importmap">{"imports":{"/scripts/app.js":"data:text/javascript,export const app = {};"}}</script>
 <script type="module">
-import {PortraitFilterRenderer,applyLutPixels,FILTER_PRESETS} from '../js/editor/PortraitFilters.js';
+import {PortraitFilterRenderer,FILTER_PRESETS} from '../js/editor/PortraitFilters.js';
 import {Track} from '../js/timeline/Track.js';
 const renderer=new PortraitFilterRenderer(()=>{});await renderer.ready;
+const software=new PortraitFilterRenderer(()=>{});await software.ready;software.canvas=document.createElement('canvas');
 const main=document.querySelector('main');const source=document.createElement('canvas');source.width=source.height=256;
 const ctx=source.getContext('2d');const image=ctx.createImageData(256,256);
 for(let y=0;y<256;y++)for(let x=0;x<256;x++){
@@ -18,7 +19,9 @@ for(const preset of ['original',...FILTER_PRESETS]){
  title.textContent=preset;canvas.width=canvas.height=256;canvas.getContext('2d').drawImage(source,0,0);
  if(preset!=='original'){
   renderer.apply(canvas,[{preset,strength:0.7}]);
-  const expected=new Uint8ClampedArray(image.data);applyLutPixels(expected,renderer.data,preset,0.7);
+  const reference=document.createElement('canvas');reference.width=reference.height=256;
+  reference.getContext('2d').drawImage(source,0,0);software.apply(reference,[{preset,strength:0.7}]);
+  const expected=reference.getContext('2d').getImageData(0,0,256,256).data;
   const actual=canvas.getContext('2d').getImageData(0,0,256,256).data;
   for(let i=0;i<actual.length;i++)maxError=Math.max(maxError,Math.abs(actual[i]-expected[i]));
  }box.append(title,canvas);main.append(box);

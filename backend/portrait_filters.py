@@ -63,7 +63,9 @@ def collect_filters(tracks, fps):
             if strength > 0 and end > start:
                 preset = normalize_preset(clip.get("filter_preset", "fair"))
                 row = {"preset": preset, "strength": strength, "start": start, "end": end, "paint_order": paint_order}
-                if LOCAL_PRESET.fullmatch(preset):
+                if preset == "sharpen":
+                    row["spatial"] = {"sharpen": 1.5}
+                elif LOCAL_PRESET.fullmatch(preset):
                     if spatial is None:
                         catalog = local_filter_dir() / "index.json"
                         spatial = {item["id"]: item["spatial"] for item in json.loads(catalog.read_bytes())
@@ -76,10 +78,12 @@ def collect_filters(tracks, fps):
 
 def sharpen_kernel(profile, width, height, strength):
     # Separable radius-one blur sampled at the material's reference resolution.
-    side = max(width, height)
-    step = (1000 / 1.1 if side > 1000 else side) / profile["reference_side"]
+    step = 1
+    if "reference_side" in profile:
+        side = max(width, height)
+        step = min(1, (1000 / 1.1 if side > 1000 else side) / profile["reference_side"])
     weight = math.exp(-1 / 224)
-    tap = min(1, step) * weight / (1 + 2*weight)
+    tap = step * weight / (1 + 2*weight)
     gain = profile["sharpen"] * strength
     corner, edge = -gain*tap*tap, -gain*tap*(1-2*tap)
     return [corner, edge, corner, edge, 1-4*(edge+corner), edge, corner, edge, corner]

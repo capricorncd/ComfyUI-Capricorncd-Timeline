@@ -1114,8 +1114,9 @@ body.cat-te-row-resize * {
 }
 
 .cat-te-preset-library {
-    grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: max-content;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 
 .cat-te-media-empty {

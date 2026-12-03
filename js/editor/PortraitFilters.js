@@ -1,6 +1,7 @@
 import {adjustmentCube, adjustmentEffects, sharpenPixels, finishPixels} from './ClipAdjustments.js';
 
-export const FILTER_PRESETS = ['fair', 'bright', 'natural'];
+export const FILTER_PRESETS = ['fair', 'bright', 'natural', 'blur', 'sharpen'];
+const standaloneSharpen = {sharpen: 1.5};
 export const isLocalPreset = preset => /^local-[0-9]{1,24}-[a-f0-9]{32}$/.test(preset);
 export const normalizePreset = preset => typeof preset === 'string'
     ? preset.replace(/^[a-z]{2}-(\d{1,24}-[a-f0-9]{32})$/, 'local-$1') : preset;
@@ -25,10 +26,28 @@ export function activePortraitFilters(tracks, meta, time) {
 function sharpenWeights(profile, width, height, strength) {
     if (!profile?.sharpen) return [0, 0];
     const side = Math.max(width, height);
-    const step = Math.min(1, (side > 1000 ? 1000 / 1.1 : side) / profile.reference_side);
+    const step = profile.reference_side ? Math.min(1, (side > 1000 ? 1000 / 1.1 : side) / profile.reference_side) : 1;
     const weight = Math.exp(-1 / 224);
     const tap = step * weight / (1 + 2 * weight), gain = profile.sharpen * strength;
     return [gain*tap*(1-2*tap), gain*tap*tap];
+}
+
+// Sliding sums keep the software blur linear in pixel count for any radius.
+function boxBlurPass(source, target, width, height, radius, vertical) {
+    const length = vertical ? height : width, lines = vertical ? width : height;
+    const step = vertical ? width*4 : 4, lineStep = vertical ? 4 : width*4;
+    const samples = radius*2+1;
+    for (let line=0; line<lines; line++) {
+        for (let channel=0; channel<3; channel++) {
+            const base = line*lineStep+channel;
+            let sum = source[base]*(radius+1);
+            for (let j=1; j<=radius; j++) sum += source[base+Math.min(j,length-1)*step];
+            for (let i=0; i<length; i++) {
+                target[base+i*step] = sum/samples;
+                sum += source[base+Math.min(length-1,i+radius+1)*step] - source[base+Math.max(0,i-radius)*step];
+            }
+        }
+    }
 }
 
 function sharpenPortrait(pixels, width, height, edge, corner) {
@@ -94,10 +113,22 @@ export class PortraitFilterRenderer {
             precision highp float;
             uniform sampler2D frame; uniform highp sampler3D lut;
             uniform float strength; uniform float size; uniform vec4 effects; uniform vec2 unsharp;
+            uniform ivec2 blur;
             in vec2 uv; out vec4 result;
             void main(){
                 vec2 at=vec2(uv.x,1.0-uv.y);
                 vec4 c=texture(frame,at);
+                int radius=max(blur.x,blur.y);
+                if(radius>0){
+                    vec2 stepUV=vec2(sign(blur))/vec2(textureSize(frame,0));
+                    vec3 sum=c.rgb;
+                    for(int i=1;i<=radius;i++){
+                        vec2 offset=float(i)*stepUV;
+                        sum+=texture(frame,at-offset).rgb+texture(frame,at+offset).rgb;
+                    }
+                    result=vec4(sum/float(2*radius+1),c.a);
+                    return;
+                }
                 if(effects.x>0.0 || unsharp.x>0.0){
                     vec2 stepUV=1.0/vec2(textureSize(frame,0));
                     vec2 dx=vec2(stepUV.x,0), dy=vec2(0,stepUV.y);
@@ -107,6 +138,7 @@ export class PortraitFilterRenderer {
                         -texture(frame,at+dx-dy).rgb-texture(frame,at-dx+dy).rgb-texture(frame,at-dx-dy).rgb);
                     c.rgb=clamp(c.rgb+detail,0.0,1.0);
                 }
+                if(size==0.0){result=c;return;}
                 vec3 p=clamp(c.rgb,0.0,1.0)*(size-1.0);
                 ivec3 a=ivec3(floor(p)), b=min(a+1,ivec3(int(size)-1)); vec3 f=fract(p);
                 vec3 lo=mix(mix(texelFetch(lut,a,0).rgb,texelFetch(lut,ivec3(b.x,a.y,a.z),0).rgb,f.x),
@@ -141,7 +173,7 @@ export class PortraitFilterRenderer {
     }
 
     apply(canvas, filters, frameFilters = filters, frame = 0) {
-        if (!filters.length || !this.data) return;
+        if (!filters.length) return;
         if (!this.canvas) this._init();
         const gl = this.gl;
         // Keep a few recent hover previews, plus every LUT in the current stack.
@@ -154,30 +186,49 @@ export class PortraitFilterRenderer {
                 this.textures.delete(preset);
             }
         }
-        if (!gl) {
-            const ctx=canvas.getContext('2d'), image=ctx.getImageData(0,0,canvas.width,canvas.height);
-            for (const {preset, strength, spatial} of filters) {
-                const lut = this._lut(preset);
-                if (!lut || !strength) continue;
-                if (spatial?.sharpen) sharpenPortrait(image.data, canvas.width, canvas.height,
-                    ...sharpenWeights(spatial, canvas.width, canvas.height, strength));
-                applyLutPixels(image.data, lut, preset, strength);
-                if (spatial?.grain) finishPixels(image.data, canvas.width, canvas.height, spatial.grain*strength, 0, frame);
+        const {width,height} = canvas, ctx=canvas.getContext('2d');
+        const image = gl && width <= this.maxTextureSize && height <= this.maxTextureSize ? null : ctx.getImageData(0,0,width,height);
+        for (const filter of filters) {
+            const {preset,strength} = filter;
+            if (!strength) continue;
+            if (preset === 'blur') {
+                const radius = Math.round(Math.min(128,Math.max(1,Math.min(width,height)*0.025))*strength);
+                if (!radius) continue;
+                if (image) {
+                    const temp = new Uint8ClampedArray(image.data.length);
+                    boxBlurPass(image.data,temp,width,height,radius,false);
+                    boxBlurPass(temp,image.data,width,height,radius,true);
+                } else {
+                    this._renderPass(canvas,width,height,{blurX:radius});
+                    this._renderPass(this.canvas,width,height,{blurY:radius});
+                }
+            } else {
+                const spatial = preset === 'sharpen' ? standaloneSharpen : filter.spatial;
+                const lut = preset === 'sharpen' ? null : this._lut(preset);
+                const colors = lut?.presets[preset];
+                if (!colors && preset !== 'sharpen') continue;
+                const grain = (spatial?.grain || 0)*strength;
+                if (image) {
+                    if (spatial?.sharpen) sharpenPortrait(image.data,width,height,...sharpenWeights(spatial,width,height,strength));
+                    if (lut) applyLutPixels(image.data,lut,preset,strength);
+                    if (grain) finishPixels(image.data,width,height,grain,0,frame);
+                } else {
+                    this._renderPass(canvas,width,height,{key:preset,size:lut?.size,colors,strength,effects:[0,grain,0],frame,spatial});
+                }
             }
-            ctx.putImageData(image,0,0); return;
+            if (!image) {
+                ctx.save();
+                ctx.resetTransform();
+                ctx.globalAlpha = 1;
+                ctx.globalCompositeOperation = 'copy';
+                ctx.drawImage(this.canvas,0,0);
+                ctx.restore();
+            }
         }
-        const ctx=canvas.getContext('2d');
-        for (const {preset, strength, spatial} of filters) {
-            const lut = this._lut(preset);
-            const colors = lut?.presets[preset];
-            if (!colors || !strength) continue;
-            this._renderLut(canvas, canvas.width, canvas.height, preset, lut.size, colors, strength,
-                [0, (spatial?.grain || 0)*strength, 0], frame, spatial);
-            ctx.drawImage(this.canvas,0,0);
-        }
+        if (image) ctx.putImageData(image,0,0);
     }
 
-    _renderLut(source, width, height, key, size, colors, strength, effects = [0,0,0], frame = 0, spatial) {
+    _renderPass(source, width, height, {key, size = 0, colors, strength = 1, effects = [0,0,0], frame = 0, spatial, blurX = 0, blurY = 0}) {
         const gl = this.gl;
         if (this.canvas.width !== width) this.canvas.width = width;
         if (this.canvas.height !== height) this.canvas.height = height;
@@ -185,7 +236,7 @@ export class PortraitFilterRenderer {
         gl.useProgram(this.program);
         gl.activeTexture(gl.TEXTURE1);
         let texture = this.textures.get(key);
-        if (!texture || (key === 'adjust' && this._adjustColors !== colors)) {
+        if (colors && (!texture || (key === 'adjust' && this._adjustColors !== colors))) {
             texture ??= gl.createTexture();
             gl.bindTexture(gl.TEXTURE_3D, texture);
             gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -194,7 +245,7 @@ export class PortraitFilterRenderer {
                 colors instanceof Float32Array ? colors : new Float32Array(colors));
             this.textures.set(key, texture);
             if (key === 'adjust') this._adjustColors = colors;
-        } else gl.bindTexture(gl.TEXTURE_3D, texture);
+        } else gl.bindTexture(gl.TEXTURE_3D, texture ?? null);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D,this.frame);
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
@@ -202,6 +253,7 @@ export class PortraitFilterRenderer {
         gl.uniform1f(gl.getUniformLocation(this.program,'strength'),strength);
         gl.uniform4f(gl.getUniformLocation(this.program,'effects'),...effects,frame%251);
         gl.uniform2f(gl.getUniformLocation(this.program,'unsharp'),...sharpenWeights(spatial, width, height, strength));
+        gl.uniform2i(gl.getUniformLocation(this.program,'blur'),blurX,blurY);
         gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
     }
 
@@ -212,7 +264,7 @@ export class PortraitFilterRenderer {
         if (!w || !h) return media;
         const cube = adjustmentCube(state), effects = adjustmentEffects(state);
         if (this.gl && w <= this.maxTextureSize && h <= this.maxTextureSize) {
-            this._renderLut(media,w,h,'adjust',cube.size,cube.presets.adjust,1,effects,frame);
+            this._renderPass(media,w,h,{key:'adjust',size:cube.size,colors:cube.presets.adjust,effects,frame});
             return this.canvas;
         }
         const off = this._adjustCanvas ??= document.createElement('canvas');

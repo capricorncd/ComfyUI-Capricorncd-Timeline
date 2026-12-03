@@ -880,20 +880,27 @@ def compose_timeline_project(
                     windows.append([start, end])
             if not windows:
                 continue
-            path = write_lut(effect["preset"], effect["strength"])
-            lut_paths.append(path)
-            escaped = path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
             enable = "+".join(visible_between(start, end) for start, end in windows)
+            preset = effect["preset"]
             spatial = effect.get("spatial", {})
             chain = []
-            if spatial:
+            if spatial or preset == "blur":
                 chain.append("format=gbrap")
+            if preset == "blur":
+                radius = int(min(128, max(1, min(width, height)*0.025)) * effect["strength"] + 0.5)
+                if not radius:
+                    continue
+                chain.append(f"avgblur=sizeX={radius}:sizeY={radius}:planes=7:enable='{enable}'")
             if spatial.get("sharpen"):
                 kernel = sharpen_kernel(spatial, width, height, effect["strength"])
                 matrix = " ".join(str(round(k*10000)) for k in kernel)
                 planes = [f"{i}m='{matrix}':{i}rdiv=0.0001" for i in range(3)]
                 chain.append("convolution=" + ":".join(planes) + f":enable='{enable}'")
-            chain.append(f"lut3d=file='{escaped}':interp=trilinear:enable='{enable}'")
+            if preset not in ("blur", "sharpen"):
+                path = write_lut(preset, effect["strength"])
+                lut_paths.append(path)
+                escaped = path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+                chain.append(f"lut3d=file='{escaped}':interp=trilinear:enable='{enable}'")
             if spatial.get("grain"):
                 grain = grain_vignette_filter(spatial["grain"] * effect["strength"], 0)
                 chain.append(f"{grain}:enable='{enable}'")

@@ -113,10 +113,51 @@ def _save_catalog(rows):
     manifest.replace(IMPORTED / "index.json")
 
 
+def _filter_caches():
+    local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+    return sorted(local.glob("*/User Data/Cache/artistEffect"))
+
+
+def _grade_regions(shader):
+    shader = re.sub(r"/\*.*?\*/|//[^\n]*", "", shader, flags=re.S)
+    if "mix(skinColor, lipsColor, lipsMask)" in shader:
+        return ["skin", "lips", "background"]
+    if "mix(newColor.rgb, bgColor.rgb, 1.0-mask)" in shader or "mix(newColor12.rgb, newColor22.rgb, mask)" in shader:
+        return ["skin", "background"]
+    return []
+
+
+def _catalog_regions(rows, caches):
+    changed = False
+    for row in rows:
+        if "regions" in row or not LOCAL_PRESET.fullmatch(row["id"]):
+            continue
+        _, resource, digest = row["id"].split("-")
+        for cache in caches:
+            package = cache / resource / digest
+            if not package.is_dir():
+                continue
+            regions = []
+            for path in package.rglob("*.frag"):
+                if path.name not in {"filter.frag", "skinseg.frag"} or {"metal", "__MACOSX"}.intersection(path.relative_to(package).parts):
+                    continue
+                try:
+                    regions = _grade_regions(path.read_text("utf-8", errors="replace"))
+                except OSError:
+                    continue
+                if regions:
+                    break
+            row["regions"] = regions
+            changed = True
+            break
+    return changed
+
+
 def catalog():
     with _import_lock:
         rows = _read_catalog()
-        if _suggest_names(rows):
+        regions_changed = any("regions" not in row for row in rows) and _catalog_regions(rows, _filter_caches())
+        if _suggest_names(rows) or regions_changed:
             _save_catalog(rows)
         return rows
 
@@ -268,10 +309,11 @@ def _package_lut(package):
         material = package / feature / "material/Filter.material"
         if not material.is_file() or b"share://input.texture" not in material.read_bytes():
             return None
-    if ("mix(newColor.rgb, bgColor.rgb, 1.0-mask)" in shader or "mix(skinColor, lipsColor, lipsMask)" in shader):
+    regions = _grade_regions(shader)
+    if regions:
         def volume(region):
             return _read_volume(texture / f"filter_{region}.3dl.vf")
-        lips = volume("lips") if "mix(skinColor, lipsColor, lipsMask)" in shader else None
+        lips = volume("lips") if "lips" in regions else None
         return _regional_lut(volume("bg"), volume("skin"), lips), {}
     if ("texture(inputImageTexture2, baseColor.rgb)" in shader
             and shader.count("uniform sampler3D") == shader.count("uniform sampler2D") == 1):
@@ -300,8 +342,7 @@ def filter_thumbnail(photo, colors, spatial=None):
 
 
 def import_filters():
-    local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-    caches = sorted(local.glob("*/User Data/Cache/artistEffect"))
+    caches = _filter_caches()
     if not caches:
         raise FileNotFoundError("Local filter cache missing")
     with _import_lock:
@@ -348,6 +389,8 @@ def import_filters():
                     thumb.with_suffix(".tmp").replace(thumb)
                 name = names.get(resource) or common.get("name") or previous.get("name", "")
                 entries[resource] = {"id": preset, "name": name}
+                if previous.get("id") == preset and "regions" in previous:
+                    entries[resource]["regions"] = previous["regions"]
                 if spatial:
                     entries[resource]["spatial"] = spatial
                 if not name and previous.get("id") == preset and previous.get("suggested_name"):
@@ -355,6 +398,7 @@ def import_filters():
             except (ValueError, OSError, IndexError) as exc:
                 log.warning("Skipped local filter %s: %s", resource, exc)
         rows = list(entries.values())
+        _catalog_regions(rows, caches)
         _suggest_names(rows)
         _save_catalog(rows)
         return rows

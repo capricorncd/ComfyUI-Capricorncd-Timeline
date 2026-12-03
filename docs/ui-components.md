@@ -117,7 +117,7 @@ Run `node tests/test_dialog_buttons.mjs` for migration coverage, and open `tests
 
 Use `variant="thumbnail" shape="circle" size="small"` for compact icon actions over images. The button uses the theme blue with a white icon. Setting `aria-pressed="true"` fills a toggle's SVG icon.
 
-`<cap-preset-library>` displays text styles and filters in a thumbnail grid. Its Favorites toggle filters the current list. Each card has separate favorite and insert actions. The editor supplies the preview canvas or image, stores favorites by preset ID, and handles insertion into the timeline.
+`<cap-preset-library>` displays text styles and filters in a scrollable thumbnail grid with a fixed toolbar. The filter toolbar combines name search with a Favorites toggle and an import icon button. Search emits `preset-search` so the editor can restore the query when switching tabs. Filter names include active effects and color regions, which are also searchable. Blur and Sharpen can each be inserted as a standalone filter clip. Each card has separate favorite and insert actions. The editor supplies the preview canvas or image, stores favorites by preset ID, and handles insertion into the timeline.
 
 ## Storyboards
 

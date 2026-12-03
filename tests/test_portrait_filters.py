@@ -10,6 +10,30 @@ from test_compose_frame_boundaries import portrait, scope, run
 
 
 class PortraitFilterTests(unittest.TestCase):
+    def test_standalone_filters_change_edge_detail_with_strength(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = str(Path(directory) / "edge.mkv")
+            width = height = 128
+            line = bytes([96])*(width//2) + bytes([160])*(width//2)
+            run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "128x128",
+                 "-r", "24", "-i", "pipe:0", "-c:v", "ffv1", source], input=line*height*24)
+            picture = dict(type="director", clips=[dict(start_ms=0, duration_ms=1000, muted=True,
+                           generated_videos=[dict(file=source)])])
+            for preset in ("blur", "sharpen"):
+                clips = [dict(start_ms=i*250, duration_ms=250, filter_strength=strength, filter_preset=preset)
+                         for i, strength in enumerate((0, 0.4, 1))]
+                project = dict(settings=dict(width=width, height=height, fps=24),
+                               tracks=[dict(type="filter", clips=clips), picture])
+                output = str(Path(directory) / (preset + ".mp4"))
+                with patch.dict(scope, {"write_lut": lambda *_: self.fail("Spatial filter requested a color LUT")}):
+                    scope["compose_timeline_project"](project, output)
+                frames = run(["ffmpeg", "-v", "error", "-i", output, "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"])
+                edge = [frames[(i*height + height//2)*width + width//2] for i in (2, 8, 14, 22)]
+                self.assertAlmostEqual(edge[0], edge[3], delta=2)
+                compare = self.assertGreater if preset == "blur" else self.assertLess
+                compare(edge[0], edge[1])
+                compare(edge[1], edge[2])
+
     def test_existing_filter_cache_upgrades_with_old_project_references(self):
         previous = "xx-123-" + "a"*32
         current = portrait.normalize_preset(previous)

@@ -5,7 +5,11 @@ import { h3TimingFromFilename, applyH3VideoTrim, replaceH3ContextTail } from '..
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
 let serial = 0;
 const deps = { h3TimingFromFilename, applyH3VideoTrim, replaceH3ContextTail,
+    normalizePlaybackRate: value => value ?? 1, normalizeClipVolume: value => value ?? 1,
     normalizeOutputVideoPath: value => value, genVideoUid: () => 'new_' + ++serial };
+const draftStart = source.indexOf('function isH3DraftVideo(');
+deps.isH3DraftVideo = new Function('normalizeOutputVideoPath', 'return ' +
+    source.slice(draftStart, source.indexOf('\n}', draftStart) + 2))(deps.normalizeOutputVideoPath);
 const begin = source.indexOf('function normalizeGeneratedVideo(');
 deps.normalizeGeneratedVideo = new Function(...Object.keys(deps),
     source.slice(begin, source.indexOf('\n}', begin) + 2) + '; return normalizeGeneratedVideo;')(...Object.values(deps));
@@ -96,6 +100,10 @@ assert(app.restarts > 0, 'live audio playback refreshes after selection changes'
 
 const plain = {generatedVideos:[row('old','')], genEditAudios:[audio('split','old')]};
 const ordinary = fixture([plain]);
+plain.h3Drafts = [{file:'legacy/draft.mp4', source_output:'newest.mp4'}];
+const beforeDraft = structuredClone(plain);
+assert.equal(ordinary.app._addGeneratedVideosToClip(ordinary.clips[0], ['legacy/draft.mp4','capricorncd-timeline/h3_drafts/a/preview.mp4']), false);
+assert.deepEqual(plain, beforeDraft, 'preview sampling keeps the enabled final video and audio selection');
 ordinary.app._addGeneratedVideosToClip(ordinary.clips[0], ['newest.mp4','older.mp4']);
 await ordinary.settle();
 assert.deepEqual(plain.generatedVideos.map(r => r.enabled), [true,false,false], 'batch links activate only newest version');

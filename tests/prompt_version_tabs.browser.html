@@ -19,6 +19,8 @@ try {
     const tabs = source.slice(source.indexOf('<div class="cat-te-ai-optimize-tabs cat-te-ai-right-tabs"'), source.indexOf('<div class="cat-te-ai-right-pane'));
     const panes = source.slice(source.indexOf('<div class="cat-te-ai-right-pane" data-right-pane="drafts"'), source.indexOf('</cap-button>', source.indexOf('<cap-button class="cat-te-ai-link-videos"')) + '</cap-button>'.length) + '</div>';
     const T = key => key;
+    const fn = name => source.slice(source.indexOf('function ' + name + '('), source.indexOf('\n}', source.indexOf('function ' + name + '(')) + 2);
+    const isH3DraftVideo = new Function('OUTPUT_VIDEO_EXT', fn('normalizeOutputVideoPath') + '\nreturn ' + fn('isH3DraftVideo'))(/\.(mp4|webm)$/i);
     const fixture = document.querySelector('#fixture');
     fixture.innerHTML = new Function('T', 'return `' + tabs + panes + '`')(T);
     const manager = {aiOptimizeModal: fixture, aiRightTabs: [...fixture.querySelectorAll('[data-right-tab]')], aiRightPanes: fixture.querySelectorAll('[data-right-pane]'),
@@ -31,15 +33,19 @@ try {
         _confirmDraftRemoval: async () => true, _requestH3DraftFiles: async () => {},
         _setGeneratedVideoEnabled(clip, id, enabled) { clip.meta.generatedVideos.find(row => row.id === id).enabled = enabled; this._saveToWidgets(); },
     };
-    for (const name of ['_refreshPromptVersionTabs', '_setAiOptimizeRightTab', '_promptVersionInterval', '_renderGeneratedVideoRows']) {
+    for (const name of ['_refreshPromptVersionTabs', '_setAiOptimizeRightTab', '_promptVersionInterval', '_renderGeneratedVideoRows', '_listedGeneratedVideos']) {
         const start = source.indexOf('    ' + name + '(');
         const method = source.slice(start, source.indexOf('\n    }', start) + 6);
-        manager[name] = new Function('T', 'draftCountLabel', 'keyframeIntervals', 'iconHtml', 'storyboardT', 'draftT',
-            'return ({' + method + '}).' + name)(T, draftCountLabel, keyframeIntervals, iconHtml, T, draftT);
+        manager[name] = new Function('T', 'draftCountLabel', 'keyframeIntervals', 'iconHtml', 'storyboardT', 'draftT', 'isH3DraftVideo',
+            'return ({' + method + '}).' + name)(T, draftCountLabel, keyframeIntervals, iconHtml, T, draftT, isH3DraftVideo);
     }
     const segment = (start_frame, end_frame) => ({fps:24, start_frame, end_frame});
     const rows = [{id:'a', enabled:false}, {id:'b', keyframe_segment:segment(0,24)}, {id:'c', keyframe_segment:segment(24,48)}];
-    const clip = {id:'one', duration:2, track:{type:'image'}, meta:{h3Drafts:structuredClone(rows), generatedVideos:rows.map(row => ({...row, file:row.id+'.mp4'}))}};
+    const draftsDir = 'capricorncd-timeline/h3_drafts/';
+    const clip = {id:'one', duration:2, track:{type:'image'}, meta:{
+        h3Drafts:rows.map(row => ({...row, file:row.id === 'c' ? 'old/c.mp4' : draftsDir + row.id + '/preview.mp4', source_output:row.id+'.mp4'})),
+        generatedVideos:[{id:'old', file:'old/c.mp4'}, {id:'draft', file:'output\\'+draftsDir+'unlinked/preview.mp4'},
+            ...rows.map(row => ({...row, file:row.id+'.mp4'}))]}};
     const empty = {id:'two', duration:2, track:clip.track, meta:{h3Drafts:[], generatedVideos:[]}};
     manager._findClipById = id => [clip, empty].find(c => c.id === id);
     manager._h3DraftVersions = new H3DraftVersions(manager, fixture);

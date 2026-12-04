@@ -437,6 +437,12 @@ function normalizeOutputVideoPath(value) {
     return s || null;
 }
 
+function isH3DraftVideo(file, drafts = []) {
+    const path = normalizeOutputVideoPath(file);
+    return !!path && (/^(?:output\/)?capricorncd-timeline\/h3_drafts\//i.test(path)
+        || drafts.some(row => normalizeOutputVideoPath(row.file) === path));
+}
+
 function loadEditorCss() {
     loadExtensionCss("cap_timeline_editor.css", "cat-te-styles");
     loadExtensionCss("timeline/timeline.css", "cat-te-tl-styles");
@@ -7501,6 +7507,10 @@ export class CapTimelineEditorApp {
         return raw.map(normalizeGeneratedVideo).filter(Boolean);
     }
 
+    _listedGeneratedVideos(meta) {
+        return this._clipGeneratedVideos(meta).filter(row => !isH3DraftVideo(row.file, meta?.h3Drafts));
+    }
+
     _firstEnabledGeneratedVideo(meta) {
         return this._clipGeneratedVideos(meta).find((row) => row.enabled) || null;
     }
@@ -9423,6 +9433,7 @@ export class CapTimelineEditorApp {
                 return;
             }
             if (typeof value !== "object") return;
+            if (value.h3_draft) return;
             if (Array.isArray(value.clip_videos)) {
                 walk(value.clip_videos, depth + 1);
                 return;
@@ -9674,7 +9685,7 @@ export class CapTimelineEditorApp {
         const added = [];
         for (const file of files || []) {
             const n = normalizeOutputVideoPath(file);
-            if (!n || have.has(n)) continue;
+            if (!n || have.has(n) || isH3DraftVideo(n, m.h3Drafts)) continue;
             have.add(n);
             added.push(normalizeGeneratedVideo({
                 id: genVideoUid(),
@@ -9750,7 +9761,7 @@ export class CapTimelineEditorApp {
     }
 
     _renderClipGeneratedVideosList(clip, meta, isAudio) {
-        const rows = isAudio ? [] : this._clipGeneratedVideos(meta);
+        const rows = isAudio ? [] : this._listedGeneratedVideos(meta);
         if (this.clipVideosHost) this.clipVideosHost.hidden = !rows.length;
         if (this.clipVideosList) this._renderGeneratedVideoRows(this.clipVideosList, clip, rows);
     }
@@ -9789,7 +9800,7 @@ export class CapTimelineEditorApp {
             name.textContent = String(row.file || "").split(/[\\/]/).pop() || T("asset_fallback_name");
             name.title = row.file || "";
             name.addEventListener("click", () => {
-                const all = this._clipGeneratedVideos(this._ensureClipMeta(clip));
+                const all = this._listedGeneratedVideos(this._ensureClipMeta(clip));
                 let index = all.findIndex(item => item.id === row.id);
                 if (index < 0) index = all.findIndex(item => item.file === row.file);
                 if (index < 0) return;
@@ -9918,14 +9929,15 @@ export class CapTimelineEditorApp {
         this._saveToWidgets();
         this._updateAllGeneratedPreviewButton();
         if (this._genVideoState?.clipId === clip.id) {
-            if (!m.generatedVideos.length) this._closeGenVideoModal();
-            else this._showGenVideoAt(Math.min(this._genVideoState.index || 0, m.generatedVideos.length - 1));
+            const count = this._listedGeneratedVideos(m).length;
+            if (!count) this._closeGenVideoModal();
+            else this._showGenVideoAt(Math.min(this._genVideoState.index || 0, count - 1));
         }
     }
 
     _openGenVideoModal(clip, index = 0) {
         if (!this.genVideoModal || !clip || clip.track?.type === "audio") return;
-        const rows = this._clipGeneratedVideos(this._ensureClipMeta(clip));
+        const rows = this._listedGeneratedVideos(this._ensureClipMeta(clip));
         if (!rows.length) return;
         this._genVideoState = { clipId: clip.id, index: 0 };
         this.genVideoModal.hidden = false;
@@ -9948,7 +9960,7 @@ export class CapTimelineEditorApp {
     _currentGenVideo() {
         const clip = this._findClipById(this._genVideoState?.clipId);
         if (!clip) return null;
-        const rows = this._clipGeneratedVideos(this._ensureClipMeta(clip));
+        const rows = this._listedGeneratedVideos(this._ensureClipMeta(clip));
         if (!rows.length) return null;
         const n = rows.length;
         const index = ((Number(this._genVideoState.index) % n) + n) % n;
@@ -9961,7 +9973,7 @@ export class CapTimelineEditorApp {
             this._closeGenVideoModal();
             return;
         }
-        const rows = this._clipGeneratedVideos(this._ensureClipMeta(clip));
+        const rows = this._listedGeneratedVideos(this._ensureClipMeta(clip));
         if (!rows.length) {
             this._closeGenVideoModal();
             return;
@@ -10179,7 +10191,7 @@ export class CapTimelineEditorApp {
         const note = String(this.genVideoNote.value || "");
         const m = this._ensureClipMeta(cur.clip);
         m.generatedVideos = this._clipGeneratedVideos(m);
-        const row = m.generatedVideos.find((item) => item.id === cur.row.id) || m.generatedVideos[cur.index];
+        const row = m.generatedVideos.find((item) => item.id === cur.row.id) || m.generatedVideos.find(item => item.file === cur.row.file);
         if (!row || row.note === note) return;
         this._recordUndo();
         row.note = note;
@@ -13568,6 +13580,7 @@ export class CapTimelineEditorApp {
             end = nextDay.getTime() / 1000;
         }
         const rows = this._outputVideosCache.filter((row) => {
+            if (!isAudio && !source && isH3DraftVideo(row.file, this._meta.get(clip?.id)?.h3Drafts)) return false;
             const mtime = Number(row?.mtime);
             if (!Number.isFinite(mtime)) return false;
             if (missingDate) return false;
@@ -22049,7 +22062,7 @@ export class CapTimelineEditorApp {
         const manager = this._promptDrafts;
         const interval = this._promptVersionInterval(clip);
         const drafts = manager.rows(clip, interval);
-        const videos = this._clipGeneratedVideos(this._ensureClipMeta(clip)).filter(row => manager.inInterval(row, interval));
+        const videos = this._listedGeneratedVideos(this._ensureClipMeta(clip)).filter(row => manager.inInterval(row, interval));
         const tab = this._aiOptimizeRightTab;
         for (const button of this.aiRightTabs) {
             const kind = button.dataset.rightTab;

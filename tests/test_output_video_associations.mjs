@@ -18,10 +18,14 @@ class Element {
     setAttribute() {}
     addEventListener(name, handler) { this.handlers[name] = handler; }
 }
-const render = new Function('document', 'IntersectionObserver', 'normalizeOutputVideoPath', 'OUTPUT_VIDEOS_TIME_RANGES', 'T', 'durationText', 'iconHtml',
+const normalizePath = file => file.replaceAll('\\', '/').replace(/^output\//, '');
+const draftStart = source.indexOf('function isH3DraftVideo(');
+const isH3DraftVideo = new Function('normalizeOutputVideoPath', 'return ' +
+    source.slice(draftStart, source.indexOf('\n}', draftStart) + 2))(normalizePath);
+const render = new Function('document', 'IntersectionObserver', 'normalizeOutputVideoPath', 'OUTPUT_VIDEOS_TIME_RANGES', 'T', 'durationText', 'iconHtml', 'isH3DraftVideo',
     `return ({${source.slice(start, end)}})._renderOutputVideosPicker`)(
     {createElement: () => new Element()}, class {observe() {} disconnect() {}},
-    file => file.replaceAll('\\', '/').replace(/^output\//, ''), [{id: '1d', hours: 24}], key => key, String, () => '');
+    normalizePath, [{id: '1d', hours: 24}], key => key, String, () => '', isH3DraftVideo);
 const first = {id: 'first'}, second = {id: 'second'};
 const app = {
     _outputPickerKind: 'video', _outputVideosClipId: first.id,
@@ -40,6 +44,7 @@ const app = {
 };
 render.call(app);
 const [current, other, fresh] = app.outputVideosBody.children;
+app._outputVideosCache.push({file:'capricorncd-timeline/h3_drafts/one/preview.mp4', mtime:Date.now()/1000});
 assert(current.classes.has('is-added'));
 assert(current.classes.has('is-current-clip'));
 assert(other.classes.has('is-added'), 'Disabled association on another track still counts');
@@ -50,6 +55,7 @@ assert(fresh.classes.has('is-added'));
 assert(fresh.classes.has('is-current-clip'), 'Adding immediately highlights the current association');
 app._outputVideosClipId = second.id;
 render.call(app);
+assert.equal(app.outputVideosBody.children.length, 3, 'generated-video picker excludes preview samples');
 assert(!app.outputVideosBody.children[0].classes.has('is-current-clip'));
 assert(app.outputVideosBody.children[1].classes.has('is-current-clip'));
 app._outputPickerKind = 'audio';

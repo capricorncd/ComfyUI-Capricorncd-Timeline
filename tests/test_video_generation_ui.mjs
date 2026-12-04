@@ -58,3 +58,28 @@ assert.equal(footer.children[0].attributes.variant, 'danger');
 assert.equal(footer.children[0].textContent, 'video_prompts_restore');
 assert.equal(host.children[0].children[0].textContent, 'first.mp4', 'restore action is outside scrolling metadata');
 console.log('Video metadata UI: seed application, lock, precision, and legacy checks passed.');
+
+const snapshot = {
+    clip_id: 'current', seed: 42, keyframe_segment: {clip_id: 'current', start_frame: 12, fps: 24},
+    prompts: [{id: 'h3_clip_prompt', name: 'prompt', text: 'saved preview prompt'}],
+};
+const preview = {file: 'h3_drafts/preview 2.mp4'};
+record = {clip_id: 'original', seed: '42', models: [{file: 'h3.safetensors'}],
+    sampling: [{node_type: 'BasicScheduler', parameters: {steps: 8}}]};
+const previewFooter = new Element();
+const detailsJson = () => JSON.parse(host.children.at(-1).children[1].textContent);
+app._generatedPromptTarget = update => update.id === clip.id && update.segment === snapshot.keyframe_segment;
+app._restoreVideoPrompts = source => { assert.equal(source, snapshot); return 1; };
+await show.call(app, null, preview, host, previewFooter, snapshot);
+assert.deepEqual(detailsJson(), record, 'preview details show the embedded record even with a saved snapshot');
+assert.equal(previewFooter.children[0].disabled, false, 'restore targets the associated keyframe');
+previewFooter.children[0].handlers.click();
+
+record = null;
+await show.call(app, null, preview, host, footer, snapshot);
+assert.deepEqual(detailsJson(), snapshot, 'legacy preview without embedded metadata');
+api.fetchApi = async () => ({ok: false, status: 404});
+await show.call(app, null, preview, host, footer, snapshot);
+assert.deepEqual(detailsJson(), snapshot, 'missing preview file retains its saved details');
+await show.call(app, null, preview, host, footer);
+assert.match(host.textContent, /video_generation_failed.*404/);

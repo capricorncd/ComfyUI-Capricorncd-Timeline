@@ -10005,7 +10005,7 @@ export class CapTimelineEditorApp {
         this.genVideoModal.hidden = false;
     }
 
-    _openProjectVideoDetails(row, generation = null) {
+    _openProjectVideoDetails(row, previewSnapshot = null) {
         this.projectVideosPanel?.stop();
         const dialog = document.createElement('cap-dialog');
         dialog.style.cssText = '--cap-dialog-width:800px;--cap-dialog-min-width:480px;--cap-dialog-min-height:360px';
@@ -10035,7 +10035,7 @@ export class CapTimelineEditorApp {
         }, { once: true });
         this._overlay.append(dialog);
         dialog.showModal();
-        void this._showGenVideoGeneration(null, row, metadata, footer, generation);
+        void this._showGenVideoGeneration(null, row, metadata, footer, previewSnapshot);
     }
 
     _restoreVideoPrompts(generation) {
@@ -10075,15 +10075,20 @@ export class CapTimelineEditorApp {
         return updates.length;
     }
 
-    async _showGenVideoGeneration(clip, row, host = this.genVideoModal.querySelector(".cat-te-gen-video-generation"), actionsHost = host, generation = null) {
+    async _showGenVideoGeneration(clip, row, host = this.genVideoModal.querySelector(".cat-te-gen-video-generation"), actionsHost = host, previewSnapshot = null) {
         const token = Symbol();
         host._requestToken = token;
         host.textContent = T("video_generation_loading");
         try {
-            if (!generation) {
-                const response = await api.fetchApi(`/audio_keyframe_timeline/video_generation?file=${encodeURIComponent(row.file)}`);
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                ({ generation } = await response.json());
+            let generation = previewSnapshot;
+            if (row.file) {
+                try {
+                    const response = await api.fetchApi(`/audio_keyframe_timeline/video_generation?file=${encodeURIComponent(row.file)}`);
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    generation = (await response.json()).generation ?? previewSnapshot;
+                } catch (error) {
+                    if (!previewSnapshot) throw error;
+                }
             }
             if (host._requestToken !== token || !host.isConnected || (clip && this.genVideoModal.hidden)) return;
             host.replaceChildren();
@@ -10091,12 +10096,13 @@ export class CapTimelineEditorApp {
             const restore = document.createElement('cap-button');
             restore.setAttribute('variant', 'danger');
             restore.textContent = T('video_prompts_restore');
-            restore.disabled = !videoPromptUpdates(generation).some(row => {
+            const promptSource = previewSnapshot ?? generation;
+            restore.disabled = !videoPromptUpdates(promptSource).some(row => {
                 return this._generatedPromptTarget(row);
             });
             restore.title = T('video_prompts_restore_hint');
             restore.addEventListener('click', () => {
-                const count = this._restoreVideoPrompts(generation);
+                const count = this._restoreVideoPrompts(promptSource);
                 restore.textContent = T('video_prompts_restored', { n: count });
             });
             actionsHost.append(restore);

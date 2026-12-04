@@ -8,10 +8,13 @@ import {t as T} from '../i18n/timeline_editor.js';
 
 export const alignmentT = makeT({
     zh: {title: '对齐 H3 帧数', down: '减帧', up: '加帧', apply: '确定', process: '处理', pending: '未对齐', aligned: '已对齐', disabled: '已禁用', empty: '暂无 Clip',
+        calculator: 'H3 帧数计算器', lower: '减帧（秒.帧）', upper: '补帧（秒.帧）',
         hint: '按工程帧率对齐到 17 × n + 5 帧；默认加帧。调整时保留轨道间隙，并顺移后续 Clip。'},
     en: {title: 'Align H3 frames', down: 'Shorten', up: 'Extend', apply: 'Apply', process: 'Process', pending: 'Unaligned', aligned: 'Aligned', disabled: 'Disabled', empty: 'No Clips',
+        calculator: 'H3 frame calculator', lower: 'Shorten (sec.frames)', upper: 'Extend (sec.frames)',
         hint: 'Align to 17 × n + 5 frames at the project frame rate. Extend by default; preserve gaps and shift following Clips.'},
     ja: {title: 'H3 フレーム数を揃える', down: '短縮', up: '延長', apply: '適用', process: '処理', pending: '未調整', aligned: '調整済み', disabled: '無効', empty: 'Clip がありません',
+        calculator: 'H3 フレーム数計算', lower: '短縮（秒.フレーム）', upper: '延長（秒.フレーム）',
         hint: 'プロジェクトの fps で 17 × n + 5 フレームに揃えます。既定は延長。間隔を保ち後続 Clip を移動します。'},
 });
 
@@ -22,8 +25,20 @@ export function h3DurationOptions(duration, fps) {
     return {frames, down, up, aligned: frames === up};
 }
 
-export function secondsFrames(frames, fps) {
-    return `${String(Math.floor(frames / fps)).padStart(2, '0')}.${String(frames % fps).padStart(2, '0')}`;
+export function secondsFrames(frames, fps, digits = 2) {
+    return `${String(Math.floor(frames / fps)).padStart(digits, '0')}.${String(frames % fps).padStart(digits, '0')}`;
+}
+
+export function updateH3FrameCalculator(dialog, fps) {
+    const input = dialog.querySelector('input');
+    const seconds = Number(input.value);
+    const bounds = input.value && Number.isSafeInteger(seconds * fps) ? h3DurationOptions(seconds, fps) : {};
+    for (const output of dialog.querySelectorAll('output')) {
+        const count = bounds[output.name];
+        output.value = count == null ? '—' : secondsFrames(count, fps, 1);
+    }
+    dialog.dataset.fps = String(fps);
+    dialog.querySelector('small').textContent = `${fps} fps`;
 }
 
 export function h3AlignmentCategory(clip, meta, fps) {

@@ -4192,6 +4192,10 @@ body.cat-te-media-dnd-over-tl {
 .cat-te-h3-draft-info { margin-right: auto; }
 .cat-te-h3-draft-detail { min-width: 0; }
 .cat-te-h3-alignment { --cap-dialog-width: 760px; --cap-dialog-min-width: 360px; --cap-dialog-min-height: 240px; }
+.cat-te-h3-calculator { --cap-dialog-width: 320px; --cap-dialog-height: fit-content; --cap-dialog-min-width: 245px; --cap-dialog-min-height: 180px; }
+.cat-te-h3-calculator label { display: grid; gap: 4px; color: var(--cat-muted); }
+.cat-te-h3-calculator-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.cat-te-h3-calculator output { color: var(--cat-text); font-size: 1.25em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .cat-te-h3-alignment-body { padding: 20px 28px; }
 .cat-te-h3-alignment-body > p { color: var(--cat-muted); line-height: 1.6; }
 .cat-te-h3-alignment-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px 16px; padding: 16px 0; border-bottom: 1px solid var(--cat-border-soft); }

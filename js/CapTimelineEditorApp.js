@@ -10,7 +10,7 @@ import { cleanRunPrompts } from './editor/RunPromptCleanup.js';
 import { copyPromptSkills, enabledPromptSkills } from './components/PromptSkills.js';
 import { H3DraftVersions, draftT, draftCountLabel } from "./editor/H3DraftVersions.js";
 import { openInsertClip } from './editor/InsertClip.js';
-import {openH3TrackAlignment, alignmentT} from './editor/H3TrackAlignment.js';
+import {openH3TrackAlignment, updateH3FrameCalculator, alignmentT} from './editor/H3TrackAlignment.js';
 import { selectedClipProject } from './editor/SelectedClipProject.js';
 /*!
  * Copyright (c) 2026 capricorncd
@@ -1522,6 +1522,7 @@ export class CapTimelineEditorApp {
             try { this._closeAddMaterial(); } catch { /* ignore */ }
             try { this._closeSettings(); } catch { /* ignore */ }
             this.shortcutsDialog?.close();
+            this.h3CalculatorDialog?.close();
             this.exportDialog?.close();
             this._subtitleSpeech?.dialog.close();
             this._subtitleBatchDialog?.close();
@@ -5185,6 +5186,18 @@ export class CapTimelineEditorApp {
             <span slot="title">${T("shortcuts_title")}</span>
             <div class="cat-te-modal-body">${T("shortcuts_html")}</div>
           </cap-dialog>
+          <cap-dialog class="cat-te-h3-calculator" aria-label="${alignmentT("calculator")}" close-label="${T("close_title")}">
+            <span slot="title">${alignmentT("calculator")}</span>
+            <div class="cat-te-modal-body">
+              <label><span>${T("insert_clip_seconds")} · <small></small></span>
+                <cap-input><input type="text" inputmode="numeric" pattern="[0-9]*" value="8" autofocus></cap-input>
+              </label>
+              <div class="cat-te-h3-calculator-results">
+                <label>${alignmentT("lower")}<output name="down"></output></label>
+                <label>${alignmentT("upper")}<output name="up"></output></label>
+              </div>
+            </div>
+          </cap-dialog>
           <div class="cat-te-modal-backdrop cat-te-settings-modal" hidden>
             <div class="cat-te-modal cat-te-settings-dialog">
               <div class="cat-te-modal-header">
@@ -5642,6 +5655,17 @@ export class CapTimelineEditorApp {
             void this._runProjectExport({ format, ...options });
         });
         this.shortcutsDialog = el.querySelector(".cat-te-shortcuts-dialog");
+        this.h3CalculatorDialog = el.querySelector(".cat-te-h3-calculator");
+        const secondsInput = this.h3CalculatorDialog.querySelector("input");
+        let lastSeconds = secondsInput.value;
+        secondsInput.addEventListener("input", () => {
+            if (secondsInput.validity.patternMismatch) {
+                secondsInput.value = lastSeconds;
+                return;
+            }
+            lastSeconds = secondsInput.value;
+            updateH3FrameCalculator(this.h3CalculatorDialog, this.getFps());
+        });
         this.autosaveIntervalInput = el.querySelector(".cat-te-autosave-interval");
         this.promptFontSizeInput = el.querySelector(".cat-te-prompt-font-size");
         this.refModPreviewRateInput = el.querySelector('.cat-te-refmod-preview-rate');
@@ -20352,6 +20376,17 @@ export class CapTimelineEditorApp {
             addTrackBtn.replaceWith(neu);
             tl.toolbarEl.insertBefore(neu, moreBtn);
             neu.bindMenu(e => this._showAddTrackMenu(e));
+            const calculator = document.createElement("cap-button");
+            calculator.setAttribute("shape", "square");
+            calculator.title = alignmentT("calculator");
+            calculator.setAttribute("aria-label", calculator.title);
+            calculator.innerHTML = iconHtml("calculator", 16);
+            calculator.addEventListener("click", () => {
+                updateH3FrameCalculator(this.h3CalculatorDialog, this.getFps());
+                this.h3CalculatorDialog.show();
+                this.h3CalculatorDialog.querySelector("input").select();
+            });
+            neu.after(calculator);
         }
 
         tl._tracksEl?.addEventListener("dblclick", (e) => {
@@ -21526,6 +21561,9 @@ export class CapTimelineEditorApp {
         const fpsText = Number.isFinite(fps) ? (Number.isInteger(fps) ? String(fps) : fps.toFixed(1)) : "24";
         const sizeText = `${width} × ${height}`;
         const fpsLabel = `${fpsText} fps`;
+        if (this.h3CalculatorDialog?.open && this.h3CalculatorDialog.dataset.fps !== fpsText) {
+            updateH3FrameCalculator(this.h3CalculatorDialog, this.getFps());
+        }
         if (this.programMeta) this.programMeta.textContent = `${sizeText} · ${fpsLabel}`;
         if (this._storyboardMode) this._configureStoryboardPage();
     }

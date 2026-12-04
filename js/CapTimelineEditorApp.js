@@ -19044,13 +19044,17 @@ export class CapTimelineEditorApp {
     async _runH3Stage(clip, action, keyframe = null, workflowPreview = null) {
         if (!clip || !isDirectorTrackType(clip.track?.type) || clip.track?.locked) return;
         if (!this._hasH3VideoGeneratorDownstream()) { showCapAlert(draftT("unavailable")); return; }
+        const request = keyframe ? selectedKeyframeRun(this, keyframe) : null;
+        if (keyframe && (!request || keyframe.target.clip !== clip)) return;
+        const relatedRun = await this._confirmRelatedClipRun(clip);
+        if (relatedRun === "cancel") return;
+        const clips = Array.isArray(relatedRun) ? relatedRun : [clip];
+        if (!await this._validateClipRunDurations(clips)) return;
+        if (workflowPreview) workflowPreview.clipIds = clips.map(current => String(current.id));
         if (keyframe) {
-            const request = selectedKeyframeRun(this, keyframe);
-            if (!request || keyframe.target.clip !== clip) return;
-            return this._queueClipsDownstream([clip], workflowPreview, {...request, action});
+            return this._queueClipsDownstream(clips, workflowPreview, {...request, action});
         }
-        if (!await this._validateClipRunDurations([clip])) return;
-        return this._queueClipsDownstream([clip], workflowPreview, {action});
+        return this._queueClipsDownstream(clips, workflowPreview, {action});
     }
 
     async _restoreH3DraftHistory(clip) {

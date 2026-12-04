@@ -786,7 +786,6 @@ def _register_routes():
     async def api_compose_timeline_video(request: web.Request) -> web.Response:
         from .cap_compose_timeline_export import (
             DEFAULT_COMPOSE_PREFIX,
-            build_compose_filename,
             compose_to_output,
         )
         lang = resolve_lang(request)
@@ -799,8 +798,8 @@ def _register_routes():
                 return web.json_response({"error": t("invalid_project", lang)}, status=400)
             filename_prefix = str(payload.get("filename_prefix") or DEFAULT_COMPOSE_PREFIX).strip()
             filename = str(payload.get("filename") or "").strip()
-            if not filename:
-                filename = build_compose_filename(project.get("name") or t("untitled_project", lang))
+            if not filename and not project.get("name"):
+                project["name"] = t("untitled_project", lang)
             output_resolution = str(payload.get("output_resolution") or "project")
             watermark = payload.get("watermark")
             output_directory = str(payload.get("output_directory") or "").strip() or None

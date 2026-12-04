@@ -28,6 +28,7 @@ function fixture() {
         _watermark:{enabled:true,text:{content:'Test'},image:{file:'logo.png'},opacity:50},
         _lastComposeOutput:{filename:'old.mp4'},
         _safeProjectFilename:()=> 'Project',
+        getPreviewSize:()=>({w:1344, h:768}),
         getFps:()=>24,
         _setComposeStatus(text){this.status=text;}, _saveToWidgets(){}, _buildProject:()=>({tracks:[]}),
         _composeSubtitleOverlays:async()=>({subtitle1:'preview-png'}),
@@ -66,8 +67,10 @@ function fixture() {
     app._onComposeSettingsChange();
     assert.equal(app._composeDone,true,'unchanged settings keep Open Folder');
     assert.equal(app.composeFilenameInput.value,'Custom_20260911_130000.mp4');
-    assert.equal(app._composeDefaultFilename(),'Project_20260911_143520.mp4');
-    assert.equal(app._composeDefaultFilename('My video.mp4'),'My video_20260911_143520.mp4');
+    assert.equal(app._composeDefaultFilename(),'Project_768P_20260911_143520.mp4');
+    assert.equal(app._composeDefaultFilename('My video.mp4'),'My video_768P_20260911_143520.mp4');
+    app.getPreviewSize=()=>({w:1081,h:1920});
+    assert.equal(app._composeDefaultFilename(),'Project_1080P_20260911_143520.mp4');
 }
 for (const edit of [
     a=>{a.composeResolutionSelect.value='1080p';},
@@ -86,7 +89,8 @@ for (const edit of [
     assert.equal(app._composeDone,false);
     assert.equal(app._lastComposeOutput,null);
     assert.equal(app.composeRunBtn.textContent,'compose_start_btn');
-    assert.equal(app.composeFilenameInput.value,'Custom_20260911_143520.mp4');
+    const resolution = app.composeResolutionSelect.value === 'project' ? '768P' : '1080P';
+    assert.equal(app.composeFilenameInput.value,`Custom_${resolution}_20260911_143520.mp4`);
     assert.equal(app.status,'');
 }
 {
@@ -115,13 +119,13 @@ for (const edit of [
     assert.equal(app._composeDone,false,'edits during export still invalidate the result');
     assert.equal(app.composeRunBtn.textContent,'compose_start_btn');
     assert.equal(app.composeRunBtn.disabled,false);
-    assert.equal(app.composeFilenameInput.value,'Custom_20260911_143520.mp4');
+    assert.equal(app.composeFilenameInput.value,'Custom_768P_20260911_143520.mp4');
     const success=method('_runComposeVideoExport',async()=>({ok:true,json:async()=>({filename:'new.mp4'})}));
     await success.call(app);
     assert.equal(app._composeDone,true,'can export again without closing the modal');
     assert.equal(app.composeRunBtn.textContent,'open_folder_btn');
 }
-assert.match(source,/composeModal\?\.addEventListener\(event, \(\) => this\._onComposeSettingsChange\(\)\)/);
+assert.match(source,/composeModal\?\.addEventListener\(event, e => this\._onComposeSettingsChange\(e\)\)/);
 for (const name of ['_onWatermarkImagePicked','_removeWatermarkImageNow']) {
     assert.match(method(name).toString(), /this\._onComposeSettingsChange\(\)/, 'async watermark changes invalidate export');
 }

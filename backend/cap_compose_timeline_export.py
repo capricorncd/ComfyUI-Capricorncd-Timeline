@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import datetime
 import io
 import logging
 import os
@@ -1055,10 +1056,11 @@ def compose_timeline_project(
     }
 
 
-def build_compose_filename(project_name: str, stamp: str | None = None) -> str:
-    import datetime
+def build_compose_filename(project_name: str, stamp: str | None = None, *, short_side: int | None = None) -> str:
     safe = _safe_name(project_name, "Untitled Project")
     safe = re.sub(r"\s+", "_", safe)
+    if short_side is not None:
+        safe += "_2K" if short_side == 1440 else f"_{short_side}P"
     if not stamp:
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     stamp = re.sub(r"[^0-9_]", "", str(stamp)) or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1140,6 +1142,17 @@ def compose_to_output(
     if audio_format not in ("mp3", "wav"):
         raise ValueError(f"Unsupported audio format: {audio_format}")
     project_name = _as_dict(project).get("name") or "Untitled Project"
+    filename = os.path.basename(str(filename or "").strip().replace("\\", "/"))
+    size = None
+    if export_video and (not filename or subtitle_overlays):
+        settings = _as_dict(project.get("settings"))
+        size = _compose_size(
+            max(16, int(settings.get("width") or 1344)),
+            max(16, int(settings.get("height") or 768)),
+            output_resolution,
+        )
+    if not filename:
+        filename = build_compose_filename(project_name, short_side=min(size) if size else None)
     outputs = []
     for extension in (["mp4"] if export_video else []) + ([audio_format] if export_audio else []):
         leaf, subfolder, path = resolve_compose_output_path(
@@ -1150,8 +1163,6 @@ def compose_to_output(
     with tempfile.TemporaryDirectory(prefix="cap_subtitle_overlays_") as directory:
         rendered = {}
         if export_video and subtitle_overlays:
-            settings = _as_dict(project.get("settings"))
-            size = _compose_size(max(16, int(settings.get("width") or 1344)), max(16, int(settings.get("height") or 768)), output_resolution)
             rendered = _save_subtitle_overlays(subtitle_overlays, size, directory)
         meta = compose_timeline_project(
             project, primary["output_path"], watermark=watermark,

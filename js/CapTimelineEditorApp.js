@@ -3220,9 +3220,17 @@ export class CapTimelineEditorApp {
         const pad = (n) => String(n).padStart(2, "0");
         const tag = `${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}`
             + `_${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
-        const name = filename ? filename.replace(/(?:_\d{8}_\d{6})?\.(mp4|mp3|wav)$/i, "") : this._safeProjectFilename();
+        const suffix = /\.mp4$/i.test(filename) ? /(?:_(?:\d+P|2K))?_\d{8}_\d{6}$/i : /_\d{8}_\d{6}$/;
+        const name = filename ? filename.replace(/\.(mp4|mp3|wav)$/i, "").replace(suffix, "") : this._safeProjectFilename();
         const extension = this.composeVideoCheck?.checked !== false ? "mp4" : this.composeAudioFormat?.value || "wav";
-        return `${name}_${tag}.${extension}`;
+        if (extension !== "mp4") return `${name}_${tag}.${extension}`;
+        let resolution = this.composeResolutionSelect.value.toUpperCase();
+        if (resolution === "PROJECT") {
+            const { w, h } = this.getPreviewSize();
+            const shortSide = Math.max(16, Math.floor(Math.min(w, h) / 2) * 2);
+            resolution = shortSide === 1440 ? "2K" : `${shortSide}P`;
+        }
+        return `${name}_${resolution}_${tag}.mp4`;
     }
 
     _composeExportSettings() {
@@ -3240,23 +3248,30 @@ export class CapTimelineEditorApp {
         };
     }
 
-    _onComposeSettingsChange() {
+    _onComposeSettingsChange(event) {
+        const field = event?.target;
         if (this.composeRunBtn) this.composeRunBtn.disabled = this._composeBusy
             || (this.composeVideoCheck?.checked === false && !this.composeAudioCheck?.checked)
             || this.composeRange?.totalFrames === 0;
         if (this.composeAudioFormat) this.composeAudioFormat.disabled = !this.composeAudioCheck.checked;
         if (this.composeVideoFields) this.composeVideoFields.inert = !this.composeVideoCheck.checked;
-        if (this.composeFilenameInput && this.composeVideoCheck) {
+        const input = this.composeFilenameInput;
+        if (input && input.value === input.defaultValue) {
+            if ((event?.type === "input" || event?.type === "change")
+                && [this.composeResolutionSelect, this.composeVideoCheck, this.composeAudioFormat].includes(field)) {
+                input.defaultValue = input.value = this._composeDefaultFilename(input.value);
+            }
+        } else if (input && this.composeVideoCheck) {
             const extension = this.composeVideoCheck.checked ? "mp4" : this.composeAudioFormat.value;
-            this.composeFilenameInput.value = this.composeFilenameInput.value.replace(/\.(mp4|mp3|wav)$/i, `.${extension}`);
+            input.value = input.value.replace(/\.(mp4|mp3|wav)$/i, `.${extension}`);
         }
         if (!this._composeDone || this._composeBusy) return;
         const settings = this._composeExportSettings();
         if (JSON.stringify(settings) === JSON.stringify(this._composeSubmittedSettings)) return;
         this._composeDone = false;
         this._lastComposeOutput = null;
-        if (this.composeFilenameInput && settings.filename === this._composeSubmittedSettings.filename) {
-            this.composeFilenameInput.value = this._composeDefaultFilename(settings.filename);
+        if (input && settings.filename === this._composeSubmittedSettings.filename) {
+            input.defaultValue = input.value = this._composeDefaultFilename(settings.filename);
         }
         if (this.composeRunBtn) this.composeRunBtn.textContent = T("compose_start_btn");
         this._setComposeStatus("");
@@ -3265,10 +3280,12 @@ export class CapTimelineEditorApp {
     _openComposeModal() {
         if (!this.composeModal) return;
         this.composeDirectory?.restore();
-        if (this.composeFilenameInput) this.composeFilenameInput.value = this._composeDefaultFilename();
         if (this.composeResolutionSelect) this.composeResolutionSelect.value = "project";
         if (this.composeQualitySelect) this.composeQualitySelect.value = "maximum";
         if (this.composeFpsInput) this.composeFpsInput.value = this.getFps();
+        if (this.composeFilenameInput) {
+            this.composeFilenameInput.defaultValue = this.composeFilenameInput.value = this._composeDefaultFilename();
+        }
         this._setComposeStatus("");
         this._composeDone = false;
         this._lastComposeOutput = null;
@@ -3348,7 +3365,10 @@ export class CapTimelineEditorApp {
         finally { this._composeValidating = false; }
 
         let filename = String(this.composeFilenameInput?.value || "").trim();
-        if (!filename) filename = this._composeDefaultFilename();
+        if (!filename) {
+            filename = this._composeDefaultFilename();
+            if (this.composeFilenameInput) this.composeFilenameInput.defaultValue = filename;
+        }
         const extension = this.composeVideoCheck?.checked !== false ? "mp4" : this.composeAudioFormat?.value || "wav";
         filename = filename.replace(/\.(mp4|mp3|wav)$/i, "") + `.${extension}`;
         filename = filename.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/[. ]+$/g, "");
@@ -6058,7 +6078,7 @@ export class CapTimelineEditorApp {
         this._composeResizeObserver.observe(this.composePreviewStage);
         this._bindWatermarkUi();
         for (const event of ["input", "change", "click"]) {
-            this.composeModal?.addEventListener(event, () => this._onComposeSettingsChange());
+            this.composeModal?.addEventListener(event, e => this._onComposeSettingsChange(e));
         }
         this.mediaPreviewGridPanels?.addEventListener("change", () => this._saveMediaPreviewMeta());
         this.mediaPreviewType?.addEventListener("change", () => this._onMediaPreviewTypeChange());

@@ -3375,6 +3375,8 @@ body.cat-te-media-dnd-over-tl {
 .cat-te-compose-video-fields[inert] { opacity: 0.45; }
 .cat-te-compose-audio-section { border-top: 1px solid var(--cat-border); padding-top: 12px; }
 .cat-te-compose-audio-hint { color: var(--cat-muted); font-size: calc(var(--cat-font-size, 1rem) * 0.785714); }
+.cat-te-wm-disclosure { border-top: 1px solid var(--cat-border); padding-top: 10px; }
+.cat-te-wm-disclosure > summary { font-weight: 600; }
 .cat-te-compose-field {
     display: flex;
     flex-direction: column;
@@ -3434,7 +3436,6 @@ body.cat-te-media-dnd-over-tl {
     flex-direction: column;
     gap: 10px;
     padding-top: 10px;
-    border-top: 1px solid var(--cat-border);
 }
 .cat-te-wm-heading {
     font-size: calc(var(--cat-font-size, 1rem) * 0.857143);

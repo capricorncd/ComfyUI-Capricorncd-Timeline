@@ -16,6 +16,7 @@ import { iconHtml } from '../js/cap_icons.js';
 const result = document.querySelector('#result');
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+const storagePrefix = 'compose-test.' + Date.now() + '.';
 try {
     const source = await (await fetch('../js/CapTimelineEditorApp.js')).text();
     const i18n = await (await fetch('../js/i18n/timeline_editor.js')).text();
@@ -27,7 +28,7 @@ try {
     const end = source.indexOf('</cap-dialog>', start) + '</cap-dialog>'.length;
     document.querySelector('.cat-te-overlay').innerHTML = new Function('T', 'iconHtml', 'return `' + source.slice(start, end) + '`')(T, iconHtml);
     const app = { _composeBusy:false, _composeDone:false, _composePreviewRaf:0,
-        _watermark:{image:{file:''},mode:'none'}, _fontCatalog:{load(){}}, getFps:()=>24,
+        _fontCatalog:{load(){}}, getFps:()=>24, _saveToWidgets(){},
         _safeProjectFilename:()=> 'Export test', _clampWatermarkMargin(){}, _syncWatermarkUiFromState(){},
         _buildProject:()=>({tracks:[{clips:[{start_ms:0,duration_ms:10000}]}]}),
         getPreviewSize:()=>({w:864,h:480}),
@@ -38,16 +39,23 @@ try {
     for (const [name, selector] of Object.entries({composeModal:'.cat-te-compose-modal',composeRange:'.cat-te-compose-range',
         composeVideoCheck:'.cat-te-compose-video-enabled',composeVideoFields:'.cat-te-compose-video-fields',
         composeAudioCheck:'.cat-te-compose-audio-enabled',composeAudioFormat:'.cat-te-compose-audio-format',
-        composePrefixInput:'.cat-te-compose-prefix',composeFilenameInput:'.cat-te-compose-filename',
+        composeFpsInput:'.cat-te-compose-fps',composeFilenameInput:'.cat-te-compose-filename',
+        wmEnabledCb:'.cat-te-wm-enabled',wmTextContent:'.cat-te-wm-text-content',wmOpacity:'.cat-te-wm-opacity',
+        composeWatermarkDisclosure:'.cat-te-wm-disclosure',
         composeResolutionSelect:'.cat-te-compose-resolution',composeQualitySelect:'.cat-te-compose-quality',
         composeRunBtn:'.cat-te-compose-run',composeStatus:'.cat-te-compose-status',
         composePreviewCanvas:'.cat-te-compose-preview-canvas',composePreviewStage:'.cat-te-compose-preview-stage'})) app[name]=document.querySelector(selector);
+    const positions = source.slice(source.indexOf('const WATERMARK_FIXED_POSITIONS'), source.indexOf('const WATERMARK_POSITION_LABELS'));
     for (const name of ['_composeDefaultFilename','_composeExportSettings','_onComposeSettingsChange','_openComposeModal',
+        '_readComposePreference','_saveComposePreference','_restoreComposePreferences',
+        '_bindWatermarkUi','_onWatermarkEdited','_deriveWatermarkMode','_defaultWatermark','_normalizeWatermark',
         '_closeComposeModal','_endComposePreview','_seekComposePreview','_toggleComposePlayback','_setComposeStatus',
         '_scheduleComposePreview','_layoutComposePreviewCanvas','_renderComposePreview']) {
         const a=source.indexOf('    '+name+'('), b=source.indexOf('\n    }',a)+6;
-        app[name]=new Function('T','return ({'+source.slice(a,b)+'}).'+name)(T);
+        app[name]=new Function('T','STORAGE_COMPOSE_PREFIX',positions+'return ({'+source.slice(a,b)+'}).'+name)(T,storagePrefix);
     }
+    app._watermark=app._defaultWatermark();
+    app._bindWatermarkUi();
     let timer;
     app._timeline={currentTime:3,_playing:false,setCurrentTime(t){this.currentTime=t;},
         pause(){this._playing=false;cancelAnimationFrame(timer);},
@@ -56,10 +64,11 @@ try {
     range.addEventListener('toggleplay',()=>app._toggleComposePlayback());
     range.addEventListener('seek',e=>app._seekComposePreview(e.detail.frame));
     range.addEventListener('rangechange',e=>{app._seekComposePreview(e.detail.frame);app._onComposeSettingsChange();});
-    for(const event of ['input','change','click'])app.composeModal.addEventListener(event,()=>app._onComposeSettingsChange());
+    for(const event of ['input','change','click'])app.composeModal.addEventListener(event,e=>app._onComposeSettingsChange(e));
     app.composeModal.addEventListener('close',()=>app._endComposePreview());
     document.querySelector('.cat-te-compose-cancel').addEventListener('click',()=>app._closeComposeModal());
     app._openComposeModal(); await tick();
+    assert(app.composeResolutionSelect.value==='project' && app.composeFpsInput.value==='24','fresh export uses project dimensions and fps');
     assert(range.totalFrames===240 && range.exportRange===null,'full timeline defaults');
     const pixel=()=>Array.from(app.composePreviewCanvas.getContext('2d').getImageData(4,4,1,1).data).join(',');
     const firstPixel=pixel();
@@ -102,12 +111,32 @@ try {
     app._fontPicker=new FontPicker(()=>{});
     app._fontPicker.fill(fontSelect,[{family:'Arial',label:'Arial'}],'');
     app._fontPicker.bind(fontSelect);
+    app.composeWatermarkDisclosure.open=true;
     fontSelect.scrollIntoView({block:'center'});
     app._fontPicker.open(fontSelect);
     assert(app.composeModal.contains(document.querySelector('.cat-te-font-picker')),'font picker stays within modal layer');
     app._fontPicker.close();
     document.querySelector('.cat-te-compose-settings').scrollTop=0;
     range._move('start',0);range._move('end',240);app._seekComposePreview(0);
-    result.textContent='PASS: frame steps, boundaries, range playback stop, output selection, preview layout, modal font picker, seek frame retention, solid selected triangle';
+    const edit=(field,value,event='change')=>{field.value=value;field.dispatchEvent(new Event(event,{bubbles:true}));};
+    edit(app.composeResolutionSelect,'2k');
+    edit(app.composeQualitySelect,'high');
+    app.composeAudioCheck.click();
+    edit(app.composeAudioFormat,'mp3');
+    app.wmEnabledCb.click();
+    edit(app.wmTextContent,'Watermark A','input');
+    edit(app.wmOpacity,'0','input');
+    app.composeVideoCheck.click();
+    app._closeComposeModal();
+    app.getFps=()=>30;
+    app._safeProjectFilename=()=> 'Project B';
+    app._watermark=app._defaultWatermark();
+    app._openComposeModal();
+    const saved=app._composeExportSettings();
+    assert(saved.output_resolution==='2k' && saved.export_quality==='high' && saved.output_fps===30,'video preferences follow edits across projects');
+    assert(!saved.export_video && saved.export_audio && saved.audio_format==='mp3' && /^Project B_.*\.mp3$/.test(saved.filename),'audio-only settings and current project filename');
+    assert(saved.watermark.enabled && saved.watermark.text.content==='Watermark A' && saved.watermark.opacity===0,'watermark settings survive project switch');
+    result.textContent='PASS: export range, preview, output selection and cross-project video, audio and watermark preferences';
 } catch(error) {result.textContent='FAIL: '+error.stack;throw error;}
+finally { for(const key of Object.keys(localStorage).filter(key=>key.startsWith(storagePrefix))) localStorage.removeItem(key); }
 </script></html>

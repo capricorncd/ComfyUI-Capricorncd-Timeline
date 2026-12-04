@@ -83,6 +83,7 @@ const SUBTITLE_TRACK_HEIGHT = TRACK_HEIGHT / 2;
 const STORAGE_MEDIA_STARS = "capricorncd.timeline.media_stars";
 const MEDIA_STARS_BUCKET = "comfyui-input";
 const STORAGE_AUTOSAVE_INTERVAL = "cat-te-autosave-interval-sec";
+const STORAGE_COMPOSE_PREFIX = "capricorncd.timeline.compose.";
 const STORAGE_PROMPT_FONT_SIZE = "cat-te-prompt-font-size-px";
 const DEFAULT_PROMPT_FONT_SIZE = 11;
 const MIN_PROMPT_FONT_SIZE = 10;
@@ -3250,6 +3251,9 @@ export class CapTimelineEditorApp {
 
     _onComposeSettingsChange(event) {
         const field = event?.target;
+        if (event?.type === "change" && field.dataset.composePref && field.validity.valid) {
+            this._saveComposePreference(field.dataset.composePref, field.type === "checkbox" ? field.checked : field.value);
+        }
         if (this.composeRunBtn) this.composeRunBtn.disabled = this._composeBusy
             || (this.composeVideoCheck?.checked === false && !this.composeAudioCheck?.checked)
             || this.composeRange?.totalFrames === 0;
@@ -3277,15 +3281,41 @@ export class CapTimelineEditorApp {
         this._setComposeStatus("");
     }
 
+    _readComposePreference(key) {
+        try { return JSON.parse(localStorage.getItem(STORAGE_COMPOSE_PREFIX + key)); }
+        catch { return null; }
+    }
+
+    _saveComposePreference(key, value) {
+        try { localStorage.setItem(STORAGE_COMPOSE_PREFIX + key, JSON.stringify(value)); }
+        catch { /* Export still works when browser storage is unavailable. */ }
+    }
+
+    _restoreComposePreferences() {
+        for (const field of this.composeModal.querySelectorAll("[data-compose-pref]")) {
+            const saved = this._readComposePreference(field.dataset.composePref);
+            if (field.type === "checkbox") {
+                field.checked = typeof saved === "boolean" ? saved : field.defaultChecked;
+            } else if (field === this.composeFpsInput) {
+                field.value = saved ?? "";
+                if (!field.value || !field.validity.valid) field.value = this.getFps();
+            } else {
+                field.value = saved ?? "";
+                if (!field.value) field.selectedIndex = 0;
+            }
+        }
+        const watermark = this._readComposePreference("watermark");
+        if (watermark && typeof watermark === "object") this._watermark = this._normalizeWatermark(watermark);
+    }
+
     _openComposeModal() {
         if (!this.composeModal) return;
         this.composeDirectory?.restore();
-        if (this.composeResolutionSelect) this.composeResolutionSelect.value = "project";
-        if (this.composeQualitySelect) this.composeQualitySelect.value = "maximum";
-        if (this.composeFpsInput) this.composeFpsInput.value = this.getFps();
+        this._restoreComposePreferences();
         if (this.composeFilenameInput) {
             this.composeFilenameInput.defaultValue = this.composeFilenameInput.value = this._composeDefaultFilename();
         }
+        if (this.composeWatermarkDisclosure) this.composeWatermarkDisclosure.open = false;
         this._setComposeStatus("");
         this._composeDone = false;
         this._lastComposeOutput = null;
@@ -3444,6 +3474,11 @@ export class CapTimelineEditorApp {
 
     // ─── Watermark (compose modal) ─────────────────────────────────────────
 
+    _onWatermarkEdited() {
+        this._saveComposePreference("watermark", this._watermark);
+        this._scheduleComposePreview();
+    }
+
     _defaultWatermark() {
         return {
             enabled: false,
@@ -3541,7 +3576,7 @@ export class CapTimelineEditorApp {
             this._deriveWatermarkMode();
             this._wmActiveTab = "image";
             this._syncWatermarkUiFromState();
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
             this._onComposeSettingsChange();
         } catch (error) {
             showCapAlert(T("upload_watermark_image_failed", { msg: error instanceof Error ? error.message : String(error) }));
@@ -3559,7 +3594,7 @@ export class CapTimelineEditorApp {
         this._deriveWatermarkMode();
         this._wmActiveTab = "text";
         this._syncWatermarkUiFromState();
-        this._scheduleComposePreview();
+        this._onWatermarkEdited();
         this._onComposeSettingsChange();
     }
 
@@ -3573,26 +3608,26 @@ export class CapTimelineEditorApp {
         this.wmTextContent?.addEventListener("input", () => {
             this._watermark.text.content = this.wmTextContent.value;
             this._deriveWatermarkMode();
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
         });
         this.wmFontFamily?.addEventListener("change", () => {
             const opt = this.wmFontFamily.selectedOptions?.[0];
             this._watermark.text.fontFamily = this.wmFontFamily.value;
             this._watermark.text.fontPath = opt?.dataset.path || "";
             this._fontPicker.sync(this.wmFontFamily);
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
         });
         this.wmFontSize?.addEventListener("input", () => {
             this._watermark.text.fontSize = Math.max(6, Math.min(400, Number(this.wmFontSize.value) || 32));
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
         });
         this.wmLetterSpacing?.addEventListener("input", () => {
             this._watermark.text.letterSpacing = Math.max(-50, Math.min(200, Number(this.wmLetterSpacing.value) || 0));
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
         });
         this.wmFontColor?.addEventListener("input", () => {
             this._watermark.text.color = this.wmFontColor.value;
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
         });
         this.wmImageUploadBtn?.addEventListener("click", () => this.wmImageFileInput?.click());
         this.wmImageFileInput?.addEventListener("change", (e) => void this._onWatermarkImagePicked(e));
@@ -3600,24 +3635,24 @@ export class CapTimelineEditorApp {
         this.wmEnabledCb?.addEventListener("change", () => {
             this._watermark.enabled = !!this.wmEnabledCb.checked;
             this._deriveWatermarkMode();
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
             this._saveToWidgets();
         });
         this.wmOpacity?.addEventListener("input", () => {
             this._watermark.opacity = Number(this.wmOpacity.value) || 0;
             if (this.wmOpacityReadout) this.wmOpacityReadout.textContent = `${this._watermark.opacity}%`;
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
         });
         this.wmScale?.addEventListener("input", () => {
             this._watermark.scale = Number(this.wmScale.value) || 100;
             if (this.wmScaleReadout) this.wmScaleReadout.textContent = `${this._watermark.scale}%`;
-            this._scheduleComposePreview();
+            this._onWatermarkEdited();
         });
         this.wmPosButtons?.forEach((btn) => {
             btn.addEventListener("click", () => {
                 this._watermark.position = btn.dataset.pos;
                 this._syncWatermarkPositionUi();
-                this._scheduleComposePreview();
+                this._onWatermarkEdited();
             });
         });
         const marginInputs = [
@@ -3643,7 +3678,7 @@ export class CapTimelineEditorApp {
                 } else {
                     this._watermark.margin[key] = v;
                 }
-                this._scheduleComposePreview();
+                this._onWatermarkEdited();
             });
         });
         this.wmMarginLockBtn?.addEventListener("click", () => {
@@ -3656,9 +3691,9 @@ export class CapTimelineEditorApp {
                 if (this.wmMarginRight) this.wmMarginRight.value = String(v);
                 if (this.wmMarginBottom) this.wmMarginBottom.value = String(v);
                 if (this.wmMarginLeft) this.wmMarginLeft.value = String(v);
-                this._scheduleComposePreview();
             }
             this._syncWatermarkMarginLockUi();
+            this._onWatermarkEdited();
         });
     }
 
@@ -4689,14 +4724,14 @@ export class CapTimelineEditorApp {
                     <input class="cat-te-compose-filename" type="text" />
                   </label>
                   <details class="cat-te-disclosure cat-te-compose-video-section" open>
-                    <summary><label class="cat-te-compose-check"><input class="cat-te-compose-video-enabled" type="checkbox" checked /><span>${T("compose_video_section")}</span></label><span class="cat-te-disclosure-chevron" aria-hidden="true">${iconHtml("chevronRight", 16)}</span></summary>
+                    <summary><label class="cat-te-compose-check"><input class="cat-te-compose-video-enabled" type="checkbox" data-compose-pref="export_video" checked /><span>${T("compose_video_section")}</span></label><span class="cat-te-disclosure-chevron" aria-hidden="true">${iconHtml("chevronRight", 16)}</span></summary>
                     <div class="cat-te-compose-video-fields">
                   <label class="cat-te-compose-field"><span>${T("compose_fps_label")}</span>
-                    <input class="cat-te-compose-fps" type="number" min="1" max="120" step="0.001" />
+                    <input class="cat-te-compose-fps" type="number" min="1" max="120" step="0.001" data-compose-pref="output_fps" />
                   </label>
                   <label class="cat-te-compose-field">
                     <span>${T("compose_resolution_label")}</span>
-                    <select class="cat-te-compose-resolution">
+                    <select class="cat-te-compose-resolution" data-compose-pref="output_resolution">
                       <option value="project">${T("compose_resolution_project")}</option>
                       <option value="720p">720P</option>
                       <option value="1080p">1080P</option>
@@ -4711,7 +4746,7 @@ export class CapTimelineEditorApp {
                         <span class="cat-te-info-tip-pop">${T("compose_quality_help")}</span>
                       </span>
                     </span>
-                    <select class="cat-te-compose-quality">
+                    <select class="cat-te-compose-quality" data-compose-pref="export_quality">
                       <option value="maximum">${T("compose_quality_maximum")}</option>
                       <option value="high">${T("compose_quality_high")}</option>
                       <option value="standard">${T("compose_quality_standard")}</option>
@@ -4719,11 +4754,9 @@ export class CapTimelineEditorApp {
                     </select>
                   </label>
 
-                  <div class="cat-te-wm-section">
-                    <label class="cat-te-wm-heading cat-te-compose-check">
-                      <input class="cat-te-wm-enabled" type="checkbox" />
-                      <span>${T("watermark_heading")}</span>
-                    </label>
+                  <details class="cat-te-disclosure cat-te-wm-disclosure">
+                    <summary><label class="cat-te-compose-check"><input class="cat-te-wm-enabled" type="checkbox" /><span>${T("watermark_heading")}</span></label><span class="cat-te-disclosure-chevron" aria-hidden="true">${iconHtml("chevronRight", 16)}</span></summary>
+                    <div class="cat-te-wm-section">
                     <div class="cat-te-wm-tabs">
                       <cap-button class="cat-te-wm-tab cat-te-wm-tab-text" data-mode="text">${iconHtml("text", 12)}<span>${T("text_watermark_label")}</span></cap-button>
                       <cap-button class="cat-te-wm-tab cat-te-wm-tab-image" data-mode="image">${iconHtml("image", 12)}<span>${T("image_watermark_label")}</span></cap-button>
@@ -4805,15 +4838,16 @@ export class CapTimelineEditorApp {
                         <cap-button shape="square" class="cat-te-wm-margin-lock" title="${T("lock_margin_title")}">${iconHtml("lock", 14)}</cap-button>
                       </div>
                     </div>
-                  </div>
+                    </div>
+                  </details>
 
                     </div>
                   </details>
                   <details class="cat-te-disclosure cat-te-compose-audio-section" open>
-                    <summary><label class="cat-te-compose-check"><input class="cat-te-compose-audio-enabled" type="checkbox" /><span>${T("compose_audio_section")}</span></label><span class="cat-te-disclosure-chevron" aria-hidden="true">${iconHtml("chevronRight", 16)}</span></summary>
+                    <summary><label class="cat-te-compose-check"><input class="cat-te-compose-audio-enabled" type="checkbox" data-compose-pref="export_audio" /><span>${T("compose_audio_section")}</span></label><span class="cat-te-disclosure-chevron" aria-hidden="true">${iconHtml("chevronRight", 16)}</span></summary>
                     <div class="cat-te-compose-audio-fields">
                     <label class="cat-te-compose-field"><span>${T("compose_audio_format")}</span>
-                      <select class="cat-te-compose-audio-format" disabled><option value="wav">WAV</option><option value="mp3">MP3</option></select>
+                      <select class="cat-te-compose-audio-format" data-compose-pref="audio_format" disabled><option value="wav">WAV</option><option value="mp3">MP3</option></select>
                     </label>
                     <span class="cat-te-compose-audio-hint">${T("compose_audio_help")}</span>
                     </div>
@@ -5482,6 +5516,7 @@ export class CapTimelineEditorApp {
         this.composeDirectory = el.querySelector(".cat-te-compose-directory");
         this.composeFilenameInput = el.querySelector(".cat-te-compose-filename");
         this.composeResolutionSelect = el.querySelector(".cat-te-compose-resolution");
+        this.composeWatermarkDisclosure = el.querySelector(".cat-te-wm-disclosure");
         this.composeQualitySelect = el.querySelector(".cat-te-compose-quality");
         this.composeFpsInput = el.querySelector(".cat-te-compose-fps");
         this.composeStatus = el.querySelector(".cat-te-compose-status");

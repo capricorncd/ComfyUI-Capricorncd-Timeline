@@ -8,6 +8,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
+const positions = source.slice(source.indexOf('const WATERMARK_FIXED_POSITIONS'), source.indexOf('const WATERMARK_POSITION_LABELS'));
+const stored = new Map();
+const storage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
 class FixedDate extends Date {
     constructor() { super(2026, 8, 11, 14, 35, 20); }
 }
@@ -16,8 +19,8 @@ function method(name, fetch = null) {
     if (start < 0) start = source.indexOf(`    async ${name}(`);
     assert(start >= 0);
     const end = source.indexOf('\n    }', start) + 6;
-    return new Function('T', 'Date', 'fetch', 'api', `return ({${source.slice(start, end)}}).${name}`)(
-        key => key, FixedDate, fetch, {apiURL: path => path});
+    return new Function('T', 'Date', 'fetch', 'api', 'localStorage', 'STORAGE_COMPOSE_PREFIX', positions + `return ({${source.slice(start, end)}}).${name}`)(
+        key => key, FixedDate, fetch, {apiURL: path => path}, storage, 'compose.');
 }
 function fixture() {
     const app = {
@@ -179,3 +182,77 @@ for (const [video, audio, disabled] of [[false, false, true], [true, false, fals
     assert.deepEqual(app._composeExportSettings().export_range,{start_frame:1,end_frame:24});
 }
 console.log('Independent video/audio selections, formats, empty selection and range changes passed');
+
+{
+    function project(name, fps) {
+        const app = fixture();
+        const fields = [
+            ['composeVideoCheck', 'export_video', 'checkbox', true],
+            ['composeAudioCheck', 'export_audio', 'checkbox', false],
+            ['composeFpsInput', 'output_fps', 'number'],
+            ['composeResolutionSelect', 'output_resolution', 'select', 'project'],
+            ['composeQualitySelect', 'export_quality', 'select', 'maximum'],
+            ['composeAudioFormat', 'audio_format', 'select', 'wav'],
+        ].map(([prop, key, type, initial]) => app[prop] = {
+            type, dataset: {composePref:key}, defaultChecked: initial, validity: {valid:true},
+            set selectedIndex(index) { assert.equal(index, 0); this.value = initial; },
+        });
+        Object.assign(app, { composeModal:{querySelectorAll:()=>fields, showModal(){}}, composeRange:{configure(){}},
+            _safeProjectFilename:()=>name, getFps:()=>fps, _fontCatalog:{load(){}}, _clampWatermarkMargin(){},
+            _syncWatermarkUiFromState(){}, _scheduleComposePreview(){} });
+        for (const name of ['_readComposePreference','_saveComposePreference','_restoreComposePreferences','_openComposeModal',
+            '_defaultWatermark','_normalizeWatermark','_onWatermarkEdited','_onWatermarkImagePicked','_removeWatermarkImageNow','_deriveWatermarkMode']) {
+            app[name] = method(name);
+        }
+        app._watermark = app._defaultWatermark();
+        app._openComposeModal();
+        return app;
+    }
+    function change(app, target, value) {
+        target[target.type === 'checkbox' ? 'checked' : 'value'] = value;
+        if (target.type === 'checkbox') app._onComposeSettingsChange({type:'click', target});
+        app._onComposeSettingsChange({type:'change', target});
+    }
+    const first = project('First', 24);
+    assert.equal(first.composeResolutionSelect.value, 'project');
+    assert.equal(stored.size, 0, 'opening the dialog does not cache project defaults');
+    change(first, first.composeResolutionSelect, '2k');
+    assert.equal(first.composeFilenameInput.value, 'First_2K_20260911_143520.mp4');
+    change(first, first.composeResolutionSelect, '720p');
+    assert.equal(first.composeFilenameInput.value, 'First_720P_20260911_143520.mp4');
+    change(first, first.composeResolutionSelect, '2k');
+    change(first, first.composeQualitySelect, 'high');
+    change(first, first.composeAudioCheck, true);
+    change(first, first.composeAudioFormat, 'mp3');
+    change(first, first.composeVideoCheck, false);
+    assert.equal(first.composeFilenameInput.value, 'First_20260911_143520.mp3');
+    first._watermark.enabled = true;
+    first._watermark.text.content = 'Signature';
+    first._watermark.opacity = 0;
+    first._uploadImportBlob = async () => ({file:'logos/signature.png'});
+    await first._onWatermarkImagePicked({target:{files:[{name:'signature.png'}]}});
+    const next = project('Second', 30);
+    const settings = next._composeExportSettings();
+    assert.equal(settings.filename, 'Second_20260911_143520.mp3');
+    assert.equal(settings.output_resolution, '2k');
+    assert.equal(settings.output_fps, 30, 'unedited fps follows the new project');
+    assert.equal(settings.export_quality, 'high');
+    assert.equal(settings.export_video, false);
+    assert.equal(settings.export_audio, true);
+    assert.equal(settings.audio_format, 'mp3');
+    assert.deepEqual(settings.watermark, first._watermark);
+    change(next, next.composeVideoCheck, true);
+    assert.equal(next.composeFilenameInput.value, 'Second_2K_20260911_143520.mp4');
+    next.composeFilenameInput.value = 'My cut.mp4';
+    change(next, next.composeFpsInput, '29.97');
+    change(next, next.composeResolutionSelect, 'project');
+    assert.equal(next.composeFilenameInput.value, 'My cut.mp4');
+    next._removeWatermarkImageNow();
+    const last = project('Third', 60);
+    assert.equal(last._composeExportSettings().output_fps, 29.97);
+    assert.equal(last.composeResolutionSelect.value, 'project');
+    assert.equal(last._watermark.mode, 'text');
+    change(last, last.composeFpsInput, '');
+    assert.equal(project('Fourth', 25)._composeExportSettings().output_fps, 25);
+}
+console.log('Cross-project video, audio and watermark preferences passed');

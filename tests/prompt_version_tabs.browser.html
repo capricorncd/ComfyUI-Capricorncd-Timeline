@@ -5,7 +5,7 @@
 {"imports":{"../../scripts/app.js":"data:text/javascript,export const app={}","../../scripts/api.js":"data:text/javascript,export const api={}"}}
 </script>
 <link rel="stylesheet" href="../js/cap_timeline_editor.css">
-<div id="fixture" class="cat-te-ai-optimize-right" style="width:480px;height:560px"></div>
+<div class="cat-te-modal-backdrop" style="display:block"><div id="fixture" class="cat-te-ai-optimize-right" style="width:40vw;height:560px;margin-left:auto"></div></div>
 <pre id="result">RUNNING</pre>
 <script type="module">
 import '../js/components/TabButton.js';
@@ -25,15 +25,17 @@ try {
     fixture.innerHTML = new Function('T', 'return `' + tabs + panes + '`')(T);
     const manager = {aiOptimizeModal: fixture, aiRightTabs: [...fixture.querySelectorAll('[data-right-tab]')], aiRightPanes: fixture.querySelectorAll('[data-right-pane]'),
         aiVideosPane: fixture.querySelector('[data-right-pane="videos"]'), aiLinkVideos: fixture.querySelector('.cat-te-ai-link-videos'),
-        _getOutputVideoThumbnail: async () => '', _outputVideoUrl: () => '', _restoreH3DraftHistory: async () => {},
-        _stopModelPreviewAudio() {}, _hideOutputVideoHoverPreview() {}, _recordUndo() {}, _scheduleProgramPreview() {},
+        _getOutputVideoThumbnail: async () => '', _outputVideoUrl: file => 'data:video/mp4,#' + file, _restoreH3DraftHistory: async () => {},
+        _stopModelPreviewAudio() {}, _recordUndo() {}, _scheduleProgramPreview() {},
         _generatedPromptTarget: () => null, _ensureClipMeta: c => c.meta, _clipGeneratedVideos: m => m.generatedVideos,
         _saveToWidgets() { this._refreshPromptVersionTabs(); }, getFps: () => 24,
         _openGenVideoModal(clip, index) { this.opened = [clip, index]; },
         _confirmDraftRemoval: async () => true, _requestH3DraftFiles: async () => {},
         _setGeneratedVideoEnabled(clip, id, enabled) { clip.meta.generatedVideos.find(row => row.id === id).enabled = enabled; this._saveToWidgets(); },
     };
-    for (const name of ['_refreshPromptVersionTabs', '_setAiOptimizeRightTab', '_promptVersionInterval', '_renderGeneratedVideoRows', '_listedGeneratedVideos']) {
+    for (const name of ['_refreshPromptVersionTabs', '_setAiOptimizeRightTab', '_promptVersionInterval', '_renderGeneratedVideoRows', '_listedGeneratedVideos',
+        '_ensureOutputVideoHoverPreview', '_positionOutputVideoHoverPreview', '_showOutputVideoHoverPreview', '_hideOutputVideoHoverPreview',
+        '_scheduleOutputVideoHoverHide', '_cancelOutputVideoHoverHide']) {
         const start = source.indexOf('    ' + name + '(');
         const method = source.slice(start, source.indexOf('\n    }', start) + 6);
         manager[name] = new Function('T', 'draftCountLabel', 'keyframeIntervals', 'iconHtml', 'storyboardT', 'draftT', 'isH3DraftVideo',
@@ -59,12 +61,22 @@ try {
     count(drafts,'2/3'); count(videos,'2/3');
     const panel = manager._promptDrafts.inline;
     assert(panel.querySelectorAll('.cat-te-h3-draft-row').length === 3, 'embedded draft cards');
-    const player = () => panel.querySelector('video');
-    assert(player().controls && player().paused && !player().autoplay, 'entering drafts waits for playback input');
-    panel.querySelector('.cat-te-h3-draft-row cap-button').click();
-    assert(player().autoplay, 'selecting a preview explicitly requests playback');
+    const [first, second] = panel.querySelectorAll('.cat-te-h3-draft-row');
+    const mouse = (el, event) => el.dispatchEvent(new MouseEvent(event));
+    assert(!panel.querySelector('video') && !manager._outputVideoHoverEl, 'entering drafts renders just the list');
+    mouse(first,'mouseenter');
+    const popup = manager._outputVideoHoverEl, player = popup.querySelector('video');
+    assert(!popup.hidden && player.controls && manager._outputVideoHoverAnchor === first, 'card opens the floating player');
+    assert(popup.parentElement === fixture.parentElement && popup.getBoundingClientRect().right <= first.getBoundingClientRect().left, 'player beside card in the active modal');
+    mouse(first,'mouseleave'); mouse(second,'mouseenter');
+    assert(manager._outputVideoHoverFile === clip.meta.h3Drafts[1].file, 'next card replaces the video');
+    mouse(second,'mouseleave'); mouse(popup,'mouseenter');
+    await new Promise(resolve => setTimeout(resolve,200)); assert(!popup.hidden,'player controls remain reachable');
+    mouse(popup,'mouseleave'); await new Promise(resolve => setTimeout(resolve,200));
+    assert(popup.hidden && !player.hasAttribute('src'),'leaving releases video');
+    mouse(second,'mouseenter');
     select(videos); select(drafts);
-    assert(player().paused && !player().autoplay, 'returning to drafts also starts paused');
+    assert(!panel.querySelector('video') && popup.hidden && !player.hasAttribute('src'), 'switching tabs closes the player');
     panel.querySelector('input[type=checkbox]').click(); count(drafts,'3/3');
     panel.querySelector('.cat-te-h3-draft-row [aria-label="' + draftT('unlink') + '"]').click(); count(drafts,'2/2');
     const playing = panel.querySelector('.cat-te-h3-drafts-manager-body');

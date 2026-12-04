@@ -13209,11 +13209,17 @@ export class CapTimelineEditorApp {
         }, 160);
     }
 
-    _ensureOutputVideoHoverPreview() {
-        if (this._outputVideoHoverEl?.isConnected) return this._outputVideoHoverEl;
+    _ensureOutputVideoHoverPreview(anchor) {
+        const host = anchor.closest(".cat-te-modal-backdrop") || this._overlay || document.body;
+        if (this._outputVideoHoverEl?.isConnected) {
+            if (this._outputVideoHoverEl.parentElement !== host) {
+                host.appendChild(this._outputVideoHoverEl);
+                this._outputVideoHoverEl.inert = false;
+            }
+            return this._outputVideoHoverEl;
+        }
         this._outputVideoHoverEl = null;
         this._outputVideoHoverVideo = null;
-        const host = this._overlay || document.body;
         const el = document.createElement("div");
         el.className = "cat-te-output-video-hover-preview";
         el.hidden = true;
@@ -13244,12 +13250,18 @@ export class CapTimelineEditorApp {
         const rect = anchorEl.getBoundingClientRect();
         const ratio = video?.videoWidth && video?.videoHeight
             ? video.videoWidth / video.videoHeight : 16 / 9;
-        const vh = Math.min(360, window.innerHeight - 24, Math.min(720, window.innerWidth - 24) / ratio);
-        const vw = Math.round(vh * ratio);
-        const gap = 28;
+        const card = anchorEl.classList.contains("cat-te-h3-draft-row");
+        const gap = card ? 8 : 28;
         const margin = 8;
+        const sideSpace = Math.max(rect.left, window.innerWidth - rect.right) - gap - margin;
+        const besideCard = card && sideSpace >= 140;
+        const maxWidth = Math.min(720, window.innerWidth - 24, besideCard ? sideSpace : Infinity);
+        const verticalSpace = Math.max(rect.top, window.innerHeight - rect.bottom) - gap - margin;
+        const vh = Math.min(360, window.innerHeight - 24, maxWidth / ratio,
+            card && !besideCard && verticalSpace >= 80 ? verticalSpace : Infinity);
+        const vw = Math.round(vh * ratio);
         // Keep the whole preview clear of the floating picker (usually docked right).
-        const panel = anchorEl.closest(".cat-te-modal, .cat-te-sidebar")?.getBoundingClientRect();
+        const panel = card ? rect : anchorEl.closest(".cat-te-modal, .cat-te-sidebar")?.getBoundingClientRect();
         const preferLeft = (panel && Number.isFinite(panel.left) ? panel.left : rect.left) - vw - gap;
         const preferRight = (panel && Number.isFinite(panel.right) ? panel.right : rect.right) + gap;
         let left;
@@ -13259,6 +13271,7 @@ export class CapTimelineEditorApp {
         left = Math.min(left, window.innerWidth - vw - margin);
         left = Math.max(margin, left);
         let top = rect.top + (rect.height - vh) / 2;
+        if (card && !besideCard) top = rect.top >= window.innerHeight - rect.bottom ? rect.top - gap - vh : rect.bottom + gap;
         top = Math.min(Math.max(margin, top), window.innerHeight - vh - margin);
         el.style.left = `${Math.round(left)}px`;
         el.style.top = `${Math.round(top)}px`;
@@ -13499,12 +13512,12 @@ export class CapTimelineEditorApp {
     _showOutputVideoHoverPreview(anchorEl, file) {
         if (!anchorEl || !file) return;
         this._cancelOutputVideoHoverHide();
-        if (this._outputVideoHoverFile === file && this._outputVideoHoverEl && !this._outputVideoHoverEl.hidden) {
+        const el = this._ensureOutputVideoHoverPreview(anchorEl);
+        if (this._outputVideoHoverFile === file && !el.hidden) {
             this._outputVideoHoverAnchor = anchorEl;
             this._positionOutputVideoHoverPreview(anchorEl);
             return;
         }
-        const el = this._ensureOutputVideoHoverPreview();
         const video = this._outputVideoHoverVideo;
         const url = this._outputVideoUrl(file);
         if (!url || !video) return;
@@ -13522,10 +13535,11 @@ export class CapTimelineEditorApp {
         el.hidden = false;
         this._positionOutputVideoHoverPreview(anchorEl);
         void video.play().catch(() => {
+            if (this._outputVideoHoverFile !== file) return;
             // Some browsers require a muted start; retry muted then unmute.
             video.muted = true;
             void video.play().then(() => {
-                video.muted = false;
+                if (this._outputVideoHoverFile === file) video.muted = false;
             }).catch(() => { /* ignore */ });
         });
     }

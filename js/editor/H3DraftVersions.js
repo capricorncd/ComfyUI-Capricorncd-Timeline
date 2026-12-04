@@ -90,7 +90,9 @@ export class H3DraftVersions {
     }
 
     stop() {
-        (this.inline || this.dialog).querySelectorAll('video').forEach(video => video.pause());
+        if (this.inline) {
+            if (this.inline.contains(this.editor._outputVideoHoverAnchor)) this.editor._hideOutputVideoHoverPreview();
+        } else this.dialog.querySelectorAll('video').forEach(video => video.pause());
     }
 
     open(clip, interval = null) {
@@ -306,7 +308,7 @@ export class H3DraftVersions {
         }
     }
 
-    render(autoplay = !this.inline) {
+    render() {
         const clip = this.editor._findClipById(this.clipId);
         const host = this.inline || this.dialog;
         if (!clip) { this.dialog?.close(); this.inline?.replaceChildren(); return; }
@@ -325,17 +327,34 @@ export class H3DraftVersions {
             empty.textContent = draftT('empty');
             body.append(empty);
         }
-        const layout = document.createElement('div');
-        layout.className = 'cat-te-h3-drafts-layout';
+        let layout = body;
+        if (!this.inline) {
+            layout = document.createElement('div');
+            layout.className = 'cat-te-h3-drafts-layout';
+            body.append(layout);
+        }
         const list = document.createElement('div');
         list.className = 'cat-te-h3-drafts-list';
+        if (this.inline) list.addEventListener('scroll', () => this.stop(), {passive: true});
         for (const row of rows) {
             const card = document.createElement('div');
             card.className = 'cat-te-h3-draft-row';
             card.classList.toggle('is-playing', current?.id === row.id);
+            if (this.inline && row.file) {
+                card.addEventListener('mouseenter', () => this.editor._showOutputVideoHoverPreview(card, row.file));
+                card.addEventListener('mouseleave', () => this.editor._scheduleOutputVideoHoverHide());
+            }
+            const select = () => {
+                if (this.inline && current?.id === row.id) {
+                    if (row.file) this.editor._showOutputVideoHoverPreview(card, row.file);
+                    return;
+                }
+                this.previewId = row.id;
+                this.render();
+                if (this.inline && row.file) this.editor._showOutputVideoHoverPreview(this.inline.querySelector('.is-playing'), row.file);
+            };
             card.addEventListener('click', event => {
-                if (event.target.closest('cap-button, input, label')) return;
-                this.previewId = row.id; this.render(true);
+                if (!event.target.closest('cap-button, input, label, details')) select();
             });
             const label = document.createElement('label');
             const enabled = document.createElement('input');
@@ -352,7 +371,7 @@ export class H3DraftVersions {
             view.setAttribute('aria-pressed', String(current?.id === row.id));
             view.textContent = `${row.width} × ${row.height} · seed ${row.seed}`;
             view.title = view.textContent;
-            view.addEventListener('click', () => { this.previewId = row.id; this.render(true); });
+            view.addEventListener('click', select);
             const actions = document.createElement('div');
             actions.className = 'cat-te-h3-draft-actions';
             const unlink = document.createElement('cap-button');
@@ -426,28 +445,30 @@ export class H3DraftVersions {
         }
         layout.append(list);
         if (current) {
-            const detail = document.createElement('div');
+            const detail = document.createElement(this.inline ? 'details' : 'div');
             detail.className = 'cat-te-h3-draft-detail';
-            const video = document.createElement('video');
-            video.controls = true;
-            video.autoplay = autoplay;
-            video.loop = true;
-            video.muted = false;
-            video.playsInline = true;
-            video.preload = 'metadata';
-            const status = document.createElement('cap-status-message');
-            if (current.file) video.src = this.editor._outputVideoUrl(current.file);
-            else { video.hidden = true; status.setStatus(draftT('no_video')); }
-            video.addEventListener('error', () => status.setStatus(draftT('no_video'), 'error'));
-            const heading = document.createElement('h4');
+            if (!this.inline) {
+                const video = document.createElement('video');
+                video.controls = true;
+                video.autoplay = true;
+                video.loop = true;
+                video.playsInline = true;
+                video.preload = 'metadata';
+                const status = document.createElement('cap-status-message');
+                if (current.file) video.src = this.editor._outputVideoUrl(current.file);
+                else { video.hidden = true; status.setStatus(draftT('no_video')); }
+                video.addEventListener('error', () => status.setStatus(draftT('no_video'), 'error'));
+                detail.append(video, status);
+            }
+            const heading = document.createElement(this.inline ? 'summary' : 'h4');
             heading.textContent = draftT('prompt');
             const promptField = document.createElement('cap-readonly-prompt');
             promptField.setAttribute('aria-label', draftT('prompt'));
             promptField.value = current.prompt || '';
-            detail.append(video, status, heading, promptField);
-            layout.append(detail);
+            detail.append(heading, promptField);
+            if (this.inline) list.querySelector('.is-playing').append(detail);
+            else layout.append(detail);
         }
-        body.append(layout);
         const footer = document.createElement('div');
         footer.slot = 'footer';
         footer.className = 'cat-te-h3-draft-actions';

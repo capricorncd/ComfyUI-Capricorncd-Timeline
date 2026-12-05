@@ -1,5 +1,23 @@
 # Release notes / 更新记录
 
+## 0.17.37 — 2026-12-06
+
+### English
+
+- Fix H3 batch continuation. Each clip reads its predecessor's result when it starts, including across keyframe boundaries. Each preview candidate uses its own predecessor's output. Add HyperFlow sampling support.
+- Play preview audio on the timeline. Manage preview samples and generated videos in separate tabs, hover to play a sample, and inspect its generation parameters.
+- Add a floating H3 frame calculator that shows the nearest valid durations on either side of the entered value. It remembers the last input and includes a clear button.
+- Add track duplication, reverse video playback, basic and HSL adjustments, local LUT import, and searchable blur and sharpen presets.
+- Add selective removal of trailing subtitle punctuation and render exported subtitles with the preview canvas. Remember composition settings across projects and include the output resolution in exported video filenames.
+
+### 简体中文
+
+- 修复 H3 批量续接。每个片段开始生成时读取前段刚保存的结果，整段与关键帧区间之间也可续接。批量预览时，各候选只使用本组的前段结果。新增 HyperFlow 采样支持。
+- 修复时间轴播放预览采样时没有声音的问题。提示词管理弹窗分别列出预览采样和生成视频，支持悬停播放样片、查看生成参数。
+- 新增浮动 H3 帧数计算器，输入秒数即可查看前后最近的有效时长，支持记住上次输入和一键清空。
+- 支持复制轨道、视频倒放、基础与 HSL 调节、导入本地 LUT，以及搜索模糊和锐化预设。
+- 支持按类型去除字幕末尾标点，导出字幕时复用预览画布。合成设置可跨项目记忆，导出视频文件名包含输出分辨率。
+
 ## 0.17.36 — 2026-10-31
 
 ### English

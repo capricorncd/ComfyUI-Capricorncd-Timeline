@@ -167,6 +167,7 @@ export class H3DraftVersions {
             this.editor._setVisualSettingsEnabled(true, this.editor._ensureClipMeta(clip));
         }
         this.refreshAfterChange(clip.id);
+        if (this.editor._draftPreviewMode && this.editor._timeline?._playing) this.editor._startAudioPlayback();
     }
 
     refreshAfterChange(clipId = this.clipId) {
@@ -210,7 +211,6 @@ export class H3DraftVersions {
             meta.h3Drafts = meta.h3Drafts.filter(row => !selected.has(row.id));
         }, clip.id);
         this.editor._scheduleProgramPreview();
-        if (this.editor._timeline?._playing) this.editor._startAudioPlayback();
     }
 
     async deleteVersions(clip, rows) {

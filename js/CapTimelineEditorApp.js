@@ -8000,7 +8000,7 @@ export class CapTimelineEditorApp {
             const trim = part ? Math.max(0, (part.trim_frames || 0) / (part.output_fps || part.fps)) : sourceTrim;
             const seconds = Number(row.frames) / Number(row.fps);
             const duration = Math.min(end - start, seconds > trim ? seconds - trim : end - start);
-            selected.push({ id: `draft-${row.id}`, file: row.file, enabled: true, muted: true,
+            selected.push({ id: `draft-${row.id}`, file: row.file, enabled: true,
                 duration_sec: seconds, trim_out_sec: trim + duration,
                 trim_in_sec: trim, edit_start_sec: start, playback_rate: 1 });
         }
@@ -15913,20 +15913,20 @@ export class CapTimelineEditorApp {
         const t0 = Math.max(0, Number(fromTime) || 0);
         for (const track of this._allImageTracks()) {
             if (!onlyClip && (track.visible === false || track.muted)) continue;
-            if (this._draftPreviewMode && !onlyClip && isDirectorTrackType(track.type)) continue;
+            const drafts = this._draftPreviewMode && !onlyClip && isDirectorTrackType(track.type);
             for (const clip of track.clips) {
                 if (onlyClip && clip !== onlyClip) continue;
                 const m = this._meta.get(clip.id) ?? defaultImageMeta();
                 if (!onlyClip && (m.disabled || m.visible === false || m.muted)) continue;
-                const refs = !onlyClip && !this._clipUsesGeneratedPreview(m)
+                const refs = !drafts && !onlyClip && !this._clipUsesGeneratedPreview(m)
                     && (m.referenceTimeline || (isDirectorTrackType(track.type)
                         && this._clipItems(m).some(item => ['video', 'audio'].includes(item.kind))))
                     ? referenceTimeline(this, clip) : null;
-                const gens = refs ? refs.videos.filter(g => g.enabled !== false)
+                const gens = drafts ? this._draftPreviewVideos(m, clip) : refs ? refs.videos
                     : onlyClip || this._clipUsesGeneratedPreview(m)
-                        ? this._clipGeneratedVideos(m).filter((g) => g.enabled !== false) : [];
+                        ? this._clipGeneratedVideos(m) : [];
                 for (const gen of gens) {
-                    if (gen.muted === true || !gen.file) continue;
+                    if (gen.enabled === false || gen.muted === true || !gen.file) continue;
                     const editStart = Math.max(0, Number(gen.edit_start_sec) || 0);
                     const tin = Math.max(0, Number(gen.trim_in_sec) || 0);
                     let eff = this._genEffectiveDurationSec(gen);
@@ -15942,6 +15942,7 @@ export class CapTimelineEditorApp {
                     jobs.push({ file: gen.file, location: refs ? gen.location || "input" : "output", tin, absStart, absEnd, playbackRate: normalizePlaybackRate(gen.playback_rate), volume: (onlyClip ? 1 : normalizeClipVolume(m.volume)) * normalizeClipVolume(gen.volume), volumePoints: gen.volume_points });
                 }
                 // Detached audios from gen-edit modal (saved on the clip).
+                if (drafts) continue;
                 for (const row of this._normalizeGenEditAudioDraft(refs ? refs.audios : m.genEditAudios)) {
                     if (row.enabled === false || row.muted === true || !row.file) continue;
                     const absStart = clip.startTime + Math.max(0, Number(row.edit_start_sec) || 0);
@@ -19104,7 +19105,10 @@ export class CapTimelineEditorApp {
             const meta = this._ensureClipMeta(clip);
             if (meta.h3DraftRemoved?.includes(version.id)) return;
             meta.h3Drafts ||= [];
-            if (!meta.h3Drafts.some(row => row.id === version.id)) meta.h3Drafts.unshift({...version, enabled: true});
+            if (!meta.h3Drafts.some(row => row.id === version.id)) {
+                meta.h3Drafts.unshift({...version, enabled: true});
+                if (this._draftPreviewMode && this._timeline._playing) this._startAudioPlayback();
+            }
             this._saveToWidgets();
             if (this._historyReady) this._openedProjectJson = this._editorContentJson();
             if (this._selClip?.id === clip.id) this._setVisualSettingsEnabled(true, meta);

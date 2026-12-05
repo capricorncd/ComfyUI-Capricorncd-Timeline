@@ -10,7 +10,7 @@ import { cleanRunPrompts } from './editor/RunPromptCleanup.js';
 import { copyPromptSkills, enabledPromptSkills } from './components/PromptSkills.js';
 import { H3DraftVersions, draftT, draftCountLabel } from "./editor/H3DraftVersions.js";
 import { openInsertClip } from './editor/InsertClip.js';
-import {openH3TrackAlignment, updateH3FrameCalculator, alignmentT} from './editor/H3TrackAlignment.js';
+import {openH3TrackAlignment, bindH3FrameCalculator, updateH3FrameCalculator, alignmentT} from './editor/H3TrackAlignment.js';
 import { selectedClipProject } from './editor/SelectedClipProject.js';
 /*!
  * Copyright (c) 2026 capricorncd
@@ -5189,9 +5189,12 @@ export class CapTimelineEditorApp {
           <cap-dialog class="cat-te-h3-calculator" aria-label="${alignmentT("calculator")}" close-label="${T("close_title")}">
             <span slot="title">${alignmentT("calculator")}</span>
             <div class="cat-te-modal-body">
-              <label><span>${T("insert_clip_seconds")} · <small></small></span>
-                <cap-input><input type="text" inputmode="numeric" pattern="[0-9]*" value="8" autofocus></cap-input>
-              </label>
+              <div class="cat-te-h3-calculator-input">
+                <label><span>${T("insert_clip_seconds")} · <small></small></span>
+                  <cap-input><input type="text" inputmode="numeric" pattern="[0-9]*" value="8" autofocus></cap-input>
+                </label>
+                <cap-button data-clear shape="square" size="regular" variant="danger" title="${T("clear_btn")}" aria-label="${T("clear_btn")}">${iconHtml("close", 14)}</cap-button>
+              </div>
               <div class="cat-te-h3-calculator-results">
                 <label>${alignmentT("lower")}<output name="down"></output></label>
                 <label>${alignmentT("upper")}<output name="up"></output></label>
@@ -5656,16 +5659,7 @@ export class CapTimelineEditorApp {
         });
         this.shortcutsDialog = el.querySelector(".cat-te-shortcuts-dialog");
         this.h3CalculatorDialog = el.querySelector(".cat-te-h3-calculator");
-        const secondsInput = this.h3CalculatorDialog.querySelector("input");
-        let lastSeconds = secondsInput.value;
-        secondsInput.addEventListener("input", () => {
-            if (secondsInput.validity.patternMismatch) {
-                secondsInput.value = lastSeconds;
-                return;
-            }
-            lastSeconds = secondsInput.value;
-            updateH3FrameCalculator(this.h3CalculatorDialog, this.getFps());
-        });
+        this._openH3Calculator = bindH3FrameCalculator(this.h3CalculatorDialog, () => this.getFps());
         this.autosaveIntervalInput = el.querySelector(".cat-te-autosave-interval");
         this.promptFontSizeInput = el.querySelector(".cat-te-prompt-font-size");
         this.refModPreviewRateInput = el.querySelector('.cat-te-refmod-preview-rate');
@@ -20381,11 +20375,7 @@ export class CapTimelineEditorApp {
             calculator.title = alignmentT("calculator");
             calculator.setAttribute("aria-label", calculator.title);
             calculator.innerHTML = iconHtml("calculator", 16);
-            calculator.addEventListener("click", () => {
-                updateH3FrameCalculator(this.h3CalculatorDialog, this.getFps());
-                this.h3CalculatorDialog.show();
-                this.h3CalculatorDialog.querySelector("input").select();
-            });
+            calculator.addEventListener("click", this._openH3Calculator);
             neu.after(calculator);
         }
 

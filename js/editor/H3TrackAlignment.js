@@ -29,8 +29,38 @@ export function secondsFrames(frames, fps, digits = 2) {
     return `${String(Math.floor(frames / fps)).padStart(digits, '0')}.${String(frames % fps).padStart(digits, '0')}`;
 }
 
+export function bindH3FrameCalculator(dialog, getFps) {
+    const storageKey = 'capricorncd.timeline.h3CalculatorSeconds';
+    const input = dialog.querySelector('input');
+    const clear = dialog.querySelector('[data-clear]');
+    let lastSeconds = input.defaultValue;
+    input.addEventListener('input', () => {
+        if (input.validity.patternMismatch) {
+            input.value = lastSeconds;
+            return;
+        }
+        lastSeconds = input.value;
+        localStorage.setItem(storageKey, lastSeconds);
+        updateH3FrameCalculator(dialog, getFps());
+    });
+    clear.addEventListener('click', () => {
+        input.value = '';
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.focus();
+    });
+    return () => {
+        input.value = localStorage.getItem(storageKey) ?? input.defaultValue;
+        if (input.validity.patternMismatch) input.value = input.defaultValue;
+        lastSeconds = input.value;
+        updateH3FrameCalculator(dialog, getFps());
+        dialog.show();
+        input.select();
+    };
+}
+
 export function updateH3FrameCalculator(dialog, fps) {
     const input = dialog.querySelector('input');
+    dialog.querySelector('[data-clear]').disabled = !input.value;
     const seconds = Number(input.value);
     const bounds = input.value && Number.isSafeInteger(seconds * fps) ? h3DurationOptions(seconds, fps) : {};
     for (const output of dialog.querySelectorAll('output')) {

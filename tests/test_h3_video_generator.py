@@ -65,7 +65,7 @@ class GeneratorTests(unittest.TestCase):
 
         scope = dict(copy=copy, json=json, math=math, secrets=secrets,
                      os=SimpleNamespace(path=os.path, replace=Mock()),
-                     expand_keyframe_runs=load_definitions("h3_keyframe_runs.py", dict(copy=copy, math=math, reference_context_media=media.reference_context_media, timing_from_filename=h3.timing_from_filename))["expand_keyframe_runs"],
+                     expand_keyframe_runs=load_definitions("h3_keyframe_runs.py", dict(copy=copy, math=math, reference_context_media=media.reference_context_media, timing_from_filename=h3.timing_from_filename, plan_h3_clips=h3.plan_h3_clips))["expand_keyframe_runs"],
                      plan_h3_clips=h3.plan_h3_clips, timing_from_filename=h3.timing_from_filename,
                      _prev_clip_output_video_path=Mock(return_value=""),
                      _previous_reference_media=Mock(return_value=dict(videos=[], audios=[], duration_ms=0)),
@@ -786,6 +786,67 @@ class GeneratorTests(unittest.TestCase):
         self.scope["latest_draft"].assert_not_called()
         self.assertEqual(len(self.saved), 2)
         self.assertEqual([row["id"] for _, _, row, _ in self.prepared], ["a", "b"])
+
+    def test_continuation_uses_video_just_saved_by_predecessor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            actual = Path(directory, "clip_6_saved.mp4")
+            save = self.scope["CAP_SeqToVideo"]().execute
+            def save_video(frames_dir, fps, output, **kwargs):
+                if kwargs["clip_id"] == "clip_6":
+                    actual.touch()
+                    output = str(actual)
+                return save(frames_dir, fps, output, **kwargs)
+            self.scope["CAP_SeqToVideo"] = lambda: SimpleNamespace(execute=save_video)
+            self.scope["_prev_clip_output_video_path"].side_effect = (
+                lambda data, index, path: path if Path(path).is_file() else "")
+            rows = [dict(id="clip_6", start_ms=0, end_ms=5000),
+                    dict(id="other_track", start_ms=0, end_ms=5000, z_index=1),
+                    dict(id="clip_5", start_ms=5000, end_ms=10000, reference_previous=True,
+                         previous_output_video="stale.mp4",
+                         h3_timing=dict(context_frames=22, previous_source_clip_id="clip_6"))]
+            result = self.run_node(rows)
+            successor = self.prepared[-1][2]
+            self.assertEqual(successor["h3_timing"]["context_frames"], 22)
+            self.assertEqual(successor["previous_output_video"], str(actual))
+            self.assertEqual(result["ui"]["h3_progress"][0]["warnings"], [])
+            self.scope["latest_draft_for_clip"].assert_not_called()
+
+    def test_legacy_continuation_can_use_previous_video_without_save_latent(self):
+        earlier = [dict(id="clip_6", start_ms=0, end_ms=5000, save_latent=False)]
+        row = dict(id="clip_5", start_ms=5000, end_ms=10000, h3_motion_context_length=22)
+        self.assertEqual(self.scope["_context_source"](row, earlier), "clip_6")
+        row["reference_previous"] = False
+        self.assertEqual(self.scope["_context_source"](row, earlier), "")
+
+    def test_draft_continuation_uses_its_own_candidates_saved_preview(self):
+        self.enable_drafts()
+        self.scope["read_draft"] = lambda version: {"id": version}
+        self.scope["load_draft_latent"] = lambda manifest: "latent-" + manifest["id"]
+        rows = [dict(id="clip_6", start_ms=0, end_ms=5000, save_latent=True),
+                dict(id="clip_5", start_ms=5000, end_ms=10000, reference_previous=True,
+                     h3_timing=dict(context_frames=22, previous_source_clip_id="clip_6"))]
+        result = self.run_node(rows, h3_generation={"action": "draft"}, preview_sampling_batch=2)
+        self.assertEqual([p[3]["context_latent"] for p in self.prepared], [None, "latent-0", None, "latent-2"])
+        paths = result["result"][0]
+        self.assertEqual([self.prepared[i][2]["previous_output_video"] for i in (1, 3)], [paths[0], paths[2]])
+        self.assertEqual(result["ui"]["h3_progress"][0]["warnings"], [])
+
+    def test_continuation_across_whole_clip_and_keyframe_boundaries(self):
+        rows = [dict(id=cid, source_clip_id=cid, start_ms=i*5000, end_ms=(i+1)*5000,
+                     preview_start_ms=i*5000, preview_end_ms=(i+1)*5000, reference_previous=i >= 2)
+                for i, cid in enumerate(("first", "clip_6", "clip_5", "last"))]
+        h3.plan_h3_clips(rows, 24)
+        request = dict(keyframe_runs=[dict(clip_id="clip_6", clip_start_ms=5000, fps=24, intervals=[
+            dict(start_frame=0, end_frame=60, previous_clip_id="first", previous_end_frame=120,
+                 generation=dict(referencePrevious=True)),
+            dict(start_frame=60, end_frame=120, generation=dict(referencePrevious=True))])])
+        result = self.run_node(rows, h3_generation=request, compose_final=False)
+        prepared = [r for _, _, r, _ in self.prepared]
+        for prev, current in zip(prepared, prepared[1:]):
+            self.assertEqual(current["h3_timing"]["previous_source_clip_id"], prev["source_clip_id"])
+            self.assertEqual(current["h3_timing"]["context_carry_frames"], prev["h3_timing"]["tail_frames"])
+        self.assertTrue(all(p[3]["context_latent"] is not None for p in self.prepared[1:]))
+        self.assertEqual(result["ui"]["h3_progress"][0]["warnings"], [])
 
     def test_missing_chain_generates_independently_with_persistent_warning(self):
         self.run_node([{"id": "b", "reference_previous": True, "start_ms": 5000, "end_ms": 10000,

@@ -2,13 +2,19 @@
 import copy
 import math
 from .h3_context_media import reference_context_media
-from .h3_timing import timing_from_filename
+from .h3_timing import plan_h3_clips, timing_from_filename
 
 
 def expand_keyframe_runs(data, max_segment_seconds=15):
+    """Replace selected intervals and long video-reference clips with generation passes in place.
+
+    A whole clip continuing a split predecessor uses the part that reaches the
+    predecessor's end. Return whether the resulting run contains keyframe segments.
+    """
     requests = {str(run["clip_id"]): run for run in (data.get("h3_generation") or {}).get("keyframe_runs", [])}
     materials = {str(row["id"]): row for row in data.get("materials", [])}
     expanded = []
+    final_parts = {}
     source_clips = {str(row.get("source_clip_id") or row["id"]): row
                     for row in data.get("composition_clips", []) + data["clips"]}
     for clip in data["clips"]:
@@ -48,7 +54,7 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
             previous_row = next((r for r in reversed(expanded) if
                 ((r.get("keyframe_segment") or {}).get("clip_id") == previous_parent and
                  (not explicit or (r.get("keyframe_segment") or {}).get("end_frame") == interval.get("previous_end_frame", first))) or
-                (not explicit and r.get("source_clip_id") == previous_parent)), None) if reference_previous else None
+                (not r.get("keyframe_segment") and str(r.get("source_clip_id") or r["id"]) == previous_parent)), None) if reference_previous else None
             previous_video = (interval.get("previous_output_video", "") if explicit else clip.get("previous_output_video", "")) if reference_previous else ""
             previous_media = clip.get("previous_reference_media", {}) if reference_previous and not explicit else {}
             if reference_previous:
@@ -59,16 +65,20 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                     previous_media = reference_context_media(source, materials, round(source_end_frame * 1000 / fps))
             if reference_previous and previous_row is None and not previous_video and not (previous_media.get("videos") or previous_media.get("audios")):
                 reference_previous = False
-            previous_id = previous_row["source_clip_id"] if previous_row else (f"{parent}__previous_{first}" if reference_previous else None)
+            previous_id = str(previous_row.get("source_clip_id") or previous_row["id"]) if previous_row else (f"{parent}__previous_{first}" if reference_previous else None)
+            if previous_row:
+                previous_row["save_latent"] = True
+                if not previous_row.get("h3_timing"):
+                    previous_row.setdefault("preview_start_ms", previous_row["start_ms"])
+                    previous_row.setdefault("preview_end_ms", previous_row["end_ms"])
+                    plan_h3_clips([previous_row], fps)
+                previous_row["h3_timing"]["save_latent"] = True
             carry = previous_row["h3_timing"]["tail_frames"] if previous_row else (
                 int((clip.get("h3_timing") or {}).get("context_carry_frames", 0)) if previous_video and not explicit else 0)
             if explicit and previous_video and previous_row is None:
                 saved_timing = timing_from_filename(previous_video)
                 if saved_timing:
                     carry = round(saved_timing["tail_frames"] * fps / saved_timing["fps"])
-            if previous_row:
-                previous_row["save_latent"] = True
-                previous_row["h3_timing"]["save_latent"] = True
             for part in range(count):
                 begin = first + round((last - first) * part / count)
                 end = first + round((last - first) * (part + 1) / count)
@@ -152,9 +162,27 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                     row["images"] = [dict(ref, id=material_id) if str(ref.get("id")) == str(reference["id"]) else ref
                                      for ref in row.get("images", [])]
                 expanded.append(row)
+                if abs(row["end_ms"] - end_ms) <= 1:
+                    final_parts[parent] = row
                 previous_id = cid
                 carry = row["h3_timing"]["tail_frames"]
     if not expanded:
         raise ValueError("Select at least one keyframe interval to run.")
+    # A whole Clip following a split Clip continues from the actual last part.
+    for index, row in enumerate(expanded):
+        prior = final_parts.get((row.get("h3_timing") or {}).get("previous_source_clip_id"))
+        if prior is None or row.get("keyframe_segment") or not row.get("reference_previous"):
+            continue
+        prior["save_latent"] = prior["h3_timing"]["save_latent"] = True
+        chain = [row]
+        for following in expanded[index + 1:]:
+            owner = (following.get("h3_timing") or {}).get("previous_source_clip_id")
+            if not following.get("keyframe_segment") and owner == str(chain[-1].get("source_clip_id") or chain[-1]["id"]):
+                chain.append(following)
+        for item in chain:
+            item.setdefault("source_clip_id", str(item["id"]))
+            item.setdefault("preview_start_ms", item["start_ms"])
+            item.setdefault("preview_end_ms", item["end_ms"])
+        plan_h3_clips(chain, fps, previous_clip=prior)
     data["clips"] = expanded
     return any(row.get("keyframe_segment") for row in expanded)

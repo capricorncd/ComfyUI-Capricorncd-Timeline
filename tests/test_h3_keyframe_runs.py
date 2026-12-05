@@ -13,6 +13,7 @@ tree = ast.parse(Path(spec.origin).read_text(encoding='utf-8'))
 tree.body = [node for node in tree.body if not isinstance(node, ast.ImportFrom)]
 module.reference_context_media = media.reference_context_media
 module.timing_from_filename = h3.timing_from_filename
+module.plan_h3_clips = h3.plan_h3_clips
 exec(compile(tree, spec.origin, 'exec'), module.__dict__)
 
 

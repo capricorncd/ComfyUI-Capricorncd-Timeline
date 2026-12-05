@@ -30,7 +30,7 @@ from .cap_h3_face_refine import FACE_NODES, validate_face_config
 from .cap_h3_prompt_generator import generate_h3_prompts
 from .cap_h3_interpolation import validate_interpolation_config
 from .h3_sampling import sampling_strategy
-from .cap_h3_drafts import DRAFT_ROOT, save_draft, finish_draft, restore_draft, load_draft_latent, latest_draft, latest_draft_for_clip
+from .cap_h3_drafts import DRAFT_ROOT, save_draft, finish_draft, read_draft, restore_draft, load_draft_latent, latest_draft, latest_draft_for_clip
 
 
 REFINE_SIGMAS = "0.9035, 0.8000, 0.6316, 0.3158, 0.0000"
@@ -154,17 +154,75 @@ def _rename_context_latent(path, video, suffix=""):
 
 
 def _context_source(row, earlier):
+    """Return the planned predecessor ID, or an empty string for an independent clip.
+
+    Older rows without timing metadata use the adjacent clip on the same track.
+    The ID identifies whose output to look up when this clip starts.
+    """
     timing = row.get("h3_timing") or {}
     if timing:
         return str(timing.get("previous_source_clip_id") or "") if timing.get("context_frames") else ""
-    if not row.get("h3_motion_context_length"):
+    if not row.get("h3_motion_context_length") or row.get("reference_previous") is False:
         return ""
     for previous in reversed(earlier):
         if previous.get("z_index", 0) == row.get("z_index", 0):
             end = previous.get("preview_end_ms", previous["end_ms"])
             start = row.get("preview_start_ms", row["start_ms"])
-            return _clip_id(previous) if previous.get("save_latent") and abs(end - start) <= 1 else ""
+            return _clip_id(previous) if abs(end - start) <= 1 else ""
     return ""
+
+
+def _replan_without_context(row, following_rows, fps):
+    """Drop the current clip's unavailable context and recalculate trims for its dependent clips."""
+    row.pop("previous_output_video", None)
+    chain = [row]
+    for following in following_rows:
+        if _context_source(following, []) == _clip_id(chain[-1]):
+            chain.append(following)
+    for item in chain:
+        item.setdefault("source_clip_id", _clip_id(item))
+        item.setdefault("preview_start_ms", item["start_ms"])
+        item.setdefault("preview_end_ms", item["end_ms"])
+    plan_h3_clips(chain, fps)
+    row["h3_motion_context_length"] = 0
+
+
+def _continuation_inputs(data, index, previous, completed, stage, batch_end, warnings):
+    """Resolve the predecessor's output when the current clip starts.
+
+    Clips in a batch save sequentially. Prefer the result recorded in this candidate's
+    completed map over the queued snapshot. A batch-wide lookup can see a missing or
+    stale file and incorrectly clear the successor's context frames.
+
+    Return context paths or a draft manifest for latent input. With video input,
+    the paths stay on the clip row and the return value is (None, None).
+    Replan only after the available visual sources have been checked.
+    """
+    row = data["clips"][index]
+    if previous in completed:
+        filename, contexts, draft = completed[previous]
+        row["previous_output_video"] = filename
+        if contexts:
+            return contexts, None
+        if draft:
+            return None, read_draft(draft["id"])
+    if _prev_clip_output_video_path(json.dumps(data), index, row.get("previous_output_video", "")):
+        return None, None
+    media = _previous_reference_media(data, index)
+    row["previous_reference_media"] = media
+    if media["videos"]:
+        return None, None
+    if stage == "normal":
+        previous_row = next((p for p in data.get("composition_clips", []) if _clip_id(p) == previous), None)
+        manifest = latest_draft_for_clip(previous, previous_row)
+        if manifest is not None:
+            return None, manifest
+    if not media["audios"]:
+        warning = dict(code="missing_context", clip_id=_clip_id(row), previous_clip_id=previous)
+        if warning not in warnings:
+            warnings.append(warning)
+    _replan_without_context(row, data["clips"][index + 1:batch_end], float(data["fps"]))
+    return None, None
 
 
 def _validate(data):
@@ -273,6 +331,7 @@ class CAP_H3VideoGenerator:
                  unique_id=None, dynprompt=None, compose_final=True, sampling_preview=True, preview_tiny_vae="none", generate_audio=True, base_model=None,
                  face_refine_config=None,
                  interpolation_config=None, audio_refine_config=None, preview_sampling_batch=1, concat_full_videos=False, auto_prompt_config=None, max_segment_seconds=15, ref_image_size="match", sampling_config=None):
+        """Run clips in sequence and record each saved result for later clips in the same candidate."""
         data = json.loads(data_json)
         width, height, fps = _validate(data)
         request = data.get("h3_generation") or {}
@@ -363,48 +422,7 @@ class CAP_H3VideoGenerator:
                 required.append("H3FrozenVideoCache")
         for name in required:
             _node_class(name)
-        earlier = []
-        previous_preview_manifests = {}
         warnings = []
-        for index, row in enumerate(data["clips"]):
-            previous = _context_source(row, earlier)
-            previous_preview = None
-            if stage == "normal" and index not in previews and previous:
-                previous_video = _prev_clip_output_video_path(json.dumps(data), index, row.get("previous_output_video", ""))
-                if not previous_video:
-                    previous_media = _previous_reference_media(data, index)
-                    if not previous_media["videos"]:
-                        previous_row = next((p for p in reversed(data.get("composition_clips", [])) if _clip_id(p) == previous), None)
-                        previous_preview = latest_draft_for_clip(previous, previous_row)
-                        if previous_preview is not None:
-                            previous_preview_manifests[index] = previous_preview
-            if stage != "refine" and index not in previews and previous and not any(_clip_id(p) == previous and p.get("save_latent") for p in earlier):
-                if not _prev_clip_output_video_path(json.dumps(data), index, row.get("previous_output_video", "")):
-                    media = _previous_reference_media(data, index)
-                    row["previous_reference_media"] = media
-                    if media["videos"]:
-                        earlier.append(row)
-                        continue
-                    if previous_preview is not None:
-                        earlier.append(row)
-                        continue
-                    if not media["audios"]:
-                        warnings.append(dict(code="missing_context", clip_id=_clip_id(row), previous_clip_id=previous))
-                    row.pop("previous_output_video", None)
-                    # Replan this chain so independent generation does not retain context trims.
-                    chain = [row]
-                    for following in data["clips"][index + 1:]:
-                        if _context_source(following, []) == _clip_id(chain[-1]):
-                            chain.append(following)
-                    for item in chain:
-                        item.setdefault("source_clip_id", _clip_id(item))
-                        item.setdefault("preview_start_ms", item["start_ms"])
-                        item.setdefault("preview_end_ms", item["end_ms"])
-                    # Keep the first row in the timing plan even without Save Latent.
-                    row["h3_motion_context_length"] = max(5, int(row.get("h3_motion_context_length") or (row.get("h3_timing") or {}).get("context_frames") or 5))
-                    plan_h3_clips(chain, fps)
-                    row["h3_motion_context_length"] = 0
-            earlier.append(row)
 
         workflow_id = (extra_pnginfo or {}).get("workflow", {}).get("id")
         display_id = dynprompt.get_display_node_id(unique_id) if dynprompt is not None else unique_id
@@ -428,7 +446,8 @@ class CAP_H3VideoGenerator:
 
         if draft_manifest:
             low_width, low_height = draft_manifest["width"], draft_manifest["height"]
-        source_data = copy.deepcopy(data) if stage == "draft" else None
+        source_data = {**data, "clips": []} if stage == "draft" else None
+        clips_per_candidate = len(data["clips"])
         if stage == "draft":
             candidates = []
             for candidate in range(candidate_count):
@@ -438,7 +457,7 @@ class CAP_H3VideoGenerator:
                         item["seed"] = (int(row["seed"]) + candidate) % (2**53) if int(row.get("seed", -1)) >= 0 else -1
                     candidates.append(item)
             data["clips"] = candidates
-        paths, videos, context_paths = [], [], {}
+        paths, videos, completed = [], [], {}
         generated_prompts = []
         run_token = secrets.token_hex(8)
         phases = ["prepare"] + ([] if stage == "refine" else ["sample"])
@@ -473,15 +492,20 @@ class CAP_H3VideoGenerator:
             seed = int(row.get("seed", -1))
             if seed < 0:
                 seed = secrets.randbits(53)
+            batch_start = index - index % clips_per_candidate
+            if index == batch_start:
+                # Preview candidates reuse clip IDs. Each candidate must follow its own predecessor's output.
+                completed.clear()
+            batch_end = batch_start + clips_per_candidate
+            previous = _context_source(row, data["clips"][batch_start:index])
+            prior_paths = prior_preview_manifest = None
+            if previous and stage != "refine" and index not in previews:
+                # Keep this lookup inside the clip loop (test_continuation_uses_video_just_saved_by_predecessor).
+                prior_paths, prior_preview_manifest = _continuation_inputs(
+                    data, index, previous, completed, stage, batch_end, warnings)
+            if source_data is not None and batch_start == 0:
+                source_data["clips"].append(copy.deepcopy(row))
             row["seed"] = seed
-            previous = _context_source(row, data["clips"][:index])
-            prior_paths = context_paths.get(previous) if stage == "normal" or (stage == "draft" and (segmented or chain_all_clips)) else None
-            prior_preview_manifest = previous_preview_manifests.get(index) if not prior_paths or not any(prior_paths) else None
-            if previous and (stage == "normal" or (stage == "draft" and (segmented or chain_all_clips))):
-                for prior in reversed(data["clips"][:index]):
-                    if _clip_id(prior) == previous and prior.get("output_video"):
-                        row["previous_output_video"] = prior["output_video"]
-                        break
             notify_timeline(EVENT_CLIP_RUNNING, clip_id=(row.get("keyframe_segment") or {}).get("clip_id", cid), index=index)
             clip_data, clip_index = data, index
             clip_stage, clip_manifest = stage, draft_manifest
@@ -490,8 +514,6 @@ class CAP_H3VideoGenerator:
                 clip_data, clip_manifest = previews[index]
                 clip_index, clip_stage = 0, "refine"
                 clip_low_width, clip_low_height = clip_manifest["width"], clip_manifest["height"]
-                prior_paths = None
-                prior_preview_manifest = None
             saved, contexts, composed_prompt = self._generate_clip(
                 model, base_model, clip, vae, audio_vae, clip_data, clip_index, width, height, clip_low_width, clip_low_height,
                 fps, steps, row.get("clip_role") == "first_last", second_sampling or clip_stage == "refine", upscaler_model, refine_sigmas,
@@ -501,7 +523,7 @@ class CAP_H3VideoGenerator:
                 prior_preview_manifest=prior_preview_manifest)
             filename = saved["result"][0]
             row["output_video"] = filename
-            for owner in data["clips"]:
+            for owner in data["clips"][batch_start:batch_end]:
                 for span in owner.get("playback_spans", []):
                     if span.get("source_clip_id") == cid:
                         span["output_video"] = filename
@@ -519,8 +541,7 @@ class CAP_H3VideoGenerator:
                 info["h3_draft"] = saved["h3_draft"]
             videos.append(info)
             notify_timeline("cat_h3_video_ready", node_id=display_id, workflow_id=workflow_id, video=info)
-            if contexts:
-                context_paths[cid] = contexts
+            completed[cid] = filename, contexts, saved.get("h3_draft")
         if interpolation:
             interpolation_multiplier = interpolation["multiplier"]
             data["fps"] = fps * interpolation_multiplier
@@ -569,6 +590,7 @@ class CAP_H3VideoGenerator:
                        fps, steps, strict_keyframes, second_sampling, upscaler_model, refine_sigmas,
                        audio_refine, audio_refine_steps, attention, prior_paths,
                        run_token, records, extra_pnginfo, preview_id=None, preview_tiny_vae="none", progress=None, generate_audio=True, face_refine_config=None, interpolation=None, audio_refine_config=None, stage="normal", draft_manifest=None, ref_image_size="match", sampling=None, prior_preview_manifest=None):
+        """Generate and save one clip, then return its saved video result, context paths and prompt."""
         if sampling is None:
             sampling = sampling_strategy(None, steps, refine_sigmas)
         if progress:

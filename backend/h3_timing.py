@@ -44,7 +44,12 @@ def choose_h3_context(previous, requested=22):
     return min(candidates, key=lambda value: (abs(value - requested), value))
 
 
-def plan_h3_clips(clips, fps, *, chain_all=False):
+def plan_h3_clips(clips, fps, *, chain_all=False, previous_clip=None):
+    """Plan predecessor IDs, context lengths and playback spans in place.
+
+    previous_clip supplies the timing of an already planned predecessor, such as
+    the final part of a split clip. Its saved output is resolved during generation.
+    """
     if chain_all:
         for index, clip in enumerate(clips):
             clip.setdefault("source_clip_id", str(clip.get("id", "")))
@@ -74,6 +79,8 @@ def plan_h3_clips(clips, fps, *, chain_all=False):
             previous["save_latent"] = True
         previous_by_track[0 if chain_all else clip.get("z_index", 0)] = clip
     previous_by_track = {}
+    if previous_clip is not None:
+        previous_by_track[previous_clip.get("z_index", 0)] = previous_clip
     plans = []
     for clip in clips:
         track = 0 if chain_all else clip.get("z_index", 0)

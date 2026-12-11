@@ -4224,6 +4224,7 @@ body.cat-te-media-dnd-over-tl {
 }
 .cat-te-keyframe-run { --cap-dialog-width: 580px; --cap-dialog-min-width: 300px; --cap-dialog-min-height: 220px; }
 .cat-te-keyframe-run-body { display: grid; gap: 12px; padding: 20px 28px; }
+.cat-te-output-video-hover-preview[popover] { inset: auto; margin: 0; pointer-events: none; }
 .cat-te-keyframe-run-body p { color: var(--cat-muted); margin: 0; line-height: 1.6; }
 .cat-te-keyframe-run-body .cat-te-keyframe-interval { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 12px; align-items: start; padding: 14px 16px; border: 1px solid var(--cat-border-soft); border-radius: 10px; background: var(--cat-surface); cursor: pointer; }
 .cat-te-keyframe-interval:has(input:checked) { background: color-mix(in srgb, var(--cat-accent) 5%, var(--cat-surface)); }

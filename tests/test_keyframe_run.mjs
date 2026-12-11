@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source = readFileSync(new URL('../js/editor/KeyframeRun.js', import.meta.url), 'utf8');
-const {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun} = new Function('makeT', source.replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '') + '\nreturn {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun};')(() => () => '');
+const {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun, intervalPreviewParts} = new Function('makeT', 'referenceTimeline', source.replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '') + '\nreturn {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun, intervalPreviewParts};')(() => () => '', editor => editor.refs);
 const selected = parseIntervalSelection('1,3,5-90', 100);
 assert(selected.has(90)); assert(!selected.has(91)); assert(!selected.has(2)); assert.equal(selected.size, 88);
 assert.equal(parseIntervalSelection('', 10), null);
@@ -114,3 +114,28 @@ assert.equal(meta.autoPrompt,undefined);
 editor._directorKeyframes.selectedTarget=()=>null;
 assert.equal(settingsMethod.call(editor,true),meta);
 console.log('Settings editing switches between independent keyframe and Clip owners.');
+
+{
+    const sources = {trim: {video_trim:{source_id:'raw', start:10, duration:20, rate:2}},
+        raw: {file:'original.mp4', location:'input'}};
+    const app = {
+        _findMediaById: id => sources[id], _mediaStatus: new Map(), _ensureClipMeta: () => ({}),
+        _assetFileUrl: (file, kind, location) => location + '/' + file, _outputVideoUrl: file => 'output/' + file,
+        refs:{videos:[]}, _clipGeneratedVideos: () => [], _draftPreviewVideos: () => [],
+        _genEffectiveDurationSec: row => row.trim_out_sec == null ? null : (row.trim_out_sec - row.trim_in_sec) / (row.playback_rate || 1),
+    };
+    const interval = {start_frame:24, end_frame:96};
+    const parts = reference => intervalPreviewParts(app, clip, {fps:24, reference}, interval);
+    assert.deepEqual(parts({id:'trim', start:12, rate:2}), [{url:'input/original.mp4', start:14, end:20, rate:2}]);
+    assert.deepEqual(parts(), [], 'interval with no footage');
+    app.refs.videos = [{file:'ignored.mp4', enabled:false}, {file:'virtual.mp4', media_id:'trim'}];
+    assert.deepEqual(parts(), [{url:'input/original.mp4', start:12, end:18, rate:2}]);
+    app.refs.videos = [{file:'ref.mp4', location:'input', edit_start_sec:2, playback_rate:2, trim_in_sec:10, trim_out_sec:12}];
+    app._clipGeneratedVideos = () => [{file:'generated.mp4', trim_in_sec:3, trim_out_sec:5}];
+    app._draftPreviewVideos = () => [{file:'draft.mp4', trim_in_sec:5, trim_out_sec:9}];
+    assert.deepEqual(parts(), [
+        {url:'output/generated.mp4', start:4, end:5, rate:1},
+        {url:'input/ref.mp4', start:10, end:12, rate:2},
+        {url:'output/draft.mp4', start:8, end:9, rate:1},
+    ], 'switch sources at their Clip-local boundaries and skip disabled or covered footage');
+}

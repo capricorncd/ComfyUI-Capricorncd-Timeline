@@ -13267,14 +13267,13 @@ export class CapTimelineEditorApp {
         return el;
     }
 
-    _positionOutputVideoHoverPreview(anchorEl) {
-        const el = this._outputVideoHoverEl;
-        const video = this._outputVideoHoverVideo;
+    _positionOutputVideoHoverPreview(anchorEl, el = this._outputVideoHoverEl) {
+        const video = el?.querySelector("video");
         if (!el || el.hidden || !anchorEl?.isConnected) return;
         const rect = anchorEl.getBoundingClientRect();
         const ratio = video?.videoWidth && video?.videoHeight
             ? video.videoWidth / video.videoHeight : 16 / 9;
-        const card = anchorEl.classList.contains("cat-te-h3-draft-row");
+        const card = anchorEl.matches(".cat-te-h3-draft-row, .cat-te-keyframe-interval");
         const gap = card ? 8 : 28;
         const margin = 8;
         const sideSpace = Math.max(rect.left, window.innerWidth - rect.right) - gap - margin;

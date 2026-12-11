@@ -2,6 +2,8 @@ import '../components/Dialog.js';
 import '../components/Button.js';
 import { iconHtml } from '../cap_icons.js';
 import { makeT } from '../cap_i18n.js';
+import { referenceTimeline } from './ReferenceTimeline.js';
+import { t as T } from '../i18n/timeline_editor.js';
 
 const t = makeT({
     en: {range: 'Intervals', rangeHelp: 'e.g. 1,3,5-90 (inclusive)', exclude: 'Exclude', invalid: 'Use interval numbers and inclusive ranges, e.g. 1,3,5-90.', title: 'Run keyframe intervals', hint: 'Select intervals to run; uncheck to exclude. Long intervals use the generator’s maximum segment duration (15 seconds by default) unless a connected overlap window config is enabled. Each result is kept separately in Trim Video at its original position, with excess frames trimmed.', all: 'Select all', none: 'Clear selection', run: 'Run selected', cancel: 'Cancel'},
@@ -83,6 +85,124 @@ export function selectedKeyframeRun(editor, selected = null) {
     return interval ? {action: 'normal', keyframe_runs: [{...run, intervals: [interval]}]} : null;
 }
 
+/** Convert Clip-local frame bounds to source-video seconds, including trims and speed. */
+function intervalPreviewParts(editor, clip, run, interval) {
+    const start = interval.start_frame / run.fps, end = interval.end_frame / run.fps;
+    if (run.reference) {
+        const media = editor._findMediaById(run.reference.id);
+        const item = media?.video_trim ? editor._findMediaById(media.video_trim.source_id) : media;
+        if (!item?.file) return [];
+        const location = editor._mediaStatus.get(`video:${item.file}`)?.location || item.location || 'input';
+        const {start: offset, rate} = run.reference;
+        return [{url: location === 'output' ? editor._outputVideoUrl(item.file) : editor._assetFileUrl(item.file, 'video', location),
+            start: offset + start * rate, end: offset + end * rate, rate}];
+    }
+
+    const meta = editor._ensureClipMeta(clip);
+    const refs = referenceTimeline(editor, clip).videos.map(row => {
+        const trim = !meta.referenceTimeline && editor._findMediaById(row.media_id)?.video_trim;
+        if (!trim) return row;
+        const original = editor._findMediaById(trim.source_id);
+        return {...row, file: original?.file, location: original?.location, trim_in_sec: trim.start,
+            trim_out_sec: trim.start + trim.duration, playback_rate: trim.rate};
+    });
+    const rows = [...refs,
+        ...editor._clipGeneratedVideos(meta).map(row => ({...row, location: 'output'})),
+        ...editor._draftPreviewVideos(meta, clip).map(row => ({...row, location: 'output'}))];
+    const spans = [];
+    for (const row of rows) {
+        if (!row.file || row.enabled === false) continue;
+        const at = row.edit_start_sec || 0;
+        const begin = Math.max(start, at);
+        const finish = Math.min(end, at + (editor._genEffectiveDurationSec(row) ?? clip.duration));
+        if (begin < finish) spans.push({row, at, begin, finish});
+    }
+    // An interval may span several files. Prefer its reference, then the latest
+    // enabled output, using draft footage for any uncovered portion.
+    const cuts = [...new Set(spans.flatMap(span => [span.begin, span.finish]))].sort((a, b) => a - b);
+    const parts = [];
+    for (let i = 1; i < cuts.length; i++) {
+        const span = spans.find(s => s.begin <= cuts[i - 1] && cuts[i] <= s.finish);
+        if (!span) continue;
+        const {row, at} = span;
+        const rate = row.playback_rate || 1, offset = row.trim_in_sec || 0;
+        const url = row.location === 'output' ? editor._outputVideoUrl(row.file) : editor._assetFileUrl(row.file, 'video', row.location);
+        const from = offset + (cuts[i - 1] - at) * rate, to = offset + (cuts[i] - at) * rate;
+        const last = parts.at(-1);
+        if (last && last.url === url && last.rate === rate && last.end === from) last.end = to;
+        else parts.push({url, start: from, end: to, rate});
+    }
+    return parts;
+}
+
+function bindIntervalPreviews(editor, dialog, checks) {
+    const popup = document.createElement('div');
+    popup.className = 'cat-te-output-video-hover-preview';
+    popup.popover = 'manual';
+    const video = document.createElement('video');
+    video.className = 'cat-te-output-video-hover-video';
+    video.muted = true;
+    video.playsInline = true;
+    popup.append(video);
+    dialog.append(popup);
+    let frame = 0, anchor = null;
+    const hide = () => {
+        if (!anchor) return;
+        anchor = null;
+        cancelAnimationFrame(frame);
+        video.onloadedmetadata = video.onerror = null;
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        if (popup.matches(':popover-open')) popup.hidePopover();
+    };
+    const show = ({input, clip, run, interval}) => {
+        const label = input.parentElement;
+        if (anchor === label) return;
+        hide();
+        const parts = intervalPreviewParts(editor, clip, run, interval);
+        if (!parts.length) { label.title = T('no_matching_videos'); return; }
+        label.removeAttribute('title');
+        anchor = label;
+        let index = 0;
+        const startPart = () => {
+            const part = parts[index];
+            const play = () => {
+                if (anchor !== label) return;
+                if (part.start >= video.duration) { hide(); return; }
+                video.currentTime = part.start;
+                video.playbackRate = part.rate;
+                editor._positionOutputVideoHoverPreview(label, popup);
+                void video.play().catch(() => {});
+            };
+            if (video.getAttribute('src') === part.url && video.readyState >= 1) play();
+            else { video.onloadedmetadata = play; video.src = part.url; }
+        };
+        const tick = () => {
+            if (!dialog.open || !dialog.isConnected) { hide(); return; }
+            if (video.ended || (!video.seeking && video.readyState >= 2 && video.currentTime >= parts[index].end)) {
+                index = (index + 1) % parts.length;
+                startPart();
+            }
+            if (anchor === label) frame = requestAnimationFrame(tick);
+        };
+        video.onerror = () => { label.title = T('no_matching_videos'); hide(); };
+        popup.showPopover();
+        editor._positionOutputVideoHoverPreview(label, popup);
+        startPart();
+        frame = requestAnimationFrame(tick);
+    };
+    for (const check of checks) {
+        const label = check.input.parentElement;
+        label.addEventListener('mouseenter', () => show(check));
+        label.addEventListener('mouseleave', () => { if (anchor === label) hide(); });
+        check.input.addEventListener('focus', () => { if (check.input.matches(':focus-visible')) show(check); });
+        check.input.addEventListener('blur', () => { if (anchor === label) hide(); });
+    }
+    dialog.addEventListener('wheel', hide, {passive: true});
+    dialog.addEventListener('close', hide, {once: true});
+}
+
 export async function confirmKeyframeRun(editor, clips) {
     const fps = editor.getFps();
     const runs = clips.map(clip => clipKeyframeRun(editor, clip)).filter(Boolean);
@@ -108,9 +228,10 @@ export async function confirmKeyframeRun(editor, clips) {
     body.append(rangeHeader, range, error);
     const checks = [];
     for (const run of runs) {
+        const clip = clips.find(clip => String(clip.id) === run.clip_id);
         const heading = document.createElement('strong');
         heading.className = 'cat-te-keyframe-run-heading';
-        heading.textContent = clips.find(clip => String(clip.id) === run.clip_id).name || run.clip_id;
+        heading.textContent = clip.name || run.clip_id;
         body.append(heading);
         run.intervals.forEach(interval => {
             interval.number = checks.length + 1;
@@ -123,7 +244,7 @@ export async function confirmKeyframeRun(editor, clips) {
             const time = document.createElement('span'); time.textContent = `${(interval.start_frame / fps).toFixed(2)}–${(interval.end_frame / fps).toFixed(2)} s`;
             header.append(number, time); text.append(header);
             if (interval.prompt) { const prompt = document.createElement('small'); prompt.textContent = interval.prompt; text.append(prompt); }
-            label.append(input, text); body.append(label); checks.push({input, run, interval});
+            label.append(input, text); body.append(label); checks.push({input, clip, run, interval});
         });
     }
     const footer = document.createElement('div'); footer.slot = 'footer'; footer.className = 'cat-te-keyframe-run-actions';
@@ -148,6 +269,7 @@ export async function confirmKeyframeRun(editor, clips) {
         range.value = ''; error.hidden = true; checks.forEach(row => { row.input.checked = action === 'all'; }); update();
     };
     dialog.append(title, body, footer); editor._overlay.append(dialog);
+    bindIntervalPreviews(editor, dialog, checks);
     return new Promise(resolve => {
         let result = null;
         buttons.cancel.onclick = () => dialog.close();

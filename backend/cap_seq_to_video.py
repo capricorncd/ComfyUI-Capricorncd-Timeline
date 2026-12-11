@@ -197,13 +197,13 @@ class CAP_SeqToVideo:
                 "metadata": ("STRING", {
                     "default": "",
                     "multiline": True,
-                    "tooltip": "Written to the sidecar JSON's note field; can be wired to a clip's prompt.",
+                    "tooltip": "Stored in the MP4 generation metadata as a note. Can be connected to a clip's prompt.",
                 }),
                 "save_sidecar": ("BOOLEAN", {
-                    "default": True,
+                    "default": False,
                     "label_on": "Save JSON",
                     "label_off": "Skip",
-                    "tooltip": "Write a same-named JSON next to the video recording prompt, model, sampler settings, etc.",
+                    "tooltip": "Also write a JSON file next to the MP4 with the generation details.",
                 }),
                 "seed": ("INT", {"default": -1, "min": -1, "max": 0xffffffffffffffff,
                                  "tooltip": "Connect the actual sampling seed (e.g. MiniMaxH3 seed output). -1 means unknown; never generates a seed."}),
@@ -224,8 +224,8 @@ class CAP_SeqToVideo:
     CATEGORY = "Capricorncd/Video"
     DESCRIPTION = (
         "Compose image sequence and optional audio into MP4 using ffmpeg. "
-        "When save_sidecar is true, write a same-name JSON next to the video "
-        "with prompts, models, and sampler settings."
+        "The MP4 comment stores available models, seeds, prompts, and sampling settings. "
+        "Enable save_sidecar to also write a same-name JSON file."
     )
 
     @classmethod
@@ -307,7 +307,7 @@ class CAP_SeqToVideo:
         audio=None,
         image_paths="",
         metadata="",
-        save_sidecar=True,
+        save_sidecar=False,
         prompt=None,
         extra_pnginfo=None,
         seed=-1,

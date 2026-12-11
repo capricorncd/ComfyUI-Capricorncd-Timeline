@@ -58,9 +58,9 @@ dir/xxxx/xxx.mp4  →  output/dir/xxxx/xxx.mp4
 
 子目录不存在时会自动创建。若解析后的路径会超出 `output` 目录范围（例如通过 `..`），则会被拒绝。
 
-默认开启 `save_sidecar` 时，会在 MP4 旁写入同名 JSON，例如 `STV_20260815_201800.mp4` → `STV_20260815_201800.json`。把片段提示词接到 `metadata`，会写入 `note`。
+每个 MP4 的 `comment` 标签都会以 JSON 格式记录可识别的上游模型、种子、提示词、采样参数，以及帧率、帧数和时长。如果采样器的种子由其他节点传入，可将同一实际种子接到本节点的 `seed` 输入。接到 `metadata` 的片段提示词会写入 `note`。
 
-常见字段：
+开启 `save_sidecar` 后，还会在 MP4 旁写入同名 JSON 文件，常见字段如下。
 
 | 字段 | 内容 |
 |------|------|
@@ -99,8 +99,8 @@ dir/xxxx/xxx.mp4  →  output/dir/xxxx/xxx.mp4
 | `images` | IMAGE | *（可选）* | 最高优先级的帧来源 |
 | `image_paths` | STRING | `""` | 逗号分隔的图片文件路径 |
 | `audio` | AUDIO | *（可选）* | 混入视频的音频；省略则输出纯视频 |
-| `metadata` | STRING | `""` | 写入同名 JSON 的 `note` 字段；可接入片段提示词 |
-| `save_sidecar` | BOOLEAN | true | 在视频旁写入同名 JSON |
+| `metadata` | STRING | `""` | 写入 MP4 生成记录的 `note` 字段，可接入片段提示词 |
+| `save_sidecar` | BOOLEAN | false | 在视频旁额外写入同名 JSON |
 
 ## 输出参数
 

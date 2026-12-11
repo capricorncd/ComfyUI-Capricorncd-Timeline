@@ -58,9 +58,9 @@ Saves as that exact relative path (overwrites if present); no timestamp suffix. 
 
 The subfolder is created automatically if it does not exist. Paths that would resolve outside the ComfyUI `output` directory (e.g. via `..`) are rejected.
 
-When `save_sidecar` is on (default), a JSON with the same stem is written next to the MP4, for example `STV_20260815_201800.mp4` → `STV_20260815_201800.json`. Wire a clip prompt into `metadata` to store the exact text used for that run in `note`.
+Each MP4 stores the available upstream models, seeds, prompts, sampling settings, frame rate, frame count, and duration as JSON in its `comment` tag. Connect the actual sampling seed to `seed` when the sampler receives it through a link. A clip prompt connected to `metadata` is stored in `note`.
 
-Typical fields:
+Enable `save_sidecar` to also write a same-name JSON file beside the MP4. Its fields include the following.
 
 | Field | Content |
 |-------|---------|
@@ -99,8 +99,8 @@ Output length always follows the frame count: `frame_count / fps`. If the audio 
 | `images` | IMAGE | *(optional)* | Highest-priority frame source |
 | `image_paths` | STRING | `""` | Comma-separated image file paths |
 | `audio` | AUDIO | *(optional)* | Audio to mix into the video; omit for video-only output |
-| `metadata` | STRING | `""` | Optional note / prompt written into the sidecar `note` field |
-| `save_sidecar` | BOOLEAN | true | Write a same-name JSON next to the video |
+| `metadata` | STRING | `""` | Optional note or prompt stored in the MP4 generation record |
+| `save_sidecar` | BOOLEAN | false | Also write a same-name JSON next to the video |
 
 ## Outputs
 

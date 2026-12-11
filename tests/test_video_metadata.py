@@ -6,7 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
-import textwrap
+from unittest.mock import patch
 
 ROOT = (Path(__file__).resolve().parents[1] / "backend")
 package = types.ModuleType("cap_metadata_test")
@@ -16,21 +16,40 @@ metadata = importlib.import_module("cap_metadata_test.cap_video_metadata")
 
 
 class GenerationMetadataTests(unittest.TestCase):
-    def test_save_embeds_prompt_and_clip_details_without_sidecar(self):
-        source = (ROOT / 'cap_seq_to_video.py').read_text(encoding='utf-8')
-        block = source[source.index('        graph = execution_graph(prompt, dynprompt, unique_id)'):]
-        block = block[:block.index('        if save_sidecar:')]
-        records = []
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+    def test_save_embeds_generation_with_optional_sidecar(self):
         note = json.dumps({'h3_timing': {'context_frames': 22}, 'second_sampling': True})
-        scope = dict(execution_graph=metadata.execution_graph, generation_record=metadata.generation_record,
-                     prompt={'1': {'class_type': 'MiniMaxH3ReferenceToVideo', 'inputs': {'prompt': 'A speaking character'}}},
-                     dynprompt=None, unique_id=None, clip_id='clip_opt_06', seed=123,
-                     fps=24, frame_count=226, video_duration=226/24, metadata=note,
-                     output_path='video.mp4', embed_video_generation=lambda path, record: records.append(record))
-        exec(textwrap.dedent(block), scope)
-        self.assertEqual(records[0]['prompts'][0]['text'], 'A speaking character')
-        self.assertEqual(json.loads(records[0]['note'])['h3_timing']['context_frames'], 22)
-        self.assertEqual(records[0]['frames'], 226)
+        graph = {
+            '1': {'class_type': 'UNETLoader', 'inputs': {'unet_name': 'model.safetensors'}},
+            '2': {'class_type': 'CLIPTextEncode', 'inputs': {'text': 'A speaking character'}},
+            '3': {'class_type': 'KSampler', 'inputs': {'model': ['1', 0], 'positive': ['2', 0], 'seed': 123, 'steps': 8}},
+            '4': {'class_type': 'VAEDecode', 'inputs': {'samples': ['3', 0]}},
+            '5': {'class_type': 'CAP_SeqToVideo', 'inputs': {'images': ['4', 0]}},
+        }
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {
+            'folder_paths': types.SimpleNamespace(get_output_directory=lambda: temp),
+        }):
+            seq = importlib.import_module('cap_metadata_test.cap_seq_to_video')
+            node = seq.CAP_SeqToVideo()
+            self.assertFalse(node.INPUT_TYPES()['optional']['save_sidecar'][1]['default'])
+            frame = str(Path(temp) / 'frame_0001.png')
+            metadata._run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x48', '-frames:v', '1', frame])
+            with patch.object(seq, 'notify_timeline'):
+                for options in ({}, {'save_sidecar': True}):
+                    node.execute('', 24, 'clip.mp4', image_paths=frame, prompt=graph, unique_id='5',
+                                 clip_id='clip_opt_06', metadata=note, **options)
+                    record = metadata.read_video_generation(str(Path(temp) / 'clip.mp4'))
+                    self.assertEqual(record['models'][0]['file'], 'model.safetensors')
+                    self.assertEqual(record['seed'], '123')
+                    self.assertEqual(record['sampling'][0]['parameters']['steps'], 8)
+                    self.assertEqual(record['prompts'][0]['text'], 'A speaking character')
+                    self.assertEqual(record['note'], note)
+                    self.assertEqual((record['clip_id'], record['fps'], record['frames']), ('clip_opt_06', 24, 1))
+                    sidecar = Path(temp) / 'clip.json'
+                    if options:
+                        self.assertEqual(json.loads(sidecar.read_text(encoding='utf-8'))['generation'], record)
+                    else:
+                        self.assertFalse(sidecar.exists())
 
     def test_scope_and_unknown_linked_seed(self):
         graph = {

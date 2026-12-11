@@ -1,11 +1,11 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { bindCanvasWheelPassthrough } from "./cap_canvas_wheel.js";
-import { loadExtensionCss } from "./cap_ui.js";
+import { loadExtensionCss, showCapAlert } from "./cap_ui.js";
 import { t } from "./i18n/seq_to_video.js";
 import { createPreviewPlayer } from "./cap_model_preview.js";
 import "./components/StatusMessage.js";
-import "./components/Button.js";
+import "./components/OpenFolderButton.js";
 
 const PLAYER_NODES   = new Set(["CAP_SeqToVideo", "CAP_ComposeClipVideos", "CAP_H3VideoGenerator"]);
 const PLAYER_H       = 200;  // placeholder / initial height in px
@@ -299,7 +299,7 @@ app.registerExtension({
             this._stvResizeObs     = null;
             this._stvControls      = nodeData.name === "CAP_ComposeClipVideos";
             this._stvClickToPause  = nodeData.name === "CAP_H3VideoGenerator";
-            _buildPlayer(this);
+            _buildPlayer(this, nodeData.name !== "CAP_ComposeClipVideos");
         };
 
         // ── execution result ────────────────────────────────────────────────
@@ -329,7 +329,7 @@ app.registerExtension({
 
 // ── Player helpers ─────────────────────────────────────────────────────────
 
-function _buildPlayer(node) {
+function _buildPlayer(node, showFolderButton) {
     const root = document.createElement("div");
     root.className = "stv-root";  // no stv-loaded → placeholder CSS applies
     bindCanvasWheelPassthrough(root);
@@ -342,13 +342,12 @@ function _buildPlayer(node) {
         progress.title = t("h3_progress_tip");
         root.appendChild(progress);
         node._stvProgress = progress;
-        const openFolder = document.createElement("cap-button");
+    }
+    if (showFolderButton) {
+        const openFolder = document.createElement("cap-open-folder-button");
+        openFolder.setAttribute("aria-label", t("open_folder"));
         openFolder.className = "stv-open-folder";
-        openFolder.setAttribute("size", "small");
-        openFolder.setAttribute("variant", "primary");
-        openFolder.textContent = t("open_folder");
         openFolder.hidden = true;
-        openFolder.addEventListener("pointerdown", event => event.stopPropagation());
         openFolder.addEventListener("click", event => {
             event.preventDefault();
             event.stopPropagation();
@@ -499,7 +498,9 @@ async function revealVideoFolder(node) {
         if (!response.ok || data.error) throw new Error(data.error || response.statusText);
     } catch (error) {
         if (node._stvOpenFolder === button && node._stvLastVideoInfo === info && !button.hidden) {
-            node._stvProgress?.setStatus(`${t("open_folder_failed")} ${error.message}`, "error");
+            const message = `${t("open_folder_failed")} ${error.message}`;
+            if (node._stvProgress) node._stvProgress.setStatus(message, "error");
+            else showCapAlert(message);
         }
     } finally {
         button.disabled = false;

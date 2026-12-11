@@ -9,15 +9,22 @@
 }}</script>
 <style>
     body { margin: 32px; background: #202020; color: #eee; font: 14px system-ui; }
-    #node { width: 320px; border: 1px solid #666; border-radius: 8px; padding: 10px; }
+    #node { display: flex; flex-direction: column; width: 320px; height: 320px; resize: both; overflow: hidden; border: 1px solid #666; border-radius: 8px; padding: 10px; }
     #node h2 { font-size: 16px; margin: 4px 0 14px; }
-    #node .cap-saved-images { height: 260px; }
+    #node .cap-saved-images { flex: 1; }
     #result { white-space: pre-wrap; }
 </style>
 <div id="node"><h2>Capricorncd 保存图像</h2></div>
 <pre id="result">Loading…</pre>
 <script type="module">
 import '../js/cap_save_images.js';
+// Standalone fixture supplies the host grid service for its pair of landscape images.
+window.comfyAPI ??= { imagePreview: { calculateImageGrid(images, width, height) {
+    const ratio = images[0].naturalWidth / images[0].naturalHeight;
+    const cols = width / height > ratio ? 2 : 1;
+    const cellWidth = Math.min(width / cols, height / (2 / cols) * ratio, images[0].naturalWidth);
+    return { cols, cellWidth, cellHeight: cellWidth / ratio };
+} } };
 window.requests = [];
 window.picture = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400"><rect width="640" height="400" fill="#193c47"/><circle cx="320" cy="180" r="95" fill="#75a799"/><path d="M0 360 L170 190 L320 320 L480 240 L640 380 V400 H0Z" fill="#3e747b"/></svg>');
 class Node {
@@ -35,10 +42,21 @@ class Node {
 }
 window.extension.beforeRegisterNodeDef(Node, {name: 'CAP_SaveImages'});
 window.node = new Node();
-window.node.onExecuted({cap_saved_images: [
+const images = [
     {filename: '测试图片 01.png', token: 'batch', index: 0},
     {filename: '测试图片 02.png', token: 'batch', index: 1},
-]});
+];
+window.node.onExecuted({cap_saved_images: images.slice(0, 1)});
+const preview = document.querySelector('.cap-saved-images');
+const image = preview.querySelector('img');
+const frame = document.querySelector('#node');
+const initialHeight = image.offsetHeight;
+frame.style.height = '580px';
+if (image.offsetHeight !== preview.clientHeight || image.offsetHeight <= initialHeight) throw Error('Single image must grow with the preview');
+frame.style.width = '260px';
+if (image.offsetWidth !== preview.clientWidth || image.offsetWidth !== 260) throw Error('Single image must shrink with the preview');
+frame.style.width = frame.style.height = '';
+window.node.onExecuted({cap_saved_images: images});
 const button = document.querySelector('.cap-saved-image-folder');
 if (getComputedStyle(button).opacity !== '0') throw Error('Folder button should start hidden');
 document.querySelector('#result').textContent = 'PASS: preview rendered; hover an image or press Tab to reveal its folder button.';

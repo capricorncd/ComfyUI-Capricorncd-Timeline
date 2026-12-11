@@ -2,8 +2,16 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { loadExtensionCss } from "./cap_ui.js";
 import { t } from "./i18n/seq_to_video.js";
-import "./components/Button.js";
+import "./components/OpenFolderButton.js";
 import "./components/StatusMessage.js";
+
+function fitSavedImageGrid(root) {
+    const images = root.getElementsByTagName("img");
+    if (images.length < 2 || !images[0].naturalWidth || !root.clientWidth || !root.clientHeight) return;
+    const { cols, cellWidth, cellHeight } = window.comfyAPI.imagePreview.calculateImageGrid(images, root.clientWidth, root.clientHeight);
+    root.style.gridTemplateColumns = `repeat(${cols}, ${cellWidth}px)`;
+    root.style.gridAutoRows = `${cellHeight}px`;
+}
 
 function showSavedImages(node, images) {
     if (!node._capSavedImages) {
@@ -15,15 +23,25 @@ function showSavedImages(node, images) {
             hideOnZoom: false,
             margin: 10,
             getMinHeight: () => 220,
-            getHeight: () => 260,
         });
         widget.serialize = false;
-        widget.computeLayoutSize = () => ({ minHeight: 220, maxHeight: Infinity, minWidth: 280 });
+        const observer = new ResizeObserver(() => fitSavedImageGrid(root));
+        observer.observe(root);
+        root.addEventListener("load", event => {
+            if (event.target === root.firstElementChild?.firstElementChild) fitSavedImageGrid(root);
+        }, true);
+        const onRemove = widget.onRemove;
+        widget.onRemove = function () {
+            observer.disconnect();
+            onRemove?.apply(this, arguments);
+        };
         node._capSavedImages = root;
         node.setSize([Math.max(node.size[0], 300), Math.max(node.size[1], node.computeSize()[1])]);
     }
     const root = node._capSavedImages;
     root.replaceChildren();
+    root.style.gridTemplateColumns = "";
+    root.style.gridAutoRows = "";
     for (const info of images) {
         const url = `/cap/saved_images/${encodeURIComponent(info.token)}/${info.index}`;
         const card = document.createElement("div");
@@ -35,13 +53,9 @@ function showSavedImages(node, images) {
         image.loading = "lazy";
         const status = document.createElement("cap-status-message");
         status.hidden = true;
-        const button = document.createElement("cap-button");
+        const button = document.createElement("cap-open-folder-button");
+        button.setAttribute("aria-label", `${t("open_folder")} · ${info.filename}`);
         button.className = "cap-saved-image-folder";
-        button.setAttribute("size", "small");
-        button.setAttribute("variant", "primary");
-        button.textContent = t("open_folder");
-        button.title = info.filename;
-        button.addEventListener("pointerdown", event => event.stopPropagation());
         button.addEventListener("click", async event => {
             event.preventDefault();
             event.stopPropagation();

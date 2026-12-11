@@ -139,8 +139,9 @@
     pointer-events: none;
 }
 
-.stv-generator:hover > .stv-open-folder,
-.stv-generator:focus-within > .stv-open-folder {
+.stv-root:has(> .stv-video:hover) > .stv-open-folder,
+.stv-open-folder:hover,
+.stv-open-folder:focus-within {
     opacity: 1;
     pointer-events: auto;
 }

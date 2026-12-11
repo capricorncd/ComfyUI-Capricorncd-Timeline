@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 class Element {
-    constructor(tag) { this.tag = tag; this.children = []; this.events = {}; this.attributes = {}; }
+    constructor(tag) { this.tag = tag; this.children = []; this.events = {}; this.attributes = {}; this.style = {}; }
     append(...children) { this.children.push(...children); }
     appendChild(child) { this.append(child); }
     replaceChildren() { this.children = []; }
@@ -21,6 +21,7 @@ const app = {registerExtension: value => extension = value};
 vm.runInNewContext(readFileSync(new URL('../js/cap_save_images.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, ''), {
     app, api, document: {createElement: tag => new Element(tag)}, loadExtensionCss() {}, t: key => key,
+    ResizeObserver: class { observe() {} disconnect() {} },
 });
 class Node {
     size = [300, 200];
@@ -44,7 +45,8 @@ assert.equal(node._capSavedImages.children.length, 2);
 const [image, button, status] = node._capSavedImages.children[1].children;
 assert.equal(image.src, '/cap/saved_images/first/1');
 assert.equal(image.alt, 'two.png');
-assert.equal(button.tag, 'cap-button');
+assert.equal(button.tag, 'cap-open-folder-button');
+assert.match(button.attributes['aria-label'], /two\.png/);
 const event = {preventDefault() {}, stopPropagation() {}};
 const clicking = button.events.click(event);
 assert.equal(button.disabled, true);

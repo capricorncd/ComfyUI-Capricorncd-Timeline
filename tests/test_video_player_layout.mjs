@@ -81,7 +81,7 @@ for (const type of ['CAP_SeqToVideo', 'CAP_ComposeClipVideos', 'CAP_H3VideoGener
     assertFits(); // Placeholder.
     node.configure({ size: [620, 100], properties: { stv_video: { filename: 'saved.mp4', type: 'output' } } });
     assert.ok(node._stvVideo, 'saved videos are restored');
-    if (type === 'CAP_H3VideoGenerator') {
+    if (type !== 'CAP_ComposeClipVideos') {
         assert.equal(node._stvOpenFolder.hidden, false, 'restored output videos expose the folder action without a generation event');
     }
     assert.equal(node._stvVideo.controls, type === 'CAP_ComposeClipVideos');

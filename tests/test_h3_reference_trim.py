@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 import unittest
 import torch
+import torchaudio
 
 ROOT = Path(__file__).resolve().parents[1]
 TREE = ast.parse((ROOT / 'backend/cap_minimax_h3.py').read_text(encoding='utf-8-sig'))
@@ -13,6 +14,52 @@ cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == 'CA
 load = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_load_video_ref')
 
 class H3ReferenceTrimTests(unittest.TestCase):
+    def test_joint_windows_match_native_schedule_and_keep_global_references(self):
+        def definitions(path, names):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            return [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+
+        native = Mock(return_value=SimpleNamespace(args=([["a", {"start_percent": 0.2}], ["b", {}]], {})))
+        scope = dict(torch=torch, FPS=24, SimpleNamespace=SimpleNamespace, IndexListContextHandler=object,
+                     MiniMaxH3ReferenceToVideo=SimpleNamespace(execute=native),
+                     EmptyMiniMaxH3LatentAV=SimpleNamespace(execute=lambda w, h, n: SimpleNamespace(args=(n,))))
+        code = definitions(ROOT.parents[1] / "comfy/context_windows.py", {"create_windows_static_standard"})
+        code += definitions(ROOT.parents[1] / "comfy_extras/nodes_minimax_h3.py", {"video_latent_t"})
+        code += definitions(ROOT / "backend/h3_reference_windows.py",
+                            {"encode_reference_windows", "select_window_conditioning", "_audio_slice", "_video_slice"})
+        exec(compile(ast.Module(body=code, type_ignores=[]), "<reference windows>", "exec"), scope)
+        motion = torch.arange(467).view(-1, 1, 1, 1)
+        audio = dict(sample_rate=48, waveform=torch.arange(934).view(1, 1, -1))
+        images = {"ref_image_1": "first character", "ref_image_2": "second character"}
+        other = torch.zeros(141, 1, 1, 1)
+        cond, latent = scope["encode_reference_windows"](dict(context_length=124, context_overlap=39),
+            17, {"ref_video_1"}, {"ref_audio_1"}, width=32, height=32, length=481, ref_images=images,
+            ref_videos={"ref_video_1": motion, "ref_video_2": other}, ref_video_audios={"ref_video_audio_1": audio},
+            ref_audios={"ref_audio_1": audio, "ref_audio_2": audio})
+        self.assertEqual(latent, 481)
+        starts = [0, 85, 170, 255, 340, 357]
+        self.assertEqual(len(native.call_args_list), len(starts))
+        for call, start in zip(native.call_args_list, starts):
+            refs = call.kwargs
+            self.assertIs(refs["ref_images"], images)
+            self.assertIs(refs["ref_videos"]["ref_video_2"], other)
+            self.assertIs(refs["ref_audios"]["ref_audio_2"], audio)
+            self.assertEqual(refs["length"], 141)
+            frames = torch.arange(start - 17, start - 17 + 124)
+            self.assertTrue(torch.equal(refs["ref_videos"]["ref_video_1"].flatten(), frames.clamp(0, 466)))
+            for ref, first in [(refs["ref_video_audios"]["ref_video_audio_1"], start - 17),
+                               (refs["ref_audios"]["ref_audio_1"], start)]:
+                samples = torch.arange(first * 2, (first + 124) * 2)
+                expected = torch.where((samples >= 0) & (samples < 934), samples, 0)
+                self.assertTrue(torch.equal(ref["waveform"].flatten(), expected))
+        rows = [meta for _, meta in cond] + [{"global": True}]
+        for start in starts:
+            key = start // 17 * 5
+            options = dict(transformer_options={"context_window": SimpleNamespace(index_list=[key])})
+            selected = scope["select_window_conditioning"](lambda _, c, *args: c, None, [rows, None], None, None, options)
+            self.assertEqual(selected, [[{"start_percent": 0.2, "cap_h3_window_start": key},
+                                         {"cap_h3_window_start": key}, {"global": True}], None])
+
     def test_context_tail_ends_at_selected_reference_trim_and_respects_speed(self):
         calls = []
         def video(path, start_time, duration):
@@ -92,7 +139,7 @@ class H3ReferenceTrimTests(unittest.TestCase):
         calls = [n for n in ast.walk(cls) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                  and isinstance(n.func.value, ast.Name) and n.func.value.id == 'MiniMaxH3ReferenceToVideo'
                  and n.func.attr == 'execute']
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
         for call in calls:
             with self.subTest(line=call.lineno):
                 bound = eval(compile(ast.Expression(body=call), '<reference call>', 'eval'), values)
@@ -100,7 +147,7 @@ class H3ReferenceTrimTests(unittest.TestCase):
                              'ref_image_size', 'ref_images', 'ref_videos', 'ref_video_audios', 'ref_audios'):
                     self.assertEqual(bound[name], values[name])
 
-    def load(self, trim, extra=0, available=1000):
+    def load(self, trim, extra=0, available=1000, max_frames=124, max_seconds=15, fps=24):
         calls = []
         def video(path, start_time, duration):
             calls.append((path, start_time, duration))
@@ -108,11 +155,33 @@ class H3ReferenceTrimTests(unittest.TestCase):
             images = torch.arange(n, dtype=torch.float32).reshape(n, 1, 1, 1)
             audio = {'sample_rate': 240, 'waveform': torch.ones(1, 1, n * 10)}
             return SimpleNamespace(get_components=lambda: SimpleNamespace(images=images, frame_rate=24, audio=audio))
-        scope = dict(torch=torch, REF_VIDEO_FPS=24, REF_VIDEO_MAX_SEC=15,
+        scope = dict(torch=torch, torchaudio=torchaudio, REF_VIDEO_FPS=24, REF_VIDEO_MAX_SEC=15,
                      align_frame_count=lambda n: n + (5 - n) % 17, VideoFromFile=video)
         exec(compile(ast.Module(body=functions + [load], type_ignores=[]), '<reference>', 'exec'), scope)
-        frames, audio = scope['_load_video_ref'](None, 'cropped.mp4', trim, extra, 124)
+        frames, audio = scope['_load_video_ref'](None, 'cropped.mp4', trim, extra, max_frames, max_seconds, fps)
         return calls, frames, audio
+
+    def test_long_reference_keeps_motion_and_audio_past_fifteen_seconds(self):
+        for trim in (None, dict(file='source.mp4', start=2, duration=19.435, rate=1)):
+            with self.subTest(trim=trim):
+                _, frames, audio = self.load(trim, max_frames=481, max_seconds=481 / 24)
+                self.assertEqual(len(frames), 481)
+                self.assertEqual(frames[-1].item(), 480)
+                self.assertEqual(audio['waveform'].shape[-1], 4810)
+                _, legacy, _ = self.load(trim, max_frames=481)
+                self.assertEqual(len(legacy), 362)
+
+    def test_long_reference_covers_the_timeline_at_other_frame_rates(self):
+        for fps in (12, 30):
+            play_frames = 25 * fps
+            length = play_frames + (5 - play_frames) % 17
+            for trim in (None, dict(file='source.mp4', start=0, duration=25, rate=1)):
+                with self.subTest(fps=fps, trim=trim):
+                    _, frames, audio = self.load(trim, available=600, max_frames=length, max_seconds=length / fps, fps=fps)
+                    self.assertEqual(len(frames), length)
+                    self.assertEqual(frames[play_frames - 1].item(), round((play_frames - 1) * 24 / fps))
+                    self.assertEqual(audio['waveform'].shape[-1], length * 10)
+                    self.assertGreater(audio['waveform'][0, 0, play_frames * 10 - 20].item(), .9)
 
     def test_reads_real_tail_beyond_user_end(self):
         trim = dict(file='original.mp4', start=3, duration=2, rate=1)

@@ -124,6 +124,8 @@ def _clip_image_refs(entries: list) -> list[dict]:
         if not entry.get("enabled") or not mid:
             continue
         out.append({"id": mid, "use_prompt": entry.get("use_prompt", True) is not False})
+        if entry.get("prompt_only") and entry["row"].get("kind") == "video":
+            out[-1]["prompt_only"] = True
     return out
 
 
@@ -787,7 +789,7 @@ class CAP_TimelineEditor:
             visible_ids = {entry["id"] for entry in entries if entry.get("enabled")}
             for ref in prompt_refs:
                 if ref.get("kind") != "audio" and ref.get("id") not in visible_ids:
-                    entries.append({"row": ref, "id": ref["id"], "enabled": True, "use_prompt": True})
+                    entries.append({"row": ref, "id": ref["id"], "enabled": True, "use_prompt": True, "prompt_only": True})
             has_media = any(e.get("enabled") and e.get("id") for e in entries)
             has_prompt = bool(_strip_comment_lines(clip.get("prompt") or "").strip())
             # Empty package clips are timeline placeholders (preview only).
@@ -838,6 +840,7 @@ class CAP_TimelineEditor:
                 "refmods": refmod_reference_rows(clip["refmods"], clip.get("prompt") or "") if clip.get("refmods") else [],
                 "h3_motion_context_length": _h3_motion_context_length(clip),
                 "save_latent": bool(clip.get("save_latent", False)),
+                "save_latent_manual": bool(clip.get("save_latent_manual", clip.get("save_latent", False))),
                 "seed": _clip_seed(clip),
                 "images": _clip_image_refs(entries),
                 "prompt": _strip_comment_lines(clip.get("prompt") or "").strip(),
@@ -863,7 +866,7 @@ class CAP_TimelineEditor:
                 if ref.get("kind") == "audio" and ref.get("id") not in audio_ids:
                     mid = _add_material(materials, seen_materials, ref, resolve_media)
                     runtime_row["audios"].append({"id": mid, "source_start_ms": 0,
-                        "source_end_ms": ext_end - ext_start, "clip_offset_ms": 0})
+                        "source_end_ms": ext_end - ext_start, "clip_offset_ms": 0, "prompt_only": True})
             if keyframe_request:
                 runtime_row["keyframe_reference_audios"] = runtime_row["audios"][track_audio_count:]
             if use_clip_video_name:

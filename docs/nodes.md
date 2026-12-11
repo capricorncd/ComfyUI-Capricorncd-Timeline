@@ -2,7 +2,7 @@
 
 [README](../README.md) · [简体中文](zh/nodes.md)
 
-All **39 registered nodes** are listed below in their actual add-node menu hierarchy. Display names may be localized; IDs identify the exact workflow node.
+Nodes are grouped by their add-node menu category. Use the IDs to find them across languages.
 
 ## Menu hierarchy
 
@@ -45,6 +45,7 @@ The main path is **Timeline Editor.data_json → MiniMax H3 Video Generator.data
 | **H3 Auto Prompt Config**<br>`CAP_H3AutoPromptConfig` | Settings → auto_prompt_config. | [→](h3-shared-prompt.md) |
 | **Timeline Sequence Sampler**<br>`CAP_H3TimelineSequenceSampler` | Custom sequence graph → frames and audio. | [→](h3-sequence.md#timeline-sequence-sampler) |
 | **MiniMax H3 Video Generator**<br>`CAP_H3VideoGenerator` | Timeline → sampled and saved videos. | [→](h3-video-generator.md) |
+| **H3 Overlap Window Config**<br>`CAP_H3OverlapWindowConfig` | Connect to overlap_window_config and enable overlapping windows. | [→](h3-video-generator.md) |
 | **H3 Motion Context (Refine)**<br>`CAP_H3MotionContextRefine` | High-resolution continuation conditioning. | [→](h3-motion-context.md#h3-motion-context-refine) |
 | **MiniMaxH3**<br>`CAP_MiniMaxH3ReferenceToVideo` | One Clip → conditioning and AV latent. | [→](minimax-h3.md) |
 | **H3 Motion Context Load Latent (Optional)**<br>`CAP_H3MotionContextLoadLatentOptional` | Conditional load of prior context. | [→](h3-motion-context.md#h3-motion-context-load-latent-optional) |

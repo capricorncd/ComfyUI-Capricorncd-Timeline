@@ -72,6 +72,11 @@ class TimelineOutputsTests(unittest.TestCase):
         project['settings']['runtime_only_clip_ids'] = ['a']
         prior = json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])['clips'][0]
         self.assertTrue(prior['save_latent'], 'future dependency must survive single-clip filtering')
+        self.assertFalse(prior['save_latent_manual'])
+        first.update(save_latent=True, save_latent_manual=False)
+        prior = json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])['clips'][0]
+        self.assertTrue(prior['save_latent'])
+        self.assertFalse(prior['save_latent_manual'], 'automatic saves serialized by the editor are not manual exports')
         project['settings']['runtime_only_clip_ids'] = ['b']
         current = json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])['clips'][0]
         self.assertEqual(current['h3_timing']['context_frames'], 22)

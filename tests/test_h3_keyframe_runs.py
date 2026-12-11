@@ -37,6 +37,37 @@ class KeyframeRunTests(unittest.TestCase):
             self.assertLessEqual(timing['play_frames'], 360)
             self.assertEqual(timing['raw_frames'] - timing['context_frames'] + timing['context_carry_frames'] - timing['tail_frames'], timing['play_frames'])
 
+    def test_long_clip_first_pass_retains_incoming_reference_context(self):
+        data = self.data()
+        data['clips'][0].update(reference_previous=True,
+            h3_timing=dict(context_frames=22, previous_source_clip_id='previous'),
+            previous_reference_media=dict(videos=[dict(file='prior.mp4', start=3, duration=5, rate=1)], audios=[]))
+        module.expand_keyframe_runs(data)
+        first, following = data['clips']
+        self.assertEqual(first['h3_timing']['context_frames'], 22)
+        self.assertEqual(first['previous_reference_media']['videos'][0]['file'], 'prior.mp4')
+        self.assertEqual(following['h3_timing']['previous_source_clip_id'], first['source_clip_id'])
+        self.assertNotIn('previous_reference_media', following)
+
+    def test_manual_segment_limit(self):
+        data = self.data()
+        module.expand_keyframe_runs(data, 10)
+        self.assertEqual(len(data['clips']), 3)
+        self.assertTrue(all(row['h3_timing']['play_frames'] <= 240 for row in data['clips']))
+        data = self.data()
+        data['clips'][0]['end_ms'] = 16000
+        self.assertFalse(module.expand_keyframe_runs(data))
+        self.assertEqual(len(data['clips']), 1)
+
+    def test_long_clip_preserves_preview_and_incoming_context(self):
+        data = self.data()
+        data['clips'][0].update(h3_drafts=[{'id': 'saved-preview'}], reference_previous=True,
+            h3_timing=dict(context_frames=22, previous_source_clip_id='previous'),
+            previous_reference_media=dict(videos=[dict(file='prior.mp4', start=3, duration=5, rate=1)], audios=[]))
+        original = copy.deepcopy(data)
+        self.assertFalse(module.expand_keyframe_runs(data, None))
+        self.assertEqual(data, original)
+
     def test_independent_settings_audio_and_saved_tail(self):
         data = self.data()
         clip = data['clips'][0]
@@ -111,17 +142,18 @@ class KeyframeRunTests(unittest.TestCase):
         module.expand_keyframe_runs(data)
         self.assertEqual(data['clips'][0]['previous_reference_media']['audios'][0]['file'], 'voice.wav')
 
-    def test_long_clip_first_pass_retains_incoming_reference_context(self):
+    def test_long_whole_clip_continues_from_previous_selected_interval(self):
         data = self.data()
-        data['clips'][0].update(reference_previous=True,
-            h3_timing=dict(context_frames=22, previous_source_clip_id='previous'),
-            previous_reference_media=dict(videos=[dict(file='prior.mp4', start=3, duration=5, rate=1)], audios=[]))
-        module.expand_keyframe_runs(data)
+        data['clips'].append(dict(id='b', clip_role='video_ref', start_ms=26000, end_ms=51000,
+            reference_previous=True, h3_timing=dict(context_frames=22, previous_source_clip_id='a')))
+        data['h3_generation'] = dict(keyframe_runs=[dict(clip_id='a', clip_start_ms=1000, fps=24,
+            intervals=[dict(start_frame=0, end_frame=600)])])
+        module.expand_keyframe_runs(data, None)
         first, following = data['clips']
-        self.assertEqual(first['h3_timing']['context_frames'], 22)
-        self.assertEqual(first['previous_reference_media']['videos'][0]['file'], 'prior.mp4')
+        self.assertTrue(first['save_latent'])
+        self.assertEqual(following['id'], 'b')
+        self.assertEqual(following['h3_timing']['play_frames'], 600)
         self.assertEqual(following['h3_timing']['previous_source_clip_id'], first['source_clip_id'])
-        self.assertNotIn('previous_reference_media', following)
 
     def test_previous_clip_length_does_not_change_current_interval_order(self):
         data = self.data()
@@ -136,40 +168,29 @@ class KeyframeRunTests(unittest.TestCase):
     def test_output_names_use_zero_for_clip_and_one_based_keyframes(self):
         data = self.data()
         data['clips'][0]['output_video'] = 'folder/stamp_a_kf0.mp4'
-        module.expand_keyframe_runs(data)
+        module.expand_keyframe_runs(data, None)
         self.assertEqual([r['output_video'] for r in data['clips']],
-                         ['folder/stamp_a_kf0_part1.mp4', 'folder/stamp_a_kf0_part2.mp4'])
+                         ['folder/stamp_a_kf0.mp4'])
         data = self.data()
         data['clips'][0]['output_video'] = 'folder/stamp_a_kf0.mp4'
         data['h3_generation'] = dict(keyframe_runs=[dict(clip_id='a', clip_start_ms=1000, fps=24,
             intervals=[dict(start_frame=0, end_frame=120, number=1), dict(start_frame=120, end_frame=600, number=2)])])
-        module.expand_keyframe_runs(data)
+        module.expand_keyframe_runs(data, None)
         self.assertEqual([r['output_video'] for r in data['clips']],
-                         ['folder/stamp_a_kf1.mp4', 'folder/stamp_a_kf2_part1.mp4', 'folder/stamp_a_kf2_part2.mp4'])
-
-    def test_manual_segment_limit(self):
-        data = self.data()
-        module.expand_keyframe_runs(data, 10)
-        self.assertEqual(len(data['clips']), 3)
-        self.assertTrue(all(row['h3_timing']['play_frames'] <= 240 for row in data['clips']))
-        data = self.data()
-        data['clips'][0]['end_ms'] = 16000
-        self.assertFalse(module.expand_keyframe_runs(data))
-        self.assertEqual(len(data['clips']), 1)
+                         ['folder/stamp_a_kf1.mp4', 'folder/stamp_a_kf2.mp4'])
 
     def test_selection_reference_slice_and_prompt(self):
         data = self.data()
         data['h3_generation'] = dict(keyframe_runs=[dict(clip_id='a', clip_start_ms=1000, fps=24,
             reference=dict(id='ref', start=7, rate=2), intervals=[dict(start_frame=120, end_frame=600, prompt='turn')])])
         original = copy.deepcopy(data['clips'][0])
-        module.expand_keyframe_runs(data)
-        self.assertEqual(len(data['clips']), 2)
-        self.assertEqual(data['clips'][0]['keyframe_segment']['start_frame'], 120)
-        self.assertTrue(all(row['keyframe_segment']['interval_start_frame'] == 120 for row in data['clips']))
-        self.assertEqual(data['clips'][1]['keyframe_segment']['end_frame'], 600)
-        self.assertEqual([row['video_trim']['start'] for row in data['materials'][1:]], [17, 37])
-        self.assertEqual([row['prompt'] for row in data['clips']], ['turn', 'turn'])
-        self.assertTrue(all(row['keyframe_segment']['prompt'] == 'turn' for row in data['clips']))
+        module.expand_keyframe_runs(data, None)
+        row, = data['clips']
+        segment = row['keyframe_segment']
+        self.assertEqual((segment['start_frame'], segment['end_frame'], segment['parts']), (120, 600, 1))
+        self.assertEqual((row['prompt'], segment['prompt']), ('turn', 'turn'))
+        self.assertEqual(row['h3_timing']['play_frames'], 480)
+        self.assertEqual(data['materials'][1]['video_trim'], dict(file='original.mp4', start=17, duration=40, rate=2))
         self.assertEqual(original['images'], [dict(id='ref')])
 
     def test_blank_keyframe_prompts_fall_back_per_interval(self):

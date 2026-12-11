@@ -249,3 +249,9 @@ assert.equal(customRow.prompt, 'shot');
 customEditor._onTimelineVideoSaved({detail: {clip_id: 'a', file: customFile}});
 assert.equal(customEditor.project.tracks[0].clips[0].generated_videos.length, 1);
 console.log('PASS: custom workflow keyframe output uses the submitted interval and context trim, without duplicates');
+
+const fullFile = 'CapTimelineEditor/project/20261007-010203_a_kf1__h3v2_c0_r481_h0_t1_f24000_s0_n0.mp4';
+customEditor._onTimelineVideoSaved({detail: {clip_id: 'a', file: fullFile}});
+const fullRow = customEditor.project.tracks[0].clips[0].generated_videos[0];
+assert.equal(fullRow.keyframe_segment.parts, 1);
+assert.equal(fullRow.trim_out_sec - fullRow.trim_in_sec, 20);

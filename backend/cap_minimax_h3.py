@@ -21,6 +21,7 @@ from .h3_prompt_mentions import compile_h3_mentions, refmod_reference_rows
 from .cap_refmods import load_refmods, RefModPromptClip, refmod_file_state
 from .h3_context_media import previous_context_media
 from .h3_timing import plan_h3_clips
+from .h3_reference_windows import encode_reference_windows
 
 MAX_REF_IMAGES = 9
 MAX_REF_VIDEOS = 3
@@ -54,6 +55,9 @@ def _h3_keyframe_reference_audio(clip, frames, fps, context_frames):
     duration_ms = frames * 1000 / fps
     rows = []
     for source in clip.get("audios") or []:
+        if source.get("prompt_only") and clip.get("clip_role") != "digital_human" and not clip.get("keyframe_segment"):
+            rows.append(source)
+            continue
         row = dict(source)
         rate = playback_rate(row.get("playback_rate"))
         start = float(row.get("source_start_ms", 0))
@@ -329,7 +333,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
                 }),
                 "strict_keyframes": ("BOOLEAN", {
                     "default": False,
-                    "tooltip": "False: text / image / video / audio reference generation. True: native first/last-frame conditioning; use one image for the first frame or two ordered images for first and last. Prompt-only images are extra references; designated timeline images remain frame anchors. No video/audio references or Motion Context. Select a compatible FL model and LoRA yourself; keyframes are model constraints, not a pixel-exact guarantee.",
+                    "tooltip": "Pin one or two timeline images as first/last frames. Other references can supply appearance, motion and audio. Use a compatible FL model and disable Motion Context for this Clip.",
                 }),
             },
         }
@@ -442,16 +446,16 @@ class CAP_MiniMaxH3ReferenceToVideo:
             path = parser._resolve_file_path(path, location)
         return os.path.normpath(path) if path else "", row if isinstance(row, dict) else {}
 
-    def _load_video_ref(self, path: str, trim=None, extra_frames=0, max_frames=None):
+    def _load_video_ref(self, path: str, trim=None, extra_frames=0, max_frames=None, max_seconds=REF_VIDEO_MAX_SEC, fps=REF_VIDEO_FPS):
         start, rate, target = 0.0, 1.0, None
         if trim and trim.get("file"):
             path = trim["file"]
             start = max(0.0, float(trim["start"]))
             rate = float(trim["rate"])
-            selected = min(REF_VIDEO_MAX_SEC, float(trim["duration"]) / rate)
-            target = align_frame_count(max(5, round(selected * REF_VIDEO_FPS) + extra_frames))
-            target = min(target, max_frames or target, align_frame_count(round(REF_VIDEO_MAX_SEC * REF_VIDEO_FPS)))
-        duration = target / REF_VIDEO_FPS * rate if target else REF_VIDEO_MAX_SEC
+            selected = min(max_seconds, float(trim["duration"]) / rate)
+            target = align_frame_count(max(5, round(selected * fps) + extra_frames))
+            target = min(target, max_frames or target, align_frame_count(round(max_seconds * fps)))
+        duration = target / fps * rate if target else max_seconds
         try:
             video = VideoFromFile(path, start_time=start, duration=duration)
             components = video.get_components()
@@ -461,7 +465,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
         if frames is None or not isinstance(frames, torch.Tensor) or frames.ndim != 4 or frames.shape[0] < 1:
             return None, None
         src_fps = float(components.frame_rate) if components.frame_rate else REF_VIDEO_FPS
-        frames = _frames_at_fps(frames, src_fps * rate, max_duration=duration / rate)
+        frames = _frames_at_fps(frames, src_fps * rate, dst_fps=fps, max_duration=duration / rate)
         if target is None:
             target = align_frame_count(max(5, int(frames.shape[0])))
             target = min(target, max_frames or target)
@@ -474,8 +478,10 @@ class CAP_MiniMaxH3ReferenceToVideo:
         else:
             waveform = audio["waveform"]
             sample_rate = audio["sample_rate"]
-            if rate != 1:
-                waveform = torchaudio.functional.resample(waveform, round(sample_rate * rate), sample_rate)
+            # H3 conditions the soundtrack at 24 fps even when the timeline plays these frames at another rate.
+            source_rate = round(sample_rate * rate * REF_VIDEO_FPS / fps)
+            if source_rate != sample_rate:
+                waveform = torchaudio.functional.resample(waveform, source_rate, sample_rate)
             samples = round(target / REF_VIDEO_FPS * sample_rate)
             waveform = waveform[..., :samples].clone()
             waveform = torch.nn.functional.pad(waveform, (0, samples - waveform.shape[-1]))
@@ -533,12 +539,14 @@ class CAP_MiniMaxH3ReferenceToVideo:
             rows.append(frame)
         if not rows:
             return blank
+        if len(rows) == 1:
+            return rows[0]
         height, width = int(rows[0].shape[1]), int(rows[0].shape[2])
         aligned = [self._letterbox_frames(frame, height, width) for frame in rows]
         return torch.cat(aligned, dim=0)
 
     def execute(self, clip, vae, audio_vae, width, height, ref_image_size,
-                data_json, index, clip_json="", context_latent=None, strict_keyframes=False):
+                data_json, index, clip_json="", context_latent=None, strict_keyframes=False, full_length_video_refs=False, joint_windows=None):
         if str(clip_json or "").strip():
             data, clip_row, materials, parser = self._parse_clip_json(clip_json)
         else:
@@ -567,8 +575,6 @@ class CAP_MiniMaxH3ReferenceToVideo:
 
         if strict_keyframes and pin:
             raise ValueError("Strict first/last frames cannot be combined with Motion Context. Disable strict_keyframes for a continuous chain.")
-        if strict_keyframes and clip_row.get("audios"):
-            raise ValueError("Strict first/last frames accepts only one or two images, not audio references.")
 
         use_context = False
         context_frames = None
@@ -630,6 +636,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
         ref_videos = {}
         ref_video_audios = {}
         ref_audios = {}
+        timed_videos, timed_audios = set(), set()
         image_frames = []
         first_frame = last_frame = None
         last_frame_id = str(clip_row.get("last_frame_media_id") or "")
@@ -645,8 +652,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
             if anchor_ids is not None:
                 return mid in anchor_ids
             return mid == last_frame_id or mid not in prompt_ids
-        mixed_keyframes = strict_keyframes and (bool(clip_row.get("refmods")) or any(not is_anchor(ref) for ref in visual_refs))
-        anchor_count = 0
+        anchor_mentions = {}
         for ref in visual_refs:
             path, row = self._material_for_ref(ref, materials, parser)
             prompt_references.append((row, None))
@@ -655,20 +661,24 @@ class CAP_MiniMaxH3ReferenceToVideo:
                     raise ValueError("Strict first/last frame image is missing or unreadable.")
                 continue
             kind = _kind_of(row, path)
-            anchor = strict_keyframes and is_anchor(ref)
-            if strict_keyframes and (kind != "image" or (anchor and anchor_count >= 2)):
-                raise ValueError("Strict first/last frames requires one or two ordered images only. Use reference mode for other materials.")
+            anchor = strict_keyframes and kind == "image" and is_anchor(ref)
+            if anchor and len(anchor_mentions) >= 2:
+                raise ValueError("Strict first/last frames accepts at most two frame anchors.")
             if kind == "video":
                 if len(ref_videos) >= MAX_REF_VIDEOS:
                     continue
                 frames, soundtrack = self._load_video_ref(path, row.get("video_trim"),
-                    max(0, length - round(clip_duration_ms * fps / 1000)), length)
+                    max(0, length - round(clip_duration_ms * fps / 1000)), length,
+                    max_seconds=length / fps if full_length_video_refs else REF_VIDEO_MAX_SEC,
+                    fps=fps if full_length_video_refs else REF_VIDEO_FPS)
                 if frames is None:
                     continue
                 if row.get("flip_horizontal") is True:
                     frames = frames.flip([2])
                 n = len(ref_videos) + 1
                 ref_videos[f"ref_video_{n}"] = frames
+                if not (isinstance(ref, dict) and ref.get("prompt_only")):
+                    timed_videos.add(f"ref_video_{n}")
                 prompt_references[-1] = (row, f"<Video {n}>")
                 video_frames.append(frames)
                 if soundtrack is not None:
@@ -687,20 +697,20 @@ class CAP_MiniMaxH3ReferenceToVideo:
                 img = img.flip([2])
             n = len(ref_images) + 1
             ref_images[f"ref_image_{n}"] = img
-            is_last = parser._ref_id(ref) == last_frame_id if last_frame_id else anchor_count == 1
             if anchor:
-                anchor_count += 1
+                is_last = parser._ref_id(ref) == last_frame_id if last_frame_id else bool(anchor_mentions)
+                anchor_mentions[len(prompt_references) - 1] = "the subject in the last frame" if is_last else "the subject in the first frame"
                 if is_last:
                     last_frame = img
                 elif first_frame is None:
                     first_frame = img
                 else:
                     raise ValueError("Only one first frame is allowed alongside the designated last frame.")
-            tag = ("the subject in the last frame" if is_last else "the subject in the first frame") if strict_keyframes and not mixed_keyframes else f"<Picture {n}>"
-            prompt_references[-1] = (row, tag)
+            prompt_references[-1] = (row, f"<Picture {n}>")
             image_frames.append(img)
 
-        if clip_row.get("keyframe_segment") or clip_row.get("clip_role") == "digital_human":
+        windowed = joint_windows and length > joint_windows["context_length"]
+        if clip_row.get("keyframe_segment") or clip_row.get("clip_role") == "digital_human" or (windowed and audio_clip.get("audios")):
             reference_audios = _h3_keyframe_reference_audio(
                 clip_row if clip_row.get("keyframe_segment") else audio_clip,
                 length, H3_FPS, pin if use_context else 0)
@@ -718,6 +728,8 @@ class CAP_MiniMaxH3ReferenceToVideo:
                 continue
             n = len(ref_audios) + 1
             ref_audios[f"ref_audio_{n}"] = audio
+            if row.get("reference_frames") is not None and (not row.get("prompt_only") or clip_row.get("clip_role") == "digital_human"):
+                timed_audios.add(f"ref_audio_{n}")
             prompt_references[-1] = (material, f"<Audio {len(ref_video_audios) + n}>")
 
         if reference_media and reference_media["audios"]:
@@ -753,7 +765,10 @@ class CAP_MiniMaxH3ReferenceToVideo:
         rows = refmod_reference_rows(clip_row["refmods"], prompt) if clip_row.get("refmods") else []
         refmods, refmod_references = load_refmods(rows,
             {"image": len(ref_images), "video": len(ref_videos), "audio": len(ref_audios) + len(ref_video_audios)}) if rows else ([], [])
-        mixed_keyframes = strict_keyframes and (bool(refmods) or any(not is_anchor(ref) for ref in visual_refs))
+        mixed_keyframes = strict_keyframes and (len(ref_images) > len(anchor_mentions) or bool(ref_videos or ref_audios or refmods))
+        if strict_keyframes and not mixed_keyframes:
+            for position, label in anchor_mentions.items():
+                prompt_references[position] = (prompt_references[position][0], label)
         prompt_references.extend(refmod_references)
         refmod_clip = RefModPromptClip(clip, refmods, vae) if refmods else None
         if refmod_clip is not None:
@@ -782,26 +797,31 @@ class CAP_MiniMaxH3ReferenceToVideo:
         images_out = self._stack_frames(image_frames, blank)
         videos_out = self._stack_frames(video_frames, blank)
 
+        def reference_conditioning(length, prefix):
+            if joint_windows and length > joint_windows["context_length"] and (timed_videos or timed_audios):
+                return encode_reference_windows(joint_windows, prefix, timed_videos, timed_audios,
+                    length=length, clip=clip, prompt=prompt, width=width, height=height, ref_image_size=ref_image_size,
+                    vae=vae, audio_vae=audio_vae, ref_images=ref_images, ref_videos=ref_videos,
+                    ref_video_audios=ref_video_audios, ref_audios=ref_audios)
+            return MiniMaxH3ReferenceToVideo.execute(
+                clip=clip, prompt=prompt, width=width, height=height, length=length,
+                ref_image_size=ref_image_size, vae=vae, audio_vae=audio_vae,
+                ref_images=ref_images or None, ref_videos=ref_videos or None,
+                ref_video_audios=ref_video_audios or None, ref_audios=ref_audios or None,
+            ).args
+
         if strict_keyframes and first_frame is None and last_frame is None:
             raise ValueError("First/last frames requires an enabled frame anchor, not only prompt references.")
         if strict_keyframes and not mixed_keyframes:
             if not image_frames:
                 raise ValueError("Strict first/last frames needs at least one image. Disable strict_keyframes for text-to-video.")
-            out = MiniMaxH3ImageToVideo.execute(
+            positive, latent = MiniMaxH3ImageToVideo.execute(
                 clip, vae, prompt, width, height, length,
                 first_frame=first_frame,
                 last_frame=last_frame,
-            )
+            ).args
         else:
-            out = MiniMaxH3ReferenceToVideo.execute(
-                clip=clip, prompt=prompt, width=width, height=height, length=length,
-                ref_image_size=ref_image_size, vae=vae, audio_vae=audio_vae,
-                ref_images=ref_images or None,
-                ref_videos=ref_videos or None,
-                ref_video_audios=ref_video_audios or None,
-                ref_audios=ref_audios or None,
-            )
-        positive, latent = out.args
+            positive, latent = reference_conditioning(length, pin - carry)
         if mixed_keyframes:
             # Reference conditioning keeps Picture labels; guides pin only the anchors.
             for frame_idx, frame in ((0, first_frame), (-1, last_frame)):
@@ -810,6 +830,17 @@ class CAP_MiniMaxH3ReferenceToVideo:
                         positive=positive, latent=latent, frame_idx=frame_idx,
                         vae=vae, image=frame,
                     ).args
+        if strict_keyframes and windowed:
+            # Timeline playback may trim up to 16 H3 padding frames from the raw video.
+            # Keep the raw endpoints and also anchor the frames that survive the trim.
+            first_play = round((clip_row.get("preview_start_ms", start_ms) - start_ms) * fps / 1000)
+            play_end = round(clip_row.get("preview_end_ms", end_ms) * fps / 1000) - round(start_ms * fps / 1000)
+            if timing:
+                first_play = timing.get("head_frames", first_play)
+                play_end = first_play + timing.get("play_frames", play_end - first_play)
+            for idx, raw_idx, frame in ((first_play, 0, first_frame), (play_end - 1, length - 1, last_frame)):
+                if frame is not None and 0 <= idx < length and idx != raw_idx:
+                    positive, = MiniMaxH3AddGuide.execute(positive=positive, latent=latent, frame_idx=idx, vae=vae, image=frame).args
         trim_frames = 0
 
         if use_context and mc_cls is not None:
@@ -838,15 +869,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
                     exc,
                 )
                 length = clip_frames
-                out = MiniMaxH3ReferenceToVideo.execute(
-                    clip=clip, prompt=prompt, width=width, height=height, length=length,
-                    ref_image_size=ref_image_size, vae=vae, audio_vae=audio_vae,
-                    ref_images=ref_images or None,
-                    ref_videos=ref_videos or None,
-                    ref_video_audios=ref_video_audios or None,
-                    ref_audios=ref_audios or None,
-                )
-                positive, latent = out.args
+                positive, latent = reference_conditioning(length, 0)
                 trim_frames = 0
 
         if clip_row.get("clip_role") == "digital_human":

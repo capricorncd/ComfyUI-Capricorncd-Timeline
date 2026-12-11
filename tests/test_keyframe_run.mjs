@@ -62,6 +62,8 @@ const captured = {target, point:points[1]};
 editor._directorKeyframes.selection = null;
 assert.deepEqual(selectedKeyframeRun(editor,captured), request, 'dialog keeps its own keyframe after selection clears');
 editor.node = {};
+editor._confirmRelatedClipRun = async () => null;
+editor._validateClipRunDurations = async () => true;
 editor._aiOptimizeKeyframe = captured;
 editor._queueClipsDownstream = (clips, preview, generation) => ({clips,preview,generation});
 const method = name => {

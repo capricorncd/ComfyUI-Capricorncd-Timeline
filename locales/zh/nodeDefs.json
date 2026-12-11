@@ -727,6 +727,36 @@
       }
     }
   },
+  "CAP_H3OverlapWindowConfig": {
+    "display_name": "H3 重叠窗口配置",
+    "description": "连接并启用时使用重叠窗口。未连接或关闭时按最大片段时长分段。",
+    "inputs": {
+      "enabled": {
+        "name": "启用"
+      },
+      "long_video_mode": {
+        "name": "采样模式",
+        "tooltip": "joint 在每一步去噪时融合重叠窗口。sequential 在前几步顺序采样，并从上一窗口续接。"
+      },
+      "context_length": {
+        "name": "窗口长度（帧）"
+      },
+      "context_overlap": {
+        "name": "窗口重叠（帧）"
+      },
+      "sequential_steps": {
+        "name": "顺序采样步数"
+      },
+      "carry_frames": {
+        "name": "顺序衔接保留帧数"
+      }
+    },
+    "outputs": {
+      "overlap_window_config": {
+        "name": "重叠窗口配置"
+      }
+    }
+  },
   "CAP_H3VideoGenerator": {
     "display_name": "MiniMax H3 视频生成",
     "inputs": {
@@ -785,7 +815,7 @@
       },
       "strict_keyframes": {
         "name": "严格首尾帧",
-        "tooltip": "关闭：多图/视频/音频参考或文生视频；开启：1 张图作为首帧，2 张按顺序作为首尾帧，使用原生关键帧约束（不是逐像素保证）。不接受视频/音频参考，不与 Motion Context 同用；请自行选择匹配的 FL 模型和 LoRA。"
+        "tooltip": "使用一至两张时间轴图片约束首尾帧。可同时引用角色图、动作视频和音频。请使用支持首尾帧的模型，并关闭此片段的动作续接。"
       },
       "second_sampling": {
         "name": "二次采样"
@@ -826,6 +856,7 @@
         "name": "分段最大时长（秒）",
         "tooltip": "默认 15 秒。超过此时长的视频参考 Clip 和关键帧区间会分段续接生成；与二采独立。"
       },
+      "overlap_window_config": {"name": "重叠窗口配置", "tooltip": "连接并启用时使用重叠窗口。未连接或关闭时按最大片段时长分段。"},
       "auto_prompt_config": {
         "name": "H3 自动提示词配置"
       }
@@ -881,7 +912,7 @@
       },
       "strict_keyframes": {
         "name": "严格首尾帧",
-        "tooltip": "关闭：多图/视频/音频参考或文生视频；开启：1 张图作为首帧，2 张按顺序作为首尾帧，使用原生关键帧约束（不是逐像素保证）。不接受视频/音频参考，不与 Motion Context 同用；请自行选择匹配的 FL 模型和 LoRA。"
+        "tooltip": "使用一至两张时间轴图片约束首尾帧。可同时引用角色图、动作视频和音频。请使用支持首尾帧的模型，并关闭此片段的动作续接。"
       }
     },
     "outputs": {

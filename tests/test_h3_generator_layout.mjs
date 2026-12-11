@@ -26,8 +26,10 @@ class Node {
         this.widgets.push({name: 'stv_ui', serialize: false});
     }
     configure(info) {
-        if (info.inputs) this.inputs = structuredClone(info.inputs);
-        info.widgets_values.forEach((value, i) => this.widgets[i].value = value);
+        if (info.inputs) this.inputs = JSON.parse(JSON.stringify(info.inputs));
+        const positional = [...(info.widgets_values ?? [])];
+        if (this.skipSegmentSlot) positional.splice(this.widgets.findIndex(w => w.name === 'max_segment_seconds'), 1);
+        positional.forEach((value, i) => this.widgets[i].value = value);
     }
 }
 await extension.beforeRegisterNodeDef(Node, {name: 'CAP_H3VideoGenerator', input: {
@@ -102,3 +104,63 @@ node.configure({inputs: [...oldInputs, ...previousOrder.map(name => ({name, widg
     widgets_values: previousOrder.map(name => name === 'motion_deblur' ? true : values[name])});
 pending.splice(0).forEach(cb => cb());
 expected.forEach(name => assert.equal(node.widgets.find(w => w.name === name).value, values[name]));
+
+const windowWidgets = ['long_video_mode', 'context_length', 'context_overlap', 'sequential_steps', 'carry_frames'];
+const oldOrder = [...expected.slice(0, 2), ...windowWidgets, ...expected.slice(2)];
+for (const hasInlineWindows of [true, false]) {
+    const generator = new Node();
+    generator.widgets.push({name: 'max_segment_seconds', value: 15});
+    // LiteGraph slots point back to the node. Widgets do too.
+    generator.widgets[0]._node = generator;
+    generator.inputs.push({name: 'overlap_window_config', type: 'CAP_H3_OVERLAP_WINDOW_CONFIG', link: null, _node: generator},
+        {name: 'max_segment_seconds', type: 'FLOAT', link: null, widget: {name: 'max_segment_seconds'}, _node: generator});
+    generator.onNodeCreated();
+    const order = hasInlineWindows ? oldOrder : [...expected, 'max_segment_seconds'];
+    const inputs = [...oldInputs, ...order.map(name => ({name, widget: {name},
+        link: name === 'context_length' ? 31 : name === 'max_segment_seconds' ? 32 : null}))];
+    const links = new Map(inputs.filter(input => input.link).map(input => [input.link, {target_id: 9, target_slot: inputs.indexOf(input)}]));
+    generator.removeInput = slot => { links.delete(generator.inputs[slot].link); generator.inputs.splice(slot, 1); };
+    generator.configure({inputs, properties: {cap_h3_widget_order: order},
+        widgets_values: order.map(name => name === 'max_segment_seconds' ? 10 : name === 'long_video_mode' ? 'joint' : values[name])});
+    generator.graph = {getLink: id => links.get(id)};
+    pending.splice(0).forEach(cb => cb());
+    assert.equal(generator.inputs.find(i => i.name === 'overlap_window_config').link, null);
+    assert.deepEqual(generator.inputs.find(i => i.name === 'max_segment_seconds').widget, {name: 'max_segment_seconds'});
+    assert.equal(generator.widgets.find(w => w.name === 'max_segment_seconds').value, hasInlineWindows ? 15 : 10);
+    expected.forEach(name => assert.equal(generator.widgets.find(w => w.name === name).value, values[name]));
+    assert.ok(!generator.inputs.some(i => windowWidgets.includes(i.name)));
+    if (hasInlineWindows) assert.ok(!links.has(31));
+    else assert.equal(generator.inputs[links.get(32).target_slot].name, 'max_segment_seconds');
+    generator.inputs.forEach((input, i) => { if (input.link) assert.equal(links.get(input.link).target_slot, i); });
+}
+
+// Legacy positional restoration can consume one fewer slot than the current H3 node.
+const h3Values = {
+    steps: '8', attention: 'comfy kitchen attention', ref_image_size: 'max', max_segment_seconds: 12.5,
+    second_sampling: false, first_pass_megapixels: 0.4, preview_sampling_batch: 3,
+    upscaler_model: 'minimax_h3_latent_upscaler_3d_fp16.safetensors', refine_sigmas: '0.9035, 0.3158, 0.0000',
+    sampling_preview: true, preview_tiny_vae: 'taeh3.safetensors', generate_audio: true,
+    chain_all_clips: false, compose_final: false, concat_full_videos: false,
+};
+const names = Object.keys(h3Values);
+const withoutLimit = names.filter(name => name !== 'max_segment_seconds');
+const beforeExtraction = [...withoutLimit.slice(0, 3), ...windowWidgets, ...withoutLimit.slice(3)];
+const generator = new Node();
+generator.widgets = names.map(name => ({name, value: undefined}));
+generator.onNodeCreated();
+generator.skipSegmentSlot = true;
+for (const [order, positional, named, limit] of [
+    [names, Object.values(h3Values), undefined, 12.5],
+    [names, withoutLimit.map(name => h3Values[name]), undefined, 15],
+    [beforeExtraction, beforeExtraction.map(name => h3Values[name] ?? 'old'), undefined, 15],
+    [names, [...Object.values(h3Values).slice(0, 3), ...withoutLimit.slice(3).map(n => h3Values[n]), null], h3Values, 12.5],
+]) {
+    const assertValues = () => assert.deepEqual(Object.fromEntries(generator.widgets.map(w => [w.name, w.value])),
+        {...h3Values, max_segment_seconds: limit});
+    generator.configure({properties: {cap_h3_widget_order: order}, widgets_values: positional, widgets_values_named: named});
+    assertValues();
+    const saved = {widgets_values: generator.widgets.map(w => w.value)};
+    generator.onSerialize(saved);
+    generator.configure(JSON.parse(JSON.stringify(saved)));
+    assertValues();
+}

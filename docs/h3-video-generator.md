@@ -1,6 +1,12 @@
 # MiniMax H3 Video Generator
 
-Maximum segment duration defaults to 15 seconds and is editable on the node. Longer video-reference Clips and keyframe intervals use latent continuation, with each segment associated at its original position. This setting is independent of second sampling.
+Video-reference Clips and selected keyframe intervals that exceed **Maximum segment duration** use latent continuation between segments. The default is 15 seconds and can be changed on the generator.
+
+Connect **H3 Overlap Window Config** to `overlap_window_config` and turn on **Enabled** to sample each Clip or selected interval at full length. Overlapping windows start when the sampling frame count, including continuation context and H3 padding, exceeds the window length. Disconnecting or disabling the config restores duration-based segmentation. Preview, first-pass and refinement sampling use the configuration connected for that run.
+
+Windows default to 124 frames with 39 frames of overlap. The default `joint` mode fuses windows at every denoising step. In `sequential` mode, the first 2 steps carry 5 frames from the preceding window by default, then the remaining steps run jointly. This mode requires a ComfyUI core with sequential H3 window support.
+
+In `joint` mode, each window encodes the matching part of its Timeline motion reference, including the paired soundtrack. Character images and prompt-only references are available throughout. Digital Human keeps the source audio locked on the full timeline. When H3 pads a first/last Clip, the trimmed playback endpoints also receive their frame guides.
 
 `ref_image_size` defaults to `match`, downsizing reference images to each sampling pass's pixel area. Select `max` to retain more reference detail, downscaling only when the short edge exceeds 2048 pixels, at higher memory/time cost. Small images are not upscaled. Applies to reference images in preview, normal and refinement runs; first/last frame anchors retain their canvas sizing.
 
@@ -90,7 +96,7 @@ Put only the frame anchors in the Clip media list and designate the last frame. 
 
 Mixed mode uses `MiniMaxH3ReferenceToVideo` with `MiniMaxH3AddGuide` at frame 0 and/or -1. All images receive `<Picture N>` labels in actual load order; only the anchors receive temporal constraints. Two-pass generation rebuilds these conditions at the final resolution. Pure endpoint mode retains its existing first/last-subject mention labels.
 
-At most two anchors and nine images total are supported. Missing enabled anchors, video/audio references and Motion Context are rejected. Use a compatible model/LoRA; constraints do not guarantee pixel-identical endpoints or reference fidelity. Routing is covered by automated tests; mixed-mode GPU output quality has not been validated. Rerun Timeline Editor in old workflows to populate `anchor_image_ids` in runtime data. See the [Chinese usage example](zh/h3-video-generator.md).
+Use up to two frame anchors and nine images in total. A Clip with frame anchors can also carry motion and audio references. Disable Motion Context for this Clip and select a model or LoRA that supports the specified guides. Rerun Timeline Editor when opening an older workflow.
 
 
 The existing **Cap MiniMaxH3** conditioning node also exposes the same optional toggle, default off; old connections and outputs remain unchanged.
@@ -116,6 +122,8 @@ Connect `H3 Audio Refine Config` to the generator's `audio_refine_config`. It co
 ## Preview sampling management
 
 Select a director Clip and open Preview sampling management, or choose Batch preview sampling from the run menu. The generator defaults to 0.2 megapixels and one candidate. Each candidate saves its video, AV latent, prompt and input snapshot; preview sampling skips upscale/refine, repair, interpolation and final composition.
+
+With the overlap window config enabled, joint sampling shares windows in memory within each Clip. In this mode, automatic preview continuation across Clips or keyframe intervals reuses the preceding candidate's `latent.safetensors` from the same batch. A manual Save Latent selection in a chain-all or keyframe preview also exports a Motion Context file.
 
 Run reuses the latest enabled compatible preview for each Clip and refines its saved latent; Clips without a valid preview generate normally. Changing duration or project fps requires new candidates. Keyframe previews retain their interval metadata, and the manager follows the selected director Clip.
 

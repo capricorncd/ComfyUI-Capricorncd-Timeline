@@ -701,6 +701,36 @@
       }
     }
   },
+  "CAP_H3OverlapWindowConfig": {
+    "display_name": "H3 Overlap Window Config",
+    "description": "Use overlapping windows when connected and enabled. Otherwise use the maximum segment duration.",
+    "inputs": {
+      "enabled": {
+        "name": "Enabled"
+      },
+      "long_video_mode": {
+        "name": "Sampling mode",
+        "tooltip": "Joint fuses overlapping windows at each denoising step. Sequential carries frames between windows during the initial steps."
+      },
+      "context_length": {
+        "name": "Window length (frames)"
+      },
+      "context_overlap": {
+        "name": "Window overlap (frames)"
+      },
+      "sequential_steps": {
+        "name": "Sequential steps"
+      },
+      "carry_frames": {
+        "name": "Carry frames"
+      }
+    },
+    "outputs": {
+      "overlap_window_config": {
+        "name": "Overlap window config"
+      }
+    }
+  },
   "CAP_H3VideoGenerator": {
     "display_name": "MiniMax H3 Video Generator",
     "outputs": {
@@ -760,7 +790,7 @@
       },
       "strict_keyframes": {
         "name": "Strict first/last frames",
-        "tooltip": "Off: multimodal references or text-to-video. On: one image = first frame; two ordered images = first/last, using native keyframe conditioning (not pixel-exact enforcement). No video/audio references or Motion Context. Select a compatible FL model and LoRA manually."
+        "tooltip": "Pin one or two timeline images as first/last frames. Other references can supply appearance, motion and audio. Use a compatible FL model and disable Motion Context for this Clip."
       },
       "preview_sampling_batch": {
         "name": "Preview sampling batch",
@@ -770,6 +800,7 @@
         "name": "Maximum segment duration (seconds)",
         "tooltip": "Defaults to 15 seconds. Longer video-reference Clips and keyframe intervals use latent continuation. Independent of second sampling."
       },
+      "overlap_window_config": {"name": "Overlap window config", "tooltip": "Use overlapping windows when connected and enabled. Otherwise use the maximum segment duration."},
       "auto_prompt_config": {
         "name": "H3 Auto Prompt Config"
       }
@@ -811,7 +842,7 @@
       },
       "strict_keyframes": {
         "name": "Strict first/last frames",
-        "tooltip": "Off: multimodal references or text-to-video. On: one image = first frame; two ordered images = first/last, using native keyframe conditioning (not pixel-exact enforcement). No video/audio references or Motion Context. Select a compatible FL model and LoRA manually."
+        "tooltip": "Pin one or two timeline images as first/last frames. Other references can supply appearance, motion and audio. Use a compatible FL model and disable Motion Context for this Clip."
       }
     },
     "outputs": {

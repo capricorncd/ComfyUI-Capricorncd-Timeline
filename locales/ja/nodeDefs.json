@@ -701,6 +701,36 @@
       }
     }
   },
+  "CAP_H3OverlapWindowConfig": {
+    "display_name": "H3 重複ウィンドウ設定",
+    "description": "接続して有効にすると重複ウィンドウを使用します。未接続または無効のときは最大セグメント長で分割します。",
+    "inputs": {
+      "enabled": {
+        "name": "有効"
+      },
+      "long_video_mode": {
+        "name": "サンプリングモード",
+        "tooltip": "joint は各ステップで重複部分を統合します。sequential は初期ステップで前のウィンドウのフレームを引き継ぎます。"
+      },
+      "context_length": {
+        "name": "ウィンドウ長（フレーム）"
+      },
+      "context_overlap": {
+        "name": "重複フレーム数"
+      },
+      "sequential_steps": {
+        "name": "逐次サンプリングのステップ数"
+      },
+      "carry_frames": {
+        "name": "引き継ぐフレーム数"
+      }
+    },
+    "outputs": {
+      "overlap_window_config": {
+        "name": "重複ウィンドウ設定"
+      }
+    }
+  },
   "CAP_H3VideoGenerator": {
     "display_name": "MiniMax H3 動画生成",
     "outputs": {
@@ -760,7 +790,7 @@
       },
       "strict_keyframes": {
         "name": "開始・終了フレームを固定",
-        "tooltip": "オフ：複数画像・動画・音声の参照生成。オン：画像1枚を開始、2枚を開始・終了フレームの条件として使用。画素の完全一致は保証しません。動画・音声参照や Motion Context との併用不可。対応する FL モデルと LoRA を選択してください。"
+        "tooltip": "タイムラインの画像1〜2枚で開始・終了フレームを指定します。人物の参照画像、動きの参照動画、音声を併用できます。対応する FL モデルを選び、このクリップの Motion Context をオフにしてください。"
       },
       "preview_sampling_batch": {
         "name": "プレビューサンプリングのバッチ数",
@@ -772,7 +802,8 @@
       "max_segment_seconds": {
         "name": "最大分割時間（秒）",
         "tooltip": "既定値は15秒。長い動画参照Clipとキーフレーム区間を分割して連続生成します。二段階サンプリングとは独立しています。"
-      }
+      },
+      "overlap_window_config": {"name": "重複ウィンドウ設定", "tooltip": "接続して有効にすると重複ウィンドウを使用します。未接続または無効のときは最大セグメント長で分割します。"}
     }
   },
   "CAP_MiniMaxH3ReferenceToVideo": {
@@ -811,7 +842,7 @@
       },
       "strict_keyframes": {
         "name": "開始・終了フレームを固定",
-        "tooltip": "オフ：複数画像・動画・音声の参照生成。オン：画像1枚を開始、2枚を開始・終了フレームの条件として使用。画素の完全一致は保証しません。動画・音声参照や Motion Context との併用不可。対応する FL モデルと LoRA を選択してください。"
+        "tooltip": "タイムラインの画像1〜2枚で開始・終了フレームを指定します。人物の参照画像、動きの参照動画、音声を併用できます。対応する FL モデルを選び、このクリップの Motion Context をオフにしてください。"
       }
     },
     "outputs": {

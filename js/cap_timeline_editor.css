@@ -4233,7 +4233,6 @@ body.cat-te-media-dnd-over-tl {
 .cat-te-keyframe-interval-content { min-width: 0; }
 .cat-te-keyframe-interval-header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; line-height: 1.6; font-variant-numeric: tabular-nums; }
 .cat-te-keyframe-interval-number { color: var(--cat-accent); font-size: .85em; font-weight: 600; }
-.cat-te-keyframe-interval-parts { margin-left: auto; color: var(--cat-muted); font-size: .85em; }
 .cat-te-keyframe-run-heading { margin-top: 8px; overflow-wrap: anywhere; }
 .cat-te-keyframe-interval-content > small { margin-top: 6px; font-size: .92em; }
 .cat-te-keyframe-run-body small { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--cat-muted); line-height: 1.6; }

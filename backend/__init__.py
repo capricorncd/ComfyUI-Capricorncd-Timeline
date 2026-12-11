@@ -108,6 +108,7 @@ from .cap_h3_fast_audio_refine import (
     NODE_CLASS_MAPPINGS as _H3FAR_CLASS,
     NODE_DISPLAY_NAME_MAPPINGS as _H3FAR_NAMES,
 )
+from .h3_reference_windows import CAP_H3OverlapWindowConfig
 from .cap_h3_video_generator import (
     NODE_CLASS_MAPPINGS as _H3VG_CLASS,
     NODE_DISPLAY_NAME_MAPPINGS as _H3VG_NAMES,
@@ -167,6 +168,7 @@ NODE_CLASS_MAPPINGS = {
     **_HTS_CLASS,
     **_H3FAR_CLASS,
     **_H3VG_CLASS,
+    "CAP_H3OverlapWindowConfig": CAP_H3OverlapWindowConfig,
     **_H3FR_CLASS,
     **_H3AR_CLASS,
     **_H3FI_CLASS,
@@ -199,6 +201,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **_HTS_NAMES,
     **_H3FAR_NAMES,
     **_H3VG_NAMES,
+    "CAP_H3OverlapWindowConfig": "H3 Overlap Window Config",
     **_H3FR_NAMES,
     **_H3AR_NAMES,
     **_H3FI_NAMES,

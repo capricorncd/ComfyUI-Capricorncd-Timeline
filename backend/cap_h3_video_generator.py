@@ -6,8 +6,10 @@ import json
 import math
 import os
 import secrets
+from pathlib import Path
 
 import torch
+from safetensors import safe_open
 import folder_paths
 import nodes
 import comfy.model_management
@@ -30,6 +32,7 @@ from .cap_h3_face_refine import FACE_NODES, validate_face_config
 from .cap_h3_prompt_generator import generate_h3_prompts
 from .cap_h3_interpolation import validate_interpolation_config
 from .h3_sampling import sampling_strategy
+from .h3_reference_windows import select_window_conditioning
 from .cap_h3_drafts import DRAFT_ROOT, save_draft, finish_draft, read_draft, restore_draft, load_draft_latent, latest_draft, latest_draft_for_clip
 
 
@@ -153,6 +156,39 @@ def _rename_context_latent(path, video, suffix=""):
     return target
 
 
+def _saved_context_paths(video, low_size, high_size):
+    """Find matching AV latents from this exact saved take, including single-pass outputs."""
+    root = Path(folder_paths.get_output_directory()).resolve()
+    video = Path(video).resolve()
+    if not video.is_relative_to(root):
+        return None, None
+    low = high = None
+    for suffix in ("_low", "", "_high"):
+        path = video.with_name(video.stem + suffix + ".safetensors")
+        if not path.is_file() or not path.resolve().is_relative_to(root):
+            continue
+        with safe_open(str(path), framework="pt", device="cpu") as saved:
+            if not {"audio", "video"}.issubset(saved.keys()):
+                continue
+            shape = saved.get_slice("video").get_shape()
+        size = (shape[-1] * 16, shape[-2] * 16)
+        if size == low_size and low is None:
+            low = str(path)
+        if size == high_size:
+            high = str(path)
+    return low, high
+
+
+def _export_context_latent(row, stage, chain_all_clips, windows):
+    if stage == "draft":
+        if not (chain_all_clips or row.get("keyframe_segment")):
+            return False
+        if windows is not None:
+            # Windowed previews already have a candidate latent for automatic continuation.
+            return bool(row.get("save_latent_manual"))
+    return bool(row.get("save_latent"))
+
+
 def _context_source(row, earlier):
     """Return the planned predecessor ID, or an empty string for an independent clip.
 
@@ -265,7 +301,7 @@ class CAP_H3VideoGenerator:
         "after external LoRA loading, CLIP, video VAE and audio VAE. Audio repair uses optional base_model "
         "when connected, otherwise the incoming LoRA model. Select a matching 4/8-step LoRA externally. Project dimensions "
         "must be multiples of 32. Clip seed -1 is resolved once for all passes. "
-        "Clips with the first_last role use strict frames: one image = first; two = first/last; prompt-only images are additional references; no AV references or Motion Context. "
+        "First/last Clips accept one or two frame anchors alongside appearance, motion and audio references. Disable Motion Context for these Clips. "
         "Digital Human clips lock timeline audio through both sampling passes and save the source track. "
         "Audio repair and face refinement are skipped for Digital Human clips to protect lip sync. "
         "Reference mode also permits FL models but does not force endpoints. "
@@ -315,6 +351,7 @@ class CAP_H3VideoGenerator:
                 "max_segment_seconds": ("FLOAT", {"default": 15.0, "min": 0.1, "max": 3600.0, "step": 0.1, "tooltip": "Maximum duration per generated segment. Longer video-reference Clips and keyframe intervals use latent continuation. This is separate from second sampling."}),
                 "ref_image_size": (["match", "max"], {"default": "match", "tooltip": "Reference image sizing. match downsizes to each sampling pass's pixel area; max keeps more detail, downscaling only above a 2048px short edge. Neither upscales small images. max uses more memory and sampling time. First/last frame anchors still use the output canvas size."}),
                 "sampling_config": ("CAP_H3_SAMPLING_CONFIG", {"tooltip": "Optional sampling strategy. Connect H3 HyperFlow Config for a model loaded by HyperFlow Loader; disconnected uses the existing H3 steps/refine_sigmas."}),
+                "overlap_window_config": ("CAP_H3_OVERLAP_WINDOW_CONFIG", {"tooltip": "Connect and enable H3 Overlap Window Config to use overlapping windows instead of duration-based segmentation."}),
             },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO", "unique_id": "UNIQUE_ID", "dynprompt": "DYNPROMPT"},
         }
@@ -330,23 +367,27 @@ class CAP_H3VideoGenerator:
                  prompt=None, extra_pnginfo=None,
                  unique_id=None, dynprompt=None, compose_final=True, sampling_preview=True, preview_tiny_vae="none", generate_audio=True, base_model=None,
                  face_refine_config=None,
-                 interpolation_config=None, audio_refine_config=None, preview_sampling_batch=1, concat_full_videos=False, auto_prompt_config=None, max_segment_seconds=15, ref_image_size="match", sampling_config=None):
-        """Run clips in sequence and record each saved result for later clips in the same candidate."""
+                 interpolation_config=None, audio_refine_config=None, preview_sampling_batch=1, concat_full_videos=False, auto_prompt_config=None, max_segment_seconds=15, ref_image_size="match", sampling_config=None, overlap_window_config=None):
+        """Run clips in sequence using duration-based continuation or the connected window configuration."""
         data = json.loads(data_json)
         width, height, fps = _validate(data)
         request = data.get("h3_generation") or {}
         stage = request.get("action", "normal")
         if stage not in ("normal", "draft", "refine"):
             raise ValueError("Unknown H3 generation action.")
-        segmented = (stage in ("normal", "draft") or (stage == "refine" and request.get("keyframe_runs"))) and expand_keyframe_runs(data, max_segment_seconds)
+        if stage == "draft":
+            for row in data["clips"]:
+                # Older API inputs only carry save_latent. Capture it before planning adds dependencies.
+                row.setdefault("save_latent_manual", bool(row.get("save_latent")))
+        segmented = expand_keyframe_runs(data, None if overlap_window_config is not None else max_segment_seconds)
+        keyframe_composition = bool(segmented and request.get("keyframe_runs"))
+        if segmented and not keyframe_composition and not concat_full_videos:
+            compose_final = False
         if stage != "refine":
             data.setdefault("h3_generation", {})["chain_all_clips"] = bool(chain_all_clips)
         if chain_all_clips and stage != "refine":
             plan_h3_clips(data["clips"], fps, chain_all=True)
             _validate(data)
-        keyframe_composition = bool(segmented and request.get("keyframe_runs"))
-        if segmented and not keyframe_composition and not concat_full_videos:
-            compose_final = False
         previews = {i: latest_draft(data, row) for i, row in enumerate(data["clips"])
                     if row.get("h3_drafts") and _context_source(row, data["clips"][:i]) not in
                     {_clip_id(previous) for previous in data["clips"][:i]}} if stage == "normal" and not chain_all_clips else {}
@@ -354,6 +395,8 @@ class CAP_H3VideoGenerator:
         draft_manifest = None
         candidate_count = 1
         if stage == "refine":
+            if segmented and len(data["clips"]) > 1:
+                raise ValueError("This preview spans multiple segments at the current maximum duration. Enable H3 Overlap Window Config or generate previews for these segments.")
             data, draft_manifest = restore_draft(data, request.get("version_id"))
             second_sampling = True
         elif stage == "draft":
@@ -361,6 +404,7 @@ class CAP_H3VideoGenerator:
             second_sampling = False
             audio_refine = False
             audio_refine_config = face_refine_config = interpolation_config = None
+        data.setdefault("h3_generation", {})["context_windows"] = overlap_window_config
         if stage != "normal":
             compose_final = False
         face_refine = face_refine_config is not None
@@ -414,7 +458,7 @@ class CAP_H3VideoGenerator:
             folder_paths.get_full_path_or_raise("latent_upscale_models", upscaler_model)
             sampling.validate_refine()
             required += ["MinimaxH3LatentUpscaler3D", "LTXVSeparateAVLatent", "LTXVConcatAVLatent", *sampling.refine_nodes]
-        if (stage != "draft" or segmented or chain_all_clips) and any(row.get("save_latent") for row in data["clips"]):
+        if any(_export_context_latent(row, stage, chain_all_clips, overlap_window_config) for row in data["clips"]):
             required += ["MiniMaxH3MotionContextSaveLatent", "MiniMaxH3MotionContextLoadLatent"]
         if audio_refine:
             required.append("H3AudioRefineSampler")
@@ -520,7 +564,7 @@ class CAP_H3VideoGenerator:
                 audio_refine, audio_refine_steps, attention, prior_paths,
                 run_token, dict(records), extra_pnginfo,
                 f"{display_id}::h3:{run_token}_{index}" if sampling_preview else None, preview_tiny_vae, progress, generate_audio, face_refine_config, interpolation, audio_refine_config, clip_stage, clip_manifest, ref_image_size, sampling,
-                prior_preview_manifest=prior_preview_manifest)
+                prior_preview_manifest=prior_preview_manifest, windows=overlap_window_config)
             filename = saved["result"][0]
             row["output_video"] = filename
             for owner in data["clips"][batch_start:batch_end]:
@@ -589,7 +633,7 @@ class CAP_H3VideoGenerator:
     def _generate_clip(self, model, base_model, clip, vae, audio_vae, data, index, width, height, low_width, low_height,
                        fps, steps, strict_keyframes, second_sampling, upscaler_model, refine_sigmas,
                        audio_refine, audio_refine_steps, attention, prior_paths,
-                       run_token, records, extra_pnginfo, preview_id=None, preview_tiny_vae="none", progress=None, generate_audio=True, face_refine_config=None, interpolation=None, audio_refine_config=None, stage="normal", draft_manifest=None, ref_image_size="match", sampling=None, prior_preview_manifest=None):
+                       run_token, records, extra_pnginfo, preview_id=None, preview_tiny_vae="none", progress=None, generate_audio=True, face_refine_config=None, interpolation=None, audio_refine_config=None, stage="normal", draft_manifest=None, ref_image_size="match", sampling=None, prior_preview_manifest=None, windows=None):
         """Generate and save one clip, then return its saved video result, context paths and prompt."""
         if sampling is None:
             sampling = sampling_strategy(None, steps, refine_sigmas)
@@ -597,18 +641,29 @@ class CAP_H3VideoGenerator:
             progress("prepare")
         row = data["clips"][index]
         cid, seed = _clip_id(row), row["seed"]
+        data_json = json.dumps(data, ensure_ascii=False)
+        context_frames = (row.get("h3_timing") or {}).get("context_frames", row.get("h3_motion_context_length", 0))
+        previous_video = _prev_clip_output_video_path(data_json, index, row.get("previous_output_video", "")) if context_frames else ""
+        if previous_video and not prior_paths and prior_preview_manifest is None:
+            prior_paths = _saved_context_paths(previous_video, (low_width, low_height), (width, height) if second_sampling else None)
         low_context = high_context = None
         if prior_paths and prior_paths[0]:
             low_context, = _call("MiniMaxH3MotionContextLoadLatent", records, latent_path=prior_paths[0], clip_index=0)
-            if second_sampling and prior_paths[1]:
-                high_context, = _call("MiniMaxH3MotionContextLoadLatent", records, latent_path=prior_paths[1], clip_index=0)
         elif prior_preview_manifest is not None:
             low_context = load_draft_latent(prior_preview_manifest)
+        if second_sampling and prior_paths and prior_paths[1]:
+            if prior_paths[1] == prior_paths[0]:
+                high_context = low_context
+            else:
+                high_context, = _call("MiniMaxH3MotionContextLoadLatent", records, latent_path=prior_paths[1], clip_index=0)
+        joint_windows = windows if windows and "sequential_steps" not in windows else None
         prepared = CAP_MiniMaxH3ReferenceToVideo().execute(
             clip, vae, audio_vae, low_width, low_height, ref_image_size,
-            json.dumps(data, ensure_ascii=False), index, context_latent=low_context, strict_keyframes=strict_keyframes)
+            data_json, index, context_latent=low_context, strict_keyframes=strict_keyframes,
+            full_length_video_refs=windows is not None, joint_windows=joint_windows)
         positive, latent = prepared[:2]
-        frame_count, composed_prompt, trim_frames, save_latent = prepared[2], prepared[3], prepared[8], prepared[9]
+        frame_count, composed_prompt, trim_frames = prepared[2], prepared[3], prepared[8]
+        save_latent = _export_context_latent(row, stage, (data.get("h3_generation") or {}).get("chain_all_clips"), windows)
         digital_human = row.get("clip_role") == "digital_human"
         source_audio = locked_audio = None
         if digital_human:
@@ -617,8 +672,15 @@ class CAP_H3VideoGenerator:
             audio_refine = False
             face_refine_config = None
         del prepared, low_context
-        if stage == "draft" and not row.get("keyframe_segment") and not (data.get("h3_generation") or {}).get("chain_all_clips"):
-            save_latent = False
+        use_windows = windows and frame_count > windows["context_length"]
+        if use_windows:
+            has_window_refs = joint_windows and "cap_h3_window_start" in positive[0][1]
+            window_node = _node_class("MiniMaxH3ContextWindows")
+            if "sequential_steps" in windows and "sequential_steps" not in window_node.INPUT_TYPES().get("optional", {}):
+                raise ValueError("Sequential H3 windows require ComfyUI #17993. Update ComfyUI or select joint on H3 Overlap Window Config.")
+            model, = _call("MiniMaxH3ContextWindows", records, model=model, **windows)
+            if has_window_refs:
+                model.add_wrapper_with_key(WrappersMP.CALC_COND_BATCH, "cap_h3_reference_window", select_window_conditioning)
         if preview_id is not None:
             # Replace any external KJ preview only on this Clip's sampling clone.
             model = model.clone()
@@ -669,8 +731,8 @@ class CAP_H3VideoGenerator:
                 latent = _lock_audio(latent, locked_audio)
             if strict_keyframes or (trim_frames and high_context is None):
                 high_prepared = CAP_MiniMaxH3ReferenceToVideo().execute(
-                    clip, vae, audio_vae, width, height, ref_image_size, json.dumps(data, ensure_ascii=False), index,
-                    strict_keyframes=strict_keyframes)
+                    clip, vae, audio_vae, width, height, ref_image_size, data_json, index,
+                    strict_keyframes=strict_keyframes, full_length_video_refs=windows is not None, joint_windows=joint_windows)
                 positive = high_prepared[0]
                 del high_prepared
             else:
@@ -691,6 +753,10 @@ class CAP_H3VideoGenerator:
             repair_model, = _call("MiniMaxH3SigmaShift", records, model=base_model, shift_video=12.0, shift_audio=3.0)
             if attention != "keep":
                 repair_model, = _call("ModelAttentionBackend", records, model=repair_model, attention=attention)
+            if use_windows:
+                repair_model, = _call("MiniMaxH3ContextWindows", records, model=repair_model, **windows)
+                if has_window_refs:
+                    repair_model.add_wrapper_with_key(WrappersMP.CALC_COND_BATCH, "cap_h3_reference_window", select_window_conditioning)
             if audio_refine_config["cache_mode"] != "off":
                 repair_model, = _call("H3FrozenVideoCache", records, model=repair_model, enabled=True,
                                      cache_contents="hidden", backend=audio_refine_config["cache_mode"], precision="int4", refresh_interval=0,
@@ -765,7 +831,7 @@ class CAP_H3VideoGenerator:
                                         metadata=json.dumps({"clip_id": cid, "keyframe_segment": row.get("keyframe_segment"), "strict_keyframes": strict_keyframes,
                                                              "generate_audio": generate_audio, "sampling_config": sampling.settings, "audio_refine": bool(generate_audio and audio_refine),
                                                              "audio_refine_config": audio_refine_config if generate_audio and audio_refine else None,
-                                                             "digital_human": digital_human,
+                                                             "digital_human": digital_human, "context_windows": windows if use_windows else None,
                                                              "second_sampling": second_sampling, "width": low_width if stage == "draft" else width, "height": low_height if stage == "draft" else height,
                                                              "h3_refine_version": row.get("h3_refine_version"),
                                                              "face_refine": bool(face_refine_config), "face_refine_config": face_refine_config,

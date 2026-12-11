@@ -50,7 +50,9 @@ class GeneratorTests(unittest.TestCase):
                 owner.prepared.append((width, height, row, kw))
                 latent = owner.digital_latent if row.get("clip_role") == "digital_human" else "empty"
                 audio = owner.digital_audio if row.get("clip_role") == "digital_human" else None
-                return ("positive", latent, 124, row.get("h3_generated_prompt", row.get("prompt", "clip prompt")), None, None, audio, "",
+                frames = round((row["end_ms"] - row["start_ms"]) * data["fps"] / 1000)
+                frames = (row.get("h3_timing") or {}).get("raw_frames", frames + (5 - frames) % 17)
+                return ([["positive", {}]], latent, frames, row.get("h3_generated_prompt", row.get("prompt", "clip prompt")), None, None, audio, "",
                         (row.get("h3_timing") or {}).get("context_frames", 0), row.get("save_latent", False), row["seed"])
 
         class Save:
@@ -63,14 +65,14 @@ class GeneratorTests(unittest.TestCase):
                 owner.composed.append((json.loads(data_json), kw))
                 return {"result": ("compose/final.mp4",), "ui": {"video": [{"filename": "final.mp4", "subfolder": "compose", "type": "output"}]}}
 
-        scope = dict(copy=copy, json=json, math=math, secrets=secrets,
+        scope = dict(copy=copy, json=json, math=math, secrets=secrets, Path=Path,
                      os=SimpleNamespace(path=os.path, replace=Mock()),
                      expand_keyframe_runs=load_definitions("h3_keyframe_runs.py", dict(copy=copy, math=math, reference_context_media=media.reference_context_media, timing_from_filename=h3.timing_from_filename, plan_h3_clips=h3.plan_h3_clips))["expand_keyframe_runs"],
                      plan_h3_clips=h3.plan_h3_clips, timing_from_filename=h3.timing_from_filename,
                      _prev_clip_output_video_path=Mock(return_value=""),
                      _previous_reference_media=Mock(return_value=dict(videos=[], audios=[], duration_ms=0)),
-                     folder_paths=SimpleNamespace(get_full_path_or_raise=lambda *a: "valid"),
-                     nodes=SimpleNamespace(), comfy=SimpleNamespace(model_management=SimpleNamespace(throw_exception_if_processing_interrupted=lambda: None)),
+                     folder_paths=SimpleNamespace(get_full_path_or_raise=lambda *a: "valid", get_output_directory=tempfile.gettempdir),
+                     nodes=SimpleNamespace(MAX_RESOLUTION=16384), comfy=SimpleNamespace(model_management=SimpleNamespace(throw_exception_if_processing_interrupted=lambda: None)),
                      CAP_MiniMaxH3ReferenceToVideo=Prepare, CAP_SeqToVideo=Save, CAP_ComposeClipVideos=Compose,
                      CAP_SizeFromMegapixels=lambda: SimpleNamespace(execute=lambda *a: (608, 352, .2, 32)),
                      CAP_H3MotionContextRefine=lambda: SimpleNamespace(apply=lambda *a: (a[0],)),
@@ -78,6 +80,9 @@ class GeneratorTests(unittest.TestCase):
                      execution_graph=lambda *a: {}, timing_filename=lambda path, timing: path)
         config_scope = load_definitions("cap_h3_interpolation.py", {})
         scope["validate_interpolation_config"] = config_scope["validate_interpolation_config"]
+        window_scope = load_definitions("h3_reference_windows.py", dict(
+            io=SimpleNamespace(ComfyNode=object, NodeOutput=lambda value: (value,))))
+        self.window_config = lambda **options: window_scope["CAP_H3OverlapWindowConfig"].execute(**options)[0]
         self.interpolation_node = config_scope["CAP_H3InterpolationConfig"]()
         scope["generate_h3_prompts"] = Mock()
         self.scope = load_definitions("cap_h3_video_generator.py", scope)
@@ -166,10 +171,36 @@ class GeneratorTests(unittest.TestCase):
 
     def test_chain_all_draft_batches_start_independently(self):
         self.enable_drafts()
-        self.run_node([dict(id="a", start_ms=0, end_ms=5000), dict(id="b", start_ms=5000, end_ms=10000)],
-                      chain_all_clips=True, h3_generation={"action": "draft"}, preview_sampling_batch=2)
-        self.assertEqual([p[3]["context_latent"] is not None for p in self.prepared], [False, True, False, True])
-        self.assertEqual(sum(n == "MiniMaxH3MotionContextSaveLatent" for n, _ in self.calls), 2)
+        lookup = self.scope["_node_class"] = Mock(return_value=object)
+        self.run_node([dict(id="a", start_ms=0, end_ms=20000), dict(id="b", start_ms=20000, end_ms=40000)],
+                      chain_all_clips=True, h3_generation={"action": "draft"}, preview_sampling_batch=2,
+                      overlap_window_config=self.window_config())
+        self.assertEqual([p[3]["context_latent"] for p in self.prepared], [None, "latent-0", None, "latent-2"])
+        self.assertEqual(self.scope["save_draft"].call_count, 4)
+        self.assertEqual(sum(n == "MiniMaxH3ContextWindows" for n, _ in self.calls), 4)
+        for name in ("MiniMaxH3MotionContextSaveLatent", "MiniMaxH3MotionContextLoadLatent"):
+            self.assertNotIn(name, [c.args[0] for c in lookup.call_args_list])
+            self.assertNotIn(name, [n for n, _ in self.calls])
+
+    def test_chain_all_preview_honors_manual_saves_and_existing_runtime_flags(self):
+        self.enable_drafts()
+        self.run_node([dict(id="a", start_ms=0, end_ms=5000, save_latent=True, save_latent_manual=False),
+                       dict(id="b", start_ms=5000, end_ms=10000, save_latent=True)],
+                      chain_all_clips=True, h3_generation={"action": "draft"}, overlap_window_config=self.window_config())
+        self.assertEqual(self.prepared[1][3]["context_latent"], "latent-0")
+        exports = [kw["filename_prefix"] for n, kw in self.calls if n == "MiniMaxH3MotionContextSaveLatent"]
+        self.assertEqual(exports, [os.path.splitext(self.saved[1][0])[0]])
+
+    def test_keyframe_preview_uses_interval_save_choice(self):
+        self.enable_drafts()
+        run = [dict(clip_id="a", fps=24, clip_start_ms=0, intervals=[
+            dict(start_frame=0, end_frame=124),
+            dict(start_frame=124, end_frame=240, generation=dict(referencePrevious=True, saveLatent=True))])]
+        self.run_node([dict(id="a", start_ms=0, end_ms=10000, save_latent=True)],
+                      h3_generation={"action": "draft", "keyframe_runs": run}, overlap_window_config=self.window_config())
+        self.assertEqual(self.prepared[1][3]["context_latent"], "latent-0")
+        exports = [kw["filename_prefix"] for n, kw in self.calls if n == "MiniMaxH3MotionContextSaveLatent"]
+        self.assertEqual(exports, [self.scope["DRAFT_ROOT"] + "/1/a_kf2"])
 
     def test_saved_latent_does_not_make_next_clip_load_context(self):
         rows = [dict(id="a", start_ms=0, end_ms=5000, save_latent=True),
@@ -210,6 +241,8 @@ class GeneratorTests(unittest.TestCase):
 
     def enable_drafts(self):
         self.scope["DRAFT_ROOT"] = "capricorncd-timeline/h3_drafts"
+        self.scope["read_draft"] = lambda version: {"id": version}
+        self.scope["load_draft_latent"] = lambda manifest: "latent-" + manifest["id"]
         self.scope["save_draft"] = Mock(side_effect=lambda latent, data, index, *args: {
             "id": str(index), "clip_id": data["clips"][index]["id"], "seed": data["clips"][index]["seed"]})
         self.scope["finish_draft"] = lambda manifest, file: {**manifest, "file": file}
@@ -266,6 +299,16 @@ class GeneratorTests(unittest.TestCase):
         for video in videos:
             segment = video["keyframe_segment"]
             self.assertGreaterEqual(segment["raw_frames"] - segment["trim_frames"], segment["end_frame"] - segment["start_frame"])
+
+    def test_window_config_disabled_uses_duration_limit_for_keyframes(self):
+        run = [dict(clip_id="a", fps=24, clip_start_ms=0, intervals=[dict(start_frame=120, end_frame=600)])]
+        result = self.run_node([dict(id="a", clip_role="video_ref", start_ms=0, end_ms=25000)],
+                               h3_generation={"keyframe_runs": run, "context_windows": self.window_config()},
+                               overlap_window_config=self.window_config(enabled=False))
+        segments = [v["keyframe_segment"] for v in result["ui"]["clip_videos"]]
+        self.assertEqual([(s["start_frame"], s["end_frame"]) for s in segments], [(120, 360), (360, 600)])
+        self.assertTrue(all(not p[3]["full_length_video_refs"] for p in self.prepared))
+        self.assertNotIn("MiniMaxH3ContextWindows", [name for name, _ in self.calls])
 
     def test_keyframe_composition_uses_tail_only_without_changing_run_data(self):
         request = dict(keyframe_runs=[dict(clip_id="a", fps=24, clip_start_ms=0,
@@ -336,6 +379,18 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual([r['compose_keyframe_frames'] for r in self.scope['_keyframe_composition_rows'](original, 48)],
                          [136, 136, 272, 102, 204, 202])
 
+    def test_15_second_boundary_and_window_opt_in(self):
+        for duration, config, expected_parts, expected_windows in [
+            (15000, None, 1, 0), (15042, None, 2, 0),
+            (19435, self.window_config(enabled=False), 2, 0), (19435, self.window_config(), 1, 1),
+        ]:
+            with self.subTest(duration=duration, config=config):
+                self.calls.clear()
+                result = self.run_node([dict(id="dance", clip_role="video_ref", start_ms=0, end_ms=duration)],
+                    overlap_window_config=config, h3_generation={"context_windows": self.window_config()})
+                self.assertEqual(len(result["result"][0]), expected_parts)
+                self.assertEqual(sum(n == "MiniMaxH3ContextWindows" for n, _ in self.calls), expected_windows)
+
     def test_manual_segment_duration_is_used(self):
         result = self.run_node([dict(id="a", clip_role="video_ref", start_ms=0, end_ms=25000)],
                                max_segment_seconds=10)
@@ -371,6 +426,63 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(calls.count("MiniMaxH3MotionContextLoadLatent"), 2)
         self.assertEqual(self.scope["save_draft"].call_count, 4)
         self.assertFalse(self.composed)
+
+    def test_long_clip_preview_batches_generate_whole_candidates(self):
+        self.enable_drafts()
+        result = self.run_node([dict(id="a", start_ms=0, end_ms=25000, seed=10, clip_role="video_ref")],
+            h3_generation={"action": "draft"}, preview_sampling_batch=2, overlap_window_config=self.window_config())
+        videos = result["ui"]["clip_videos"]
+        self.assertEqual([v["clip_id"] for v in videos], ["a", "a"])
+        self.assertTrue(all(not v.get("keyframe_segment") for v in videos))
+        self.assertEqual([call.args[5] for call in self.scope["save_draft"].call_args_list], [600, 600])
+        self.assertNotIn("MiniMaxH3MotionContextLoadLatent", [name for name, _ in self.calls])
+        self.assertFalse(self.composed)
+
+    def test_long_clip_uses_one_output_and_windowed_models_for_both_passes_and_audio(self):
+        self.scope["_node_class"] = lambda name: SimpleNamespace(INPUT_TYPES=lambda: {"optional": {"sequential_steps": ()}})
+        result = self.run_node([dict(id="dance", clip_role="video_ref", start_ms=0, end_ms=19435)],
+            overlap_window_config=self.window_config(long_video_mode="sequential", carry_frames=22), second_sampling=True, upscaler_model="up", audio_refine=True)
+        self.assertEqual(len(result["result"][0]), 1)
+        self.assertTrue(self.prepared[0][3]["full_length_video_refs"])
+        windows = [kw for name, kw in self.calls if name == "MiniMaxH3ContextWindows"]
+        self.assertEqual(len(windows), 2)
+        self.assertEqual((windows[0]["context_length"], windows[0]["context_overlap"], windows[0]["sequential_steps"], windows[0]["carry_frames"]), (124, 39, 2, 22))
+        self.assertEqual([kw["model"] for name, kw in self.calls if name in ("BasicGuider", "H3FrozenVideoCache")],
+                         ["MiniMaxH3ContextWindows_output"] * 3)
+        self.assertEqual(next(kw["model"] for name, kw in self.calls if name == "H3AudioRefineSampler"), "H3FrozenVideoCache_output")
+        self.assertEqual(json.loads(self.saved[0][1]["metadata"])["context_windows"]["carry_frames"], 22)
+
+    def test_refine_uses_current_wiring_even_when_the_draft_saved_window_settings(self):
+        self.enable_drafts()
+        rows = [dict(id="a", start_ms=0, end_ms=12000)]
+        run = [dict(clip_id="a", fps=24, clip_start_ms=0, intervals=[dict(start_frame=0, end_frame=288)])]
+        self.run_node(rows, h3_generation={"action": "draft", "keyframe_runs": run},
+                      overlap_window_config=self.window_config(context_length=158))
+        _, snapshot, _, _, _, _, *_ = self.scope["save_draft"].call_args.args
+        self.assertEqual(snapshot["clips"][0]["keyframe_segment"]["parts"], 1)
+        self.assertEqual(snapshot["h3_generation"]["context_windows"]["context_length"], 158)
+        self.scope["restore_draft"] = self.scope["latest_draft"] = Mock(return_value=(snapshot, {"width": 608, "height": 352}))
+        self.scope["load_draft_latent"] = Mock(return_value="saved-preview")
+        rows[0]["h3_drafts"] = [{"id": "v1"}]
+        for config, expected in ((None, []), (self.window_config(enabled=False), []), (self.window_config(), [124])):
+            for action in ("normal", "refine"):
+                with self.subTest(action=action, expected=expected):
+                    self.calls.clear()
+                    self.run_node(rows, h3_generation={"action": action, "version_id": "v1", "keyframe_runs": run},
+                                  upscaler_model="up", overlap_window_config=config)
+                    self.assertEqual([kw["context_length"] for name, kw in self.calls if name == "MiniMaxH3ContextWindows"], expected)
+                    self.assertEqual(sum(name == "SamplerCustomAdvanced" for name, _ in self.calls), 1)
+
+    def test_enabled_joint_starts_above_one_window(self):
+        self.scope["folder_paths"] = SimpleNamespace(folder_names_and_paths={}, get_filename_list=lambda _: [])
+        self.assertEqual(self.node.INPUT_TYPES()["optional"]["max_segment_seconds"][1]["default"], 15)
+        self.assertNotIn("long_video_mode", self.node.INPUT_TYPES()["optional"])
+        for frames, expected in ((124, []), (125, [(124, 39, True)])):
+            with self.subTest(frames=frames):
+                self.calls.clear()
+                self.run_node([dict(id="a", start_ms=0, end_ms=round(frames * 1000 / 24))], overlap_window_config=self.window_config())
+                self.assertEqual([(kw["context_length"], kw["context_overlap"], kw["freenoise"])
+                                  for name, kw in self.calls if name == "MiniMaxH3ContextWindows"], expected)
 
     def test_preview_batch_defaults_to_one(self):
         self.enable_drafts()
@@ -639,8 +751,15 @@ class GeneratorTests(unittest.TestCase):
                 models.append(clone)
                 return clone
         model = Model()
+        windowed_model = Model()
         call = self.scope["_call"]
-        self.scope["_call"] = lambda name, records, **kw: (model,) if name == "MiniMaxH3SigmaShift" else call(name, records, **kw)
+        def call_with_models(name, records, **kw):
+            if name == "MiniMaxH3SigmaShift":
+                return (model,)
+            if name == "MiniMaxH3ContextWindows":
+                return (windowed_model,)
+            return call(name, records, **kw)
+        self.scope["_call"] = call_with_models
         self.scope["CAP_ModelPreviewOverride"] = lambda: preview
         self.scope["WrappersMP"] = SimpleNamespace(OUTER_SAMPLE="outer")
         prepare = self.scope["CAP_MiniMaxH3ReferenceToVideo"].execute
@@ -650,7 +769,7 @@ class GeneratorTests(unittest.TestCase):
             return tuple(result)
         self.scope["CAP_MiniMaxH3ReferenceToVideo"].execute = varying_frames
         rows = [{"id": "a", "start_ms": 0, "end_ms": 5000}, {"id": "b", "start_ms": 5000, "end_ms": 11000}]
-        self.run_node(rows, sampling_preview=True, preview_tiny_vae="taeh3.safetensors", unique_id="execution",
+        self.run_node(rows, sampling_preview=True, preview_tiny_vae="taeh3.safetensors", unique_id="execution", overlap_window_config=self.window_config(),
                       dynprompt=SimpleNamespace(get_display_node_id=lambda _: "12:34"),
                       second_sampling=True, upscaler_model="up", audio_refine=True)
         self.assertEqual([c.args[4] for c in preview.patch.call_args_list], [124, 141])
@@ -663,7 +782,7 @@ class GeneratorTests(unittest.TestCase):
             clone.remove_wrappers_with_key.assert_called_once_with("outer", "kj_preview_override")
         guiders = [kw["model"] for name, kw in self.calls if name == "BasicGuider"]
         self.assertEqual(guiders, [models[0], models[0], models[1], models[1]])
-        self.assertTrue(all(kw["model"] is model for name, kw in self.calls if name == "H3FrozenVideoCache"))
+        self.assertEqual([kw["model"] for name, kw in self.calls if name == "H3FrozenVideoCache"], [model, windowed_model])
         starts = [e for e in self.events if e[0] == "cat_h3_preview_started"]
         self.assertEqual([e[1]["preview_id"] for e in starts], ids)
         self.assertEqual([e[1]["node_id"] for e in starts], ["12:34", "12:34"])
@@ -820,8 +939,6 @@ class GeneratorTests(unittest.TestCase):
 
     def test_draft_continuation_uses_its_own_candidates_saved_preview(self):
         self.enable_drafts()
-        self.scope["read_draft"] = lambda version: {"id": version}
-        self.scope["load_draft_latent"] = lambda manifest: "latent-" + manifest["id"]
         rows = [dict(id="clip_6", start_ms=0, end_ms=5000, save_latent=True),
                 dict(id="clip_5", start_ms=5000, end_ms=10000, reference_previous=True,
                      h3_timing=dict(context_frames=22, previous_source_clip_id="clip_6"))]
@@ -892,6 +1009,56 @@ class GeneratorTests(unittest.TestCase):
         self.assertTrue(all(r["previous_output_video"] == "previous.mp4" for _, _, r, _ in self.prepared))
         self.assertFalse(any(n == "MiniMaxH3MotionContextLoadLatent" for n, _ in self.calls))
         self.assertTrue(self.saved)
+
+    def test_separate_run_reuses_selected_videos_matching_latents_per_pass(self):
+        import numpy as np
+        from safetensors import safe_open
+        from safetensors.numpy import save_file
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            self.scope["folder_paths"].get_output_directory = lambda: str(folder)
+            self.scope["safe_open"] = safe_open
+            video = folder / "selected-045.mp4"
+            video.touch()
+            self.scope["_prev_clip_output_video_path"].return_value = str(video)
+            row = dict(id="046", start_ms=5000, end_ms=10000, previous_output_video=str(video),
+                       h3_timing=dict(context_frames=22, previous_source_clip_id="045"))
+            def save_context(name, size):
+                width, height = size
+                save_file({"audio": np.zeros((1, 32, 2, 1), np.float32),
+                           "video": np.zeros((1, 24, 1, height // 16, width // 16), np.float32)},
+                          str(folder / (name + ".safetensors")))
+
+            save_context("another-045_low", (608, 352))
+            save_context("another-045_high", (1376, 768))
+            refine = Mock(side_effect=lambda *args: (args[0],))
+            self.scope["CAP_H3MotionContextRefine"] = lambda: SimpleNamespace(apply=refine)
+            for low, high in ((True, True), (False, True), (True, False), (False, False)):
+                with self.subTest(low=low, high=high):
+                    # A previous run may have sampled at different low or final dimensions.
+                    save_context("selected-045_low", (608, 352) if low else (512, 320))
+                    save_context("selected-045_high", (1376, 768) if high else (1024, 576))
+                    self.calls.clear()
+                    self.prepared.clear()
+                    refine.reset_mock()
+                    self.run_node([row], second_sampling=True, upscaler_model="up", compose_final=False)
+                    loads = [kw["latent_path"] for name, kw in self.calls if name == "MiniMaxH3MotionContextLoadLatent"]
+                    expected = [str(folder / f"selected-045_{name}.safetensors")
+                                for name, enabled in (("low", low), ("high", high)) if enabled]
+                    self.assertEqual(loads, expected)
+                    self.assertEqual(self.prepared[0][3]["context_latent"], {"samples": loads[0]} if low else None)
+                    if high:
+                        self.assertEqual(refine.call_args.args[-1], {"samples": loads[-1]})
+                    else:
+                        self.assertEqual(self.prepared[-1][:2], (1376, 768))
+
+            single = video.with_suffix(".safetensors")
+            save_context(single.stem, (1376, 768))
+            self.calls.clear()
+            self.run_node([row], compose_final=False)
+            self.assertEqual([kw["latent_path"] for name, kw in self.calls if name == "MiniMaxH3MotionContextLoadLatent"],
+                             [str(single)])
 
     def test_missing_generated_video_uses_reference_video_without_disabling_context(self):
         self.scope['_previous_reference_media'].return_value = dict(videos=[dict(file='reference.mp4', start=7, duration=10, rate=2)], audios=[], duration_ms=5000)
@@ -1126,7 +1293,7 @@ class StrictKeyframeTests(unittest.TestCase):
         self.guide = Mock(return_value=SimpleNamespace(args=("guided",)))
         self.scope = dict(compile_h3_mentions=mentions.compile_h3_mentions, playback_rate=lambda value: float(value or 1), nodes=SimpleNamespace(MAX_RESOLUTION=16384), H3_FPS=24, align_frame_count=lambda x: x,
                           os=SimpleNamespace(path=SimpleNamespace(isfile=lambda p: True)),
-                          CAP_DataJsonClipParser=object, torch=SimpleNamespace(Tensor=object, zeros=lambda *a: "blank"), MAX_REF_IMAGES=9, MAX_REF_VIDEOS=3, MAX_REF_AUDIOS=3,
+                          CAP_DataJsonClipParser=object, torch=SimpleNamespace(Tensor=object, zeros=lambda *a: "blank"), MAX_REF_IMAGES=9, MAX_REF_VIDEOS=3, MAX_REF_AUDIOS=3, REF_VIDEO_MAX_SEC=15, REF_VIDEO_FPS=24,
                           _kind_of=lambda row, path: row.get("kind", "image"),
                           MiniMaxH3AddGuide=SimpleNamespace(execute=self.guide),
                           MiniMaxH3ImageToVideo=SimpleNamespace(execute=self.native),
@@ -1197,6 +1364,16 @@ class StrictKeyframeTests(unittest.TestCase):
         self.prepare([{"id": "end", "file": "last"}], last_frame_media_id="end")
         self.assertEqual(self.native.call_args.kwargs, {"first_frame": None, "last_frame": "last"})
 
+    def test_windowed_last_frame_also_anchors_the_last_visible_frame_before_grid_padding(self):
+        self.scope["align_frame_count"] = lambda frames: frames + (5 - frames) % 17
+        row = dict(start_ms=0, end_ms=19435, images=[dict(id="end", file="last")], last_frame_media_id="end")
+        self.node._parse_clip = lambda *args: ({"fps": 24}, row, {}, self.parser)
+        result = self.node.execute("clip", "vae", "audio_vae", 864, 480, "match", "{}", 0,
+                                   strict_keyframes=True, joint_windows=dict(context_length=124, context_overlap=39))
+        self.assertEqual(result[2], 481)
+        self.assertEqual(self.native.call_args.kwargs["last_frame"], "last")
+        self.guide.assert_called_once_with(positive="positive", latent="latent", frame_idx=465, vae="vae", image="last")
+
     def test_disabled_last_frame_is_not_replaced_by_first(self):
         self.prepare([{"id": "start", "file": "first"}], last_frame_media_id="disabled")
         self.assertEqual(self.native.call_args.kwargs, {"first_frame": "first", "last_frame": None})
@@ -1247,10 +1424,63 @@ class StrictKeyframeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires an audio clip"):
             self.prepare([{"file": "portrait"}], strict=False, clip_role="digital_human")
 
-    def test_rejects_mixed_refs_empty_refs_and_context(self):
+    def test_long_digital_human_keeps_all_portraits_and_locks_the_full_voice(self):
+        row = dict(start_ms=0, end_ms=19435, clip_role="digital_human",
+                   images=[dict(file="front"), dict(file="profile")],
+                   audios=[dict(file="voice", source_start_ms=0, source_end_ms=19435)])
+        self.node._parse_clip = lambda *args: ({"fps": 24}, row, {}, self.parser)
+        self.node._load_audio_ref = Mock(return_value="voice reference")
+        self.parser._clip_audio_from_audios = Mock(return_value="full soundtrack")
+        encode = self.scope["encode_reference_windows"] = Mock(return_value=("positive", "full latent"))
+        lock = self.scope["_digital_human_audio"] = Mock(return_value=("locked", "aligned", 0))
+        out = self.node.execute("clip", "vae", "audio_vae", 864, 480, "match", "{}", 0,
+                                joint_windows=dict(context_length=124, context_overlap=39))
+        self.assertEqual(encode.call_args.kwargs["ref_images"], {"ref_image_1": "front", "ref_image_2": "profile"})
+        self.assertEqual(encode.call_args.args[3], {"ref_audio_1"})
+        lock.assert_called_once_with("full latent", "full soundtrack", "audio_vae", out[2], 0)
+        self.assertEqual((out[1], out[6]), ("locked", "aligned"))
+
+    def test_video_audio_and_character_refs_keep_the_two_frame_anchors(self):
+        self.node._load_video_ref = Mock(return_value=("dance", "soundtrack"))
+        self.node._load_audio_ref = Mock(return_value="voice")
+        images = [dict(id=n, file=n, kind="video" if n == "dance" else "image")
+                  for n in ("first", "dance", "face", "last")]
+        self.prepare(images, anchor_image_ids=["first", "last"], last_frame_media_id="last",
+                     audios=[dict(file="voice", source_start_ms=0, source_end_ms=5000)])
+        refs = self.reference.call_args.kwargs
+        self.assertEqual(list(refs["ref_images"].values()), ["first", "face", "last"])
+        self.assertEqual(refs["ref_videos"], {"ref_video_1": "dance"})
+        self.assertEqual(refs["ref_video_audios"], {"ref_video_audio_1": "soundtrack"})
+        self.assertEqual(refs["ref_audios"], {"ref_audio_1": "voice"})
+        self.assertEqual([(c.kwargs["frame_idx"], c.kwargs["image"]) for c in self.guide.call_args_list],
+                         [(0, "first"), (-1, "last")])
+
+    def test_long_clip_routes_timeline_media_and_keeps_prompt_only_media_global(self):
+        self.node._load_video_ref = Mock(return_value=("motion", None))
+        self.node._load_audio_ref = Mock(return_value="sound")
+        encode = self.scope["encode_reference_windows"] = Mock(return_value=("positive", "full latent"))
+        row = dict(start_ms=0, end_ms=19435,
+                   images=[dict(id="first", file="first"), dict(id="last", file="last"),
+                           dict(id="dance", file="dance", kind="video"),
+                           dict(id="look", file="look", kind="video", prompt_only=True)],
+                   audios=[dict(file="voice", source_start_ms=0, source_end_ms=18000, clip_offset_ms=500),
+                           dict(file="ambient", source_start_ms=0, source_end_ms=1000, prompt_only=True)],
+                   last_frame_media_id="last", anchor_image_ids=["first", "last"])
+        self.node._parse_clip = lambda *a: ({"fps": 24}, row, {}, self.parser)
+        out = self.node.execute("clip", "vae", "audio_vae", 864, 480, "match", "{}", 0,
+                                strict_keyframes=True, joint_windows=dict(context_length=124, context_overlap=39))
+        self.assertEqual(encode.call_args.args[2:], ({"ref_video_1"}, {"ref_audio_1"}))
+        self.assertEqual(len(encode.call_args.kwargs["ref_videos"]), 2)
+        track, ambient = (c.args[0] for c in self.node._load_audio_ref.call_args_list)
+        self.assertEqual(track["clip_offset_ms"], 500)
+        self.assertEqual(track["reference_frames"], out[2])
+        self.assertNotIn("reference_frames", ambient)
+        self.assertEqual([c.kwargs["latent"] for c in self.guide.call_args_list], ["full latent"] * 2)
+
+    def test_rejects_missing_or_excess_anchors_and_context(self):
+        self.node._load_video_ref = Mock(return_value=("dance", None))
         for images, extra in (([], {}), ([{"file": "v", "kind": "video"}], {}),
                               ([{"file": str(i)} for i in range(3)], {}),
-                              ([{"file": "i"}], {"audios": [{"file": "a"}]}),
                               ([{"file": "i"}], {"h3_motion_context_length": 22})):
             with self.subTest(images=images, extra=extra), self.assertRaises(ValueError):
                 self.prepare(images, **extra)

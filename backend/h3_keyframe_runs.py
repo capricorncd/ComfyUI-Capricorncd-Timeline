@@ -24,7 +24,7 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
         end_ms = clip.get("preview_end_ms", clip["end_ms"])
         duration_frames = round((end_ms - start_ms) * fps / 1000)
         request = requests.get(parent)
-        if request is None and (clip.get("clip_role") != "video_ref" or duration_frames <= max_segment_seconds * fps):
+        if request is None and (max_segment_seconds is None or clip.get("clip_role") != "video_ref" or duration_frames <= max_segment_seconds * fps):
             expanded.append(clip)
             continue
         explicit = request is not None
@@ -45,7 +45,7 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
             local_end = origin + round(last * 1000 / fps)
             if local_start < start_ms - 1 or local_end > end_ms + 1:
                 raise ValueError("Keyframe interval is outside the Clip. Confirm the intervals again.")
-            count = math.ceil((last - first) / max(1, math.floor(max_segment_seconds * fps)))
+            count = 1 if max_segment_seconds is None else math.ceil((last - first) / max(1, math.floor(max_segment_seconds * fps)))
             keyframe_prompt = interval.get("prompt") or ""
             prompt = keyframe_prompt if keyframe_prompt.strip() else clip.get("prompt", "")
             generation = interval.get("generation") or {}
@@ -85,8 +85,8 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                 row = copy.deepcopy(clip)
                 cid = f"{parent}__kf{interval_number}_{part + 1}"
                 row.update(id=cid, source_clip_id=cid, start_ms=origin + round(begin * 1000 / fps),
-                           end_ms=origin + round(end * 1000 / fps), h3_drafts=copy.deepcopy(clip.get("h3_drafts", [])), save_latent=part + 1 < count or bool(generation.get("saveLatent") if explicit else clip.get("save_latent")),
-                           h3_motion_context_length=22 if part else 0)
+                           end_ms=origin + round(end * 1000 / fps), save_latent=part + 1 < count or bool(generation.get("saveLatent") if explicit else clip.get("save_latent")),
+                           save_latent_manual=bool(generation.get("saveLatent") if explicit else clip.get("save_latent_manual", clip.get("save_latent"))))
                 row["preview_start_ms"], row["preview_end_ms"] = row["start_ms"], row["end_ms"]
                 row.pop("playback_spans", None)
                 row.pop("previous_output_video", None)
@@ -140,7 +140,7 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                 reference = request.get("reference")
                 for ref in row.get("images", []):
                     material = materials.get(str(ref.get("id")))
-                    if material and (material.get("reference_timeline") or material.get("kind") == "video") and (
+                    if material and not ref.get("prompt_only") and (material.get("reference_timeline") or material.get("kind") == "video") and (
                             not reference or str(ref.get("id")) != str(reference["id"])):
                         sliced = copy.deepcopy(material)
                         sliced["id"] = f"{material['id']}__{cid}"
@@ -159,7 +159,7 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                     material.update(id=material_id, video_trim=dict(file=source.get("file") or material["file"],
                         start=float(reference["start"]) + begin / fps * rate, duration=frames / fps * rate, rate=rate))
                     data["materials"].append(material)
-                    row["images"] = [dict(ref, id=material_id) if str(ref.get("id")) == str(reference["id"]) else ref
+                    row["images"] = [dict(ref, id=material_id, prompt_only=False) if str(ref.get("id")) == str(reference["id"]) else ref
                                      for ref in row.get("images", [])]
                 expanded.append(row)
                 if abs(row["end_ms"] - end_ms) <= 1:

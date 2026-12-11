@@ -2,7 +2,7 @@
 
 [返回主页](../../README.zh.md) · [English](../nodes.md)
 
-以下列出当前注册的全部 **39 个节点**，按添加节点菜单的实际层级排列。名称随语言设置变化，节点 ID 可用于准确搜索或核对工作流。
+节点按添加节点菜单的分类排列。名称随语言设置变化，可使用节点 ID 搜索或核对工作流。
 
 ## 菜单层级
 
@@ -45,6 +45,7 @@ Capricorncd
 | **H3 Auto Prompt Config**<br>`CAP_H3AutoPromptConfig` | 配置 → auto_prompt_config。 | [→](h3-shared-prompt.md) |
 | **Timeline Sequence Sampler**<br>`CAP_H3TimelineSequenceSampler` | 自定义连续采样 → 图像帧和音频。 | [→](h3-sequence.md#timeline-sequence-sampler) |
 | **MiniMax H3 Video Generator**<br>`CAP_H3VideoGenerator` | 时间轴 → 采样、保存及可选拼接视频。 | [→](h3-video-generator.md) |
+| **H3 Overlap Window Config**<br>`CAP_H3OverlapWindowConfig` | 连接至生成器的重叠窗口配置，启用后按窗口采样。 | [→](h3-video-generator.md) |
 | **H3 Motion Context (Refine)**<br>`CAP_H3MotionContextRefine` | 高清续接条件。 | [→](h3-motion-context.md#h3-motion-context-refine) |
 | **MiniMaxH3**<br>`CAP_MiniMaxH3ReferenceToVideo` | 单个 Clip → 条件与音视频 latent。 | [→](minimax-h3.md) |
 | **H3 Motion Context Load Latent (Optional)**<br>`CAP_H3MotionContextLoadLatentOptional` | 按开关加载前段 Context。 | [→](h3-motion-context.md#h3-motion-context-load-latent-optional) |

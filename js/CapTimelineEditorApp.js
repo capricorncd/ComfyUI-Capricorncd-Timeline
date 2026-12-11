@@ -8541,7 +8541,7 @@ export class CapTimelineEditorApp {
             const intervalIndex = Number(marker[1]) - 1;
             const interval = run.intervals.find((row, index) => (row.number ?? index + 1) === intervalIndex + 1);
             if (interval) {
-                const count = Math.ceil((interval.end_frame - interval.start_frame) / Math.max(1, Math.floor(15 * run.fps)));
+                const count = marker[2] ? Math.ceil((interval.end_frame - interval.start_frame) / Math.max(1, Math.floor(15 * run.fps))) : 1;
                 const part = Number(marker[2] || 1);
                 if (part >= 1 && part <= count) {
                     const frames = interval.end_frame - interval.start_frame;

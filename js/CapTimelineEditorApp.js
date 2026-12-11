@@ -20328,6 +20328,11 @@ export class CapTimelineEditorApp {
                     disabled: !this._clipsWithGeneratedVideoLinks().some(({ meta }) => meta.generatedVideos.some(video => video.enabled === false)),
                     fn: () => void this._clearUnusedGeneratedVideoLinks(),
                 },
+                {
+                    label: draftT("unlink_all_previews"), icon: "unlink", danger: true,
+                    disabled: !this._h3DraftVersions.clipsWithDrafts().length,
+                    fn: () => void this._h3DraftVersions.unlinkAll(),
+                },
                 { label: T("shortcuts_title"), icon: "info", fn: () => this.shortcutsDialog.showModal() },
                 { label: T("new_project"), icon: "insert", disabled: !this._canCreateProject(), fn: () => void this._newProject() },
                 { label: T("new_project_from_selected"), icon: "copy",

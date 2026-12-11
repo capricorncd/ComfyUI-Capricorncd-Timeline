@@ -15,6 +15,8 @@ export const draftT = makeT({
         generate_selected_keyframe: "Preview sampling — selected keyframe",
         delete_all: 'Delete all', removed_all: 'Move all listed preview versions and their video, latent and metadata files to the system recycle bin? Ctrl+Z cannot restore them.',
         batch: 'Batch actions', unlink: 'Unlink (keep files)', unlink_all: 'Unlink all',
+        unlink_all_previews: 'Unlink all preview samples',
+        confirm_unlink_all_previews: 'Unlink {versions} preview samples from {clips} director Clips, including locked tracks? Files are kept on disk. Undo with Ctrl+Z.',
         associate: 'Associate existing previews', no_match: 'No previews matching this Clip or keyframe interval were found.', hd: 'Generate HD', segment: 'Keyframe {interval} · part {part}/{parts}', start: 'Clip start {time}',
         previous_clip: 'Previous Clip', next_clip: 'Next Clip', previous_keyframe: 'Previous keyframe', next_keyframe: 'Next keyframe', keyframe_position: 'Keyframe {index}/{total}', disable_all: 'Disable all previews', generated: 'Generated {time}', unknown_time: 'Unknown',
         playback_mode: "Preview versions", playback_hint: "Play preview versions along the timeline (latest enabled version per Clip)", playback_exit: "Exit preview version playback",
@@ -30,6 +32,8 @@ export const draftT = makeT({
         generate_selected_keyframe: "选中关键帧预览采样",
         delete_all: '全部删除', removed_all: '删除当前列表的全部预览版本，并将视频、latent 和版本信息文件移入系统回收站？此操作不支持 Ctrl+Z。',
         batch: '批量操作', unlink: '解绑（保留磁盘文件）', unlink_all: '全部解绑',
+        unlink_all_previews: '解绑所有预览采样',
+        confirm_unlink_all_previews: '解绑 {clips} 个导演 Clip 的全部 {versions} 个预览采样？包含锁定轨道，保留磁盘文件。可按 Ctrl+Z 撤销。',
         associate: '关联已有预览', no_match: '没有找到属于当前 Clip 或关键帧区间的预览版本。', hd: '生成高清版', segment: '关键帧区间 {interval} · 第 {part}/{parts} 段', start: 'Clip 内开始 {time}',
         previous_clip: '上一个 Clip', next_clip: '下一个 Clip', previous_keyframe: '上一个关键帧', next_keyframe: '下一个关键帧', keyframe_position: '关键帧 {index}/{total}', disable_all: '全部禁用', generated: '生成时间 {time}', unknown_time: '未知',
         playback_mode: "预览版模式", playback_hint: "沿时间轴播放各 Clip 最新启用的预览版", playback_exit: "退出预览版播放模式",
@@ -45,6 +49,8 @@ export const draftT = makeT({
         generate_selected_keyframe: "選択キーフレームのプレビューサンプリング",
         delete_all: 'すべて削除', removed_all: '一覧のすべてのプレビューと動画・latent・バージョン情報をごみ箱に移動しますか？Ctrl+Z では復元できません。',
         batch: '一括操作', unlink: '関連付け解除（ファイルを保持）', unlink_all: 'すべての関連付けを解除',
+        unlink_all_previews: 'すべてのプレビューサンプルの関連付けを解除',
+        confirm_unlink_all_previews: 'ロック中のトラックも含め、{clips} 個のディレクター Clip からプレビューサンプル {versions} 件の関連付けを解除しますか？ファイルはディスクに残ります。Ctrl+Z で元に戻せます。',
         associate: '既存プレビューを関連付け', no_match: 'この Clip のプレビューが見つかりません。', hd: '高解像度版を生成', segment: 'キーフレーム {interval} · {part}/{parts}', start: 'Clip 内開始 {time}',
         previous_clip: '前の Clip', next_clip: '次の Clip', previous_keyframe: '前のキーフレーム', next_keyframe: '次のキーフレーム', keyframe_position: 'キーフレーム {index}/{total}', disable_all: '全プレビューを無効にする', generated: '生成日時 {time}', unknown_time: '不明',
         playback_mode: "プレビュー版モード", playback_hint: "各 Clip の最新の有効なプレビューをタイムラインで再生", playback_exit: "プレビュー版モードを終了",
@@ -189,6 +195,10 @@ export class H3DraftVersions {
             const meta = this.editor._ensureClipMeta(clip);
             meta.h3Drafts = meta.h3Drafts.map(row => ids.has(row.id) ? {...row, enabled: false} : row);
         }
+        this.saveBatchChanges(targets);
+    }
+
+    saveBatchChanges(targets) {
         this.editor._saveToWidgets();
         if (targets.some(({clip}) => clip.id === this.editor._selClip?.id)) {
             this.editor._setVisualSettingsEnabled(true, this.editor._ensureClipMeta(this.editor._selClip));
@@ -204,13 +214,43 @@ export class H3DraftVersions {
         const rows = this.editor._ensureClipMeta(clip).h3Drafts || [];
         const removed = rows.filter(row => selected.has(row.id)).map(row => row.id);
         if (!removed.length) return;
-        this.change(meta => {
-            // Clip-local tombstones prevent history replay from restoring links.
-            // Do not touch global deletion state: copied Clips may share these files.
-            meta.h3DraftRemoved = [...new Set([...(meta.h3DraftRemoved || []), ...removed])];
-            meta.h3Drafts = meta.h3Drafts.filter(row => !selected.has(row.id));
-        }, clip.id);
+        this.change(meta => this.unlinkFromMeta(meta, new Set(removed)), clip.id);
         this.editor._scheduleProgramPreview();
+    }
+
+    unlinkFromMeta(meta, ids) {
+        // Keep exclusions local to the Clip so history replay skips unlinked samples
+        // and other Clips can still use the same files.
+        meta.h3DraftRemoved = [...new Set([...(meta.h3DraftRemoved || []), ...ids])];
+        meta.h3Drafts = meta.h3Drafts.filter(row => !ids.has(row.id));
+    }
+
+    clipsWithDrafts() {
+        return this.clips().map(clip => ({clip, meta: this.editor._meta.get(clip.id)}))
+            .filter(({meta}) => meta?.h3Drafts?.length);
+    }
+
+    async unlinkAll() {
+        let targets = this.clipsWithDrafts();
+        if (!targets.length) return;
+        const editor = this.editor;
+        const loadSeq = editor._loadSeq;
+        const openGen = editor._openGen;
+        const confirmed = await showCapConfirm(draftT('confirm_unlink_all_previews', {
+            clips: targets.length,
+            versions: targets.reduce((count, {meta}) => count + meta.h3Drafts.length, 0),
+        }), {title: draftT('unlink_all_previews'), confirmLabel: T('clear_links_btn'), cancelLabel: T('cancel_btn')});
+        if (!confirmed || editor._destroyed || editor._loadSeq !== loadSeq || editor._openGen !== openGen) return;
+
+        // Sampling can finish while the confirmation is open. Include newly linked
+        // versions in both the undo snapshot and the Clip's replay exclusions.
+        targets = this.clipsWithDrafts();
+        if (!targets.length) return;
+        editor._recordUndo();
+        for (const {meta} of targets) {
+            this.unlinkFromMeta(meta, new Set(meta.h3Drafts.map(row => row.id)));
+        }
+        this.saveBatchChanges(targets);
     }
 
     async deleteVersions(clip, rows) {

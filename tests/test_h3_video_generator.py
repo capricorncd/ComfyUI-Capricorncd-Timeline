@@ -86,6 +86,7 @@ class GeneratorTests(unittest.TestCase):
         self.interpolation_node = config_scope["CAP_H3InterpolationConfig"]()
         scope["generate_h3_prompts"] = Mock()
         self.scope = load_definitions("cap_h3_video_generator.py", scope)
+        scope["match_context_exposure"] = Mock(return_value=0)
         scope["_node_class"] = lambda name: object
         scope["latest_draft_for_clip"] = Mock(return_value=None)
 
@@ -1007,6 +1008,7 @@ class GeneratorTests(unittest.TestCase):
         self.run_node([row], second_sampling=True, upscaler_model="up.safetensors")
         self.assertEqual([(w, h) for w, h, _, _ in self.prepared], [(608, 352), (1376, 768)])
         self.assertTrue(all(r["previous_output_video"] == "previous.mp4" for _, _, r, _ in self.prepared))
+        self.scope["match_context_exposure"].assert_called_once_with("VAEDecode_output", "previous.mp4", 22, 24)
         self.assertFalse(any(n == "MiniMaxH3MotionContextLoadLatent" for n, _ in self.calls))
         self.assertTrue(self.saved)
 

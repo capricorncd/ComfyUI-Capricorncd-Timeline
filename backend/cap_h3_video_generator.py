@@ -27,6 +27,7 @@ from .cap_size_settings import CAP_SizeFromMegapixels
 from .cap_te_notify import EVENT_CLIP_RUNNING, notify_timeline
 from .cap_video_metadata import execution_graph
 from .h3_timing import timing_filename, timing_from_filename, plan_h3_clips
+from .h3_context_exposure import match_context_exposure
 from .h3_keyframe_runs import expand_keyframe_runs
 from .cap_h3_face_refine import FACE_NODES, validate_face_config
 from .cap_h3_prompt_generator import generate_h3_prompts
@@ -782,6 +783,7 @@ class CAP_H3VideoGenerator:
                                         face_refine_config, trim_frames, strict_keyframes, records,
                                         preview_id, preview_tiny_vae, fps, sampling)
         del audio_result
+        exposure_frames = match_context_exposure(images, previous_video, trim_frames, fps)
         if save_latent and face_refine_config:
             context_video, context_audio = _call("LTXVSeparateAVLatent", records, av_latent=result)
             del context_video
@@ -837,7 +839,7 @@ class CAP_H3VideoGenerator:
                                                              "face_refine": bool(face_refine_config), "face_refine_config": face_refine_config,
                                                              "first_pass_width": low_width, "first_pass_height": low_height,
                                                              "frame_interpolation": interpolation, "output_fps": output_fps,
-                                                             "h3_timing": output_timing}),
+                                                             "h3_timing": output_timing, "context_exposure_frames": exposure_frames}),
                                         save_sidecar=False, prompt=records, extra_pnginfo=extra_pnginfo, seed=seed, clip_id=cid)
         if low_path:
             low_path = _rename_context_latent(low_path, saved["result"][0], "_low" if second_sampling else "")

@@ -135,4 +135,6 @@ Deleting a version moves its video, latent and manifest to the Windows recycle b
 
 When disabled, Clip settings apply. Normal generation with chaining does not reuse old previews; explicit refinement retains its saved preview context. First/last-frame Motion Context restrictions still apply.
 
+When the preceding video is available, the generator lowers the exposure of overly bright redrawn context frames to match their source frames before interpolation. A held picture can carry the correction for up to four more frames. A shot change ends the correction. Video metadata records the number of adjusted frames in `context_exposure_frames`.
+
 This continues both picture and sound, without guaranteeing identical BGM. It is not audio-only continuation; use an independent audio track for unchanged music across cuts. Loudness normalization has been removed; generated volume is preserved. Old normalization settings never enable chaining.

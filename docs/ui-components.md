@@ -2,6 +2,12 @@
 
 Reference project preview offers a shared hover dropdown, “Merge into current project”, with “Insert at beginning” and “Append at end”. Merging preserves reference tracks, assigns new Clip/track/group IDs, remaps material references and supports undo. Insert shifts all existing Clips by the reference timeline length; append starts at the current timeline end. Materials are compared by file content before copying, so matching files reuse the current catalog entry. Missing files stop the merge with an inline error. Current project settings and prompt history are retained.
 
+## Clip settings
+
+`<cap-clip-settings>` from `components/ClipSettings.js` is shared by the sidebar and the Prompt Manager. The Settings tab opens first, with the video preview below the form. Child actions appear beside the seed field.
+
+`configure(meta, generation, disabled)` reads the type and model from the Clip. Audio, automatic prompts, latent saving, continuation and seed belong to the selected keyframe when editing one. The component emits `clip-setting-change` with `{field, value}`. A null seed requests a random value. The editor owns undo and saving.
+
 ## Prompt history actions
 
 Editable prompt fields also show two hover icon menus at the bottom left through `PromptTemplateActions.js`. Templates insert at the saved caret/selection with rich-prompt undo. Eight editable H3 examples cover multi-image, video reference, digital avatar, audio-driven performance, first/last frame, first frame, last frame and text-to-image prompts. The last menu item opens shared `cap-dialog` template management: add, edit, delete, five-star ratings, JSON import/export. Ratings sort descending and ties retain stored order. Templates are saved in browser local storage and shared across projects on the same origin. Import validates `schema_version: 1`, updates matching IDs and skips duplicate name/text pairs. Storage/format errors remain visible.

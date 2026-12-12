@@ -67,10 +67,12 @@ const clip = {id: 'c', track: {locked: false}}, meta = {seed: -1};
 const e = {
     _aiOptimizeClipId: 'c', _selClip: clip, _workflowPreview: {clipId: 'c', promptId: 'run', seed: 123, entry: {}},
     _findClipById: id => id === 'c' ? clip : null, _ensureClipMeta: () => meta,
-    modelPreviewSeedUseBtn: {}, modelPreviewSeedInput: {value: '-1'}, clipSeedInput: {value: '-1'},
+    modelPreviewSeedUseBtn: {}, _generationSettingsMeta: () => meta,
+    clipSettings: {configure(m, generation) { this.seed = generation.seed; }},
+    _syncAiPromptTargetControls() { this.promptSeed = meta.seed; },
     _recordUndo() { this.undo = {...meta}; }, _saveToWidgets() { this.saved = {...meta}; },
 };
-for (const name of ['_previewSeedForClip', '_syncPreviewSeedButton', '_usePreviewSeed']) e[name] = method(name);
+for (const name of ['_previewSeedForClip', '_syncPreviewSeedButton', '_usePreviewSeed', '_onClipSettingChange', '_normalizeClipSeed']) e[name] = method(name);
 e._syncPreviewSeedButton();
 assert.equal(e.modelPreviewSeedUseBtn.disabled, false);
 assert.equal(meta.seed, -1, 'showing preview does not overwrite the clip seed');
@@ -78,8 +80,8 @@ e._usePreviewSeed();
 assert.equal(meta.seed, 123);
 assert.equal(e.undo.seed, -1);
 assert.equal(e.saved.seed, 123);
-assert.equal(e.modelPreviewSeedInput.value, '123');
-assert.equal(e.clipSeedInput.value, '123');
+assert.equal(e.promptSeed, 123);
+assert.equal(e.clipSettings.seed, 123);
 clip.track.locked = true;
 e._workflowPreview.seed = 456;
 e._usePreviewSeed();

@@ -3,58 +3,57 @@
 <title>Current workflow preview UI</title>
 <link rel="stylesheet" href="../js/cap_timeline_editor.css">
 <link rel="stylesheet" href="../js/cap_ui.css">
-<script type="importmap">{"imports":{"/scripts/app.js":"data:text/javascript,export const app = {};"}}</script>
+<script type="importmap">
+{"imports":{"../../scripts/app.js":"data:text/javascript,export const app={extensionManager:{setting:{get:()=>%27zh%27}}}","../../scripts/api.js":"data:text/javascript,export const api={apiURL:path=>path}"}}
+</script>
 <style>body {background: #101619;} #result {position: fixed;bottom: 0;color: white;z-index:99999;}</style>
-<div id="fixture"></div><pre id="result">RUNNING</pre>
+<pre id="result">RUNNING</pre>
 <script type="module">
-import '../js/components/TabButton.js';
-import { iconHtml } from '../js/cap_icons.js';
-import { DICT } from '../js/i18n/timeline_editor.js';
-import { previewSeedValue } from '../js/editor/PreviewSeed.js';
-import { formatTimecode } from '../js/timecode.js';
-const T = key => DICT.zh[key] || key;
+import { CapTimelineEditorApp } from '../js/CapTimelineEditorApp.js';
 const assert = (value, message) => { if (!value) throw Error(message); };
+class Editor extends CapTimelineEditorApp {
+    _buildLauncher() {}
+    _bindExecutionWatch() {}
+    _loadAiOptimizeModels() {}
+    _loadAiAgentPrompt() {}
+    _refreshWorkflowQueue() {}
+    _saveToWidgets() { this.saves++; }
+    _recordUndo() { this.undos++; }
+}
 try {
-    const source = await (await fetch('../js/CapTimelineEditorApp.js')).text();
-    const start = source.indexOf('<div class="cat-te-modal-backdrop cat-te-ai-optimize-modal"');
-    const end = source.indexOf('<div class="cat-te-modal-backdrop cat-te-skill-picker-modal"', start);
-    document.querySelector('#fixture').innerHTML = new Function('T', 'iconHtml', 'return `' + source.slice(start, end) + '`')(T, iconHtml);
-    const modal = document.querySelector('.cat-te-ai-optimize-modal');
-    modal.hidden = false;
-    const method = name => {
-        const at = source.indexOf('    ' + name + '(');
-        return new Function('T', 'iconHtml', 'app', 'previewSeedValue', 'formatTimecode', 'return ({' + source.slice(at, source.indexOf('\n    }', at) + 6) + '}).' + name)(T, iconHtml, {}, previewSeedValue, formatTimecode);
-    };
-    const e = {
-        _aiOptimizeClipId: 'clip', _workflowQueueRemaining: 0, _pendingGeneratedJobs: [],
-        _findClipById: () => ({id:'clip'}), aiOptimizeModal: modal,
-        aiRunBtn: modal.querySelector('.cat-te-ai-run'), aiPreviewBtn: modal.querySelector('.cat-te-ai-preview-run'),
-        aiGenerateBtn: modal.querySelector('.cat-te-ai-generate'),
-        aiClipDurationEl: modal.querySelector('.cat-te-ai-clip-duration-value'),
-        _timeline: {fps:24},
-        workflowStopBtn: modal.querySelector('.cat-te-workflow-stop'),
-        aiRightTabs: modal.querySelectorAll('[data-right-tab]'), aiRightPanes: modal.querySelectorAll('[data-right-pane]'),
-        aiPreviewPanel: modal.querySelector('.cat-te-ai-preview'), aiPreviewStatus: modal.querySelector('.cat-te-ai-preview-status'),
-        aiPreviewVideo: modal.querySelector('.cat-te-ai-preview-video'), aiPreviewImage: modal.querySelector('.cat-te-ai-preview-image'),
-        aiPreviewEmpty: modal.querySelector('.cat-te-ai-preview-empty'), _stopModelPreviewAudio() {},
-        modelPreviewSeedUseBtn: modal.querySelector('.cat-te-model-preview-seed-use'),
-    };
-    for (const name of ['_workflowQueueBusy', '_syncWorkflowRunButton', '_setAiOptimizeRightTab', '_showWorkflowPreview', '_renderModelPreview', '_syncPreviewSeedButton', '_previewSeedForClip']) e[name] = method(name);
+    const e = new Editor({});
+    e._ensureOverlay();
+    e._overlay.dataset.catTheme = 'dark';
+    e._overlay.classList.add('open');
+    const modal = e.aiOptimizeModal;
+    const track = {type: 'image', clips: []};
+    const clip = {id: 'clip', track, startTime: 0};
+    track.clips.push(clip);
+    e._timeline = {fps:24, tracks:[track]};
+    e._workflowQueueRemaining = 0;
+    e.undos = e.saves = 0;
+    const meta = e._ensureClipMeta(clip);
+    meta.seed = -1;
+    await e._openAiOptimizeModal(clip);
+    const settings = modal.querySelector('[data-right-pane="settings"]');
+    const form = settings.querySelector('cap-clip-settings');
+    const seedInput = form.querySelector('.cat-te-clip-seed');
+    assert([...e.aiRightTabs].map(t => t.dataset.rightTab).join() === 'settings,ai,drafts,videos', 'tab order');
+    assert(!settings.hidden && e.aiRightTabs[0].getAttribute('aria-selected') === 'true', 'opens on settings');
+    assert(form.getBoundingClientRect().bottom <= e.aiPreviewPanel.getBoundingClientRect().top, 'preview below the form');
+    assert(settings.lastElementChild === e.aiPreviewPanel && !modal.querySelector('[data-right-tab="preview"]'), 'embedded preview only');
+    assert(!e.saves && !e.undos, 'opening is read-only');
     e._syncWorkflowRunButton();
     assert(e.aiClipDurationEl.textContent === '00:00.00', 'missing duration uses zero');
-    e._findClipById = () => ({id:'clip', duration:5.5});
+    clip.duration = 5.5;
     e._syncWorkflowRunButton();
     assert(e.aiClipDurationEl.textContent === '00:05.12', 'duration uses project frame timecode');
-    e._findClipById = () => ({id:'next', duration:65});
+    clip.duration = 65;
     e._syncWorkflowRunButton();
     assert(e.aiClipDurationEl.textContent === '01:05.00', 'switching clip updates duration');
     const durationBounds = e.aiClipDurationEl.parentElement.getBoundingClientRect();
     const runBounds = e.aiRunBtn.getBoundingClientRect();
     assert(durationBounds.right < runBounds.left, 'duration stays left of footer actions');
-    e._syncAiPromptContextControls = () => {};
-    e._syncAiPromptTargetControls = () => {};
-    e._syncAiOptimizeNavButtons = () => {};
-    e._setAiOptimizeBusy = method('_setAiOptimizeBusy');
     e._setAiOptimizeBusy(false);
     assert(e.aiGenerateBtn.getAttribute('variant') === 'neutral', 'opening the modal keeps prompt generation secondary');
     e._setAiOptimizeBusy(true);
@@ -70,12 +69,12 @@ try {
     assert(e.aiRunBtn.textContent.includes('加入运行队列'), 'busy label');
     e._workflowQueueRemaining = 0;
     e._workflowPreview = {clipId: 'clip', promptId: 'own', active: true, status: '采样 1 / 4', entry: null};
-    e._setAiOptimizeRightTab('preview'); e._syncWorkflowRunButton();
-    assert(e.aiGenerateBtn.hidden && getComputedStyle(e.aiGenerateBtn).display === 'none', 'prompt generation is hidden on Video Preview');
-    e._setAiOptimizeRightTab('ai');
+    e._syncWorkflowRunButton();
+    assert(e.aiGenerateBtn.hidden && getComputedStyle(e.aiGenerateBtn).display === 'none', 'prompt generation is hidden on Settings');
+    e.aiRightTabs[1].click();
     assert(!e.aiGenerateBtn.hidden && getComputedStyle(e.aiGenerateBtn).display !== 'none', 'prompt generation returns on AI tab');
-    e._setAiOptimizeRightTab('preview');
-    assert(!modal.querySelector('[data-right-pane="preview"]').hidden, 'preview tab visible');
+    e.aiRightTabs[0].click();
+    assert(!settings.hidden && e.aiPreviewStatus.textContent === e._workflowPreview.status, 'current preview restored');
     assert(!e.workflowStopBtn.hidden && !e.workflowStopBtn.disabled, 'scoped stop is available');
     const stopBounds = e.workflowStopBtn.getBoundingClientRect();
     assert(e.workflowStopBtn.textContent.trim() === '终止任务', 'stop label is concise');
@@ -84,9 +83,9 @@ try {
     assert(Math.abs(stopBounds.right - idleRunRight) < 1, 'stop occupies the pre-run rightmost position');
     assert(e.aiRunBtn.getBoundingClientRect().right < stopBounds.left, 'queue action stays to the left of stop');
     assert(e.workflowStopBtn.getAttribute('variant') === 'danger', 'stop uses shared delete-button styling');
-    assert(getComputedStyle(e.workflowStopBtn.shadowRoot.querySelector('button')).color === 'rgb(255, 128, 128)', 'enabled stop text is red');
+    assert(getComputedStyle(e.workflowStopBtn.shadowRoot.querySelector('button')).color === 'rgb(255, 135, 149)', 'stop uses the dark theme danger color');
     assert(e.aiPreviewBtn.disabled, 'separate preview cannot overlap monitored run');
-    const details = modal.querySelector('details');
+    const details = settings.querySelector('details');
     assert(!details.open && e.aiPreviewBtn.closest('details') === details, 'separate workflow collapsed and opt-in');
     const heading = details.querySelector('summary');
     const chevron = heading.querySelector('.cat-te-disclosure-chevron');
@@ -97,20 +96,12 @@ try {
     assert(details.open && getComputedStyle(chevron).transform !== 'none', 'header expands settings and rotates chevron');
     heading.click();
     assert(!details.open && getComputedStyle(chevron).transform === 'none', 'header collapses settings');
-    const tip = modal.querySelector('[aria-label*="preview_frames"]');
+    const tip = e.aiPreviewPanel.querySelector('.cat-te-info-tip');
     assert(tip && tip.querySelector('svg'), 'shared info icon exists');
     tip.focus();
     await new Promise(resolve => requestAnimationFrame(resolve));
     assert(getComputedStyle(tip.querySelector('.cat-te-info-tip-pop')).display !== 'none', 'Tip shows on keyboard focus');
     assert(!modal.querySelector('.cat-te-ai-optimize-actions .cat-te-ai-preview-run'), 'only current-workflow run in primary footer');
-    const clip = {id: 'clip'}, meta = {seed: -1};
-    e._findClipById = () => clip;
-    e._ensureClipMeta = () => meta;
-    e._recordUndo = () => {};
-    e._saveToWidgets = () => {};
-    e.modelPreviewSeedInput = modal.querySelector('.cat-te-model-preview-seed');
-    e._usePreviewSeed = method('_usePreviewSeed');
-    e.modelPreviewSeedUseBtn.addEventListener('click', () => e._usePreviewSeed());
     e._syncPreviewSeedButton();
     assert(e.modelPreviewSeedUseBtn.disabled, 'cannot copy before any preview arrives');
     e._workflowPreview.seed = 1234567890123456;
@@ -118,13 +109,61 @@ try {
     e._syncPreviewSeedButton();
     assert(!e.modelPreviewSeedUseBtn.disabled && meta.seed === -1, 'preview does not write seed automatically');
     e.modelPreviewSeedUseBtn.click();
-    assert(meta.seed === 1234567890123456 && e.modelPreviewSeedInput.value === '1234567890123456', 'shared button applies actual preview seed');
+    assert(meta.seed === 1234567890123456 && seedInput.value === '1234567890123456', 'shared button applies actual preview seed');
     assert(e.modelPreviewSeedUseBtn.title.includes('1234567890123456'), 'actual seed is inspectable in the tooltip');
     const bounds = e.modelPreviewSeedUseBtn.getBoundingClientRect();
     const pane = e.modelPreviewSeedUseBtn.closest('[data-right-pane]').getBoundingClientRect();
     assert(bounds.left >= pane.left && bounds.right <= pane.right + 1, 'seed action fits within preview pane');
+
+    const edit = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('change', {bubbles: true}));
+    };
+    const field = name => form.querySelector('[name="' + name + '"]');
+    const role = field('clipRole');
+    const visible = name => field(name).getClientRects().length > 0;
+    assert(!visible('agentCustom') && !visible('clipRoleCustom'), 'built-in choices hide both custom rows');
+    const checks = [...form.querySelectorAll('.cat-te-clip-setting-check')];
+    assert(checks.length === 4 && new Set(checks.map(el => el.offsetTop)).size === 2
+        && new Set(checks.map(el => el.offsetLeft)).size === 2, 'checkboxes occupy two rows and two columns');
+    edit(role, 'other');
+    assert(visible('clipRoleCustom') && !field('clipRoleCustom').disabled && !visible('agentCustom'), 'custom type only');
+    edit(role, 'digital_human');
+    assert(e.aiTargetRoleSelect.value === role.value && field('useAudioTrackAudio').checked, 'digital human enables audio and syncs AI');
+    edit(field('agent'), 'other');
+    assert(visible('agentCustom') && !field('agentCustom').disabled && !visible('clipRoleCustom'), 'custom model only');
+    edit(field('agentCustom'), ' custom model ');
+    assert(meta.agentCustom === 'custom model' && e.aiTargetAgentSelect.value === 'other', 'custom model stored');
+    edit(e.aiTargetAgentSelect, 'MiniMaxH3');
+    assert(field('agent').value === 'MiniMaxH3' && !meta.agentCustom && !visible('agentCustom'), 'AI model syncs back');
+    e._selClip = clip;
+    field('saveLatent').click();
+    assert(meta.saveLatent && e.clipSettings.querySelector('[name="saveLatent"]').checked, 'sidebar mirrors the prompt');
+    const first = {time: 0}, second = {time: 2, generation: {seed: 27}};
+    const target = {clip, start: 0, duration: 65, rate: 1};
+    e._directorKeyframes.points = () => [first, second];
+    e._directorKeyframes.select = () => {};
+    e._closeAiOptimizeModal();
+    await e._openAiOptimizeModal(clip, {target, point: first});
+    assert(seedInput.value === '-1' && !first.generation, 'browsing a keyframe does not create overrides');
+    assert(e.modelPreviewSeedUseBtn.disabled, 'a Clip preview is not a keyframe preview');
+    e._workflowPreview.keyframeTime = first.time;
+    assert(e._showWorkflowPreview() && !e.modelPreviewSeedUseBtn.disabled, 'preview matches the first keyframe');
+    field('referencePrevious').click();
+    edit(seedInput, '12');
+    assert(first.generation.h3MotionContextLength === 22 && first.generation.seed === 12, 'edits target the captured keyframe');
+    assert(!meta.referencePrevious && meta.seed === 1234567890123456, 'Clip settings remain independent');
+    await e._stepAiOptimizeClip(1);
+    assert(seedInput.value === '27' && !field('referencePrevious').checked, 'next keyframe refreshes the controls');
+    assert(!e._showWorkflowPreview() && e.modelPreviewSeedUseBtn.disabled, 'previous keyframe preview cannot overwrite the next seed');
+    e.aiRightTabs[1].click();
+    e._closeAiOptimizeModal();
+    track.locked = true;
+    await e._openAiOptimizeModal(clip);
+    assert(!settings.hidden && seedInput.disabled && role.disabled, 'reopening defaults to Settings and respects locks');
+    assert(e.undos === e.saves && e.saves === 9, 'one undo and save per change');
     window.previewUI = e;
-    document.querySelector('#result').textContent = 'PASS: current-workflow labels, shared buttons, preview tab, scoped stop, optional standalone mode and accessible Tip';
+    document.querySelector('#result').textContent = 'PASS: Clip settings, embedded preview, shared buttons, scoped stop and standalone mode';
 } catch (error) {
     document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
     throw error;

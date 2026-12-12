@@ -4,7 +4,7 @@ import { previewSeedValue, workflowPreviewSeed } from '../js/editor/PreviewSeed.
 
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
 assert.match(source, /<cap-button variant="primary" class="cat-te-ai-run">/);
-assert.match(source, /<cap-button class="cat-te-ai-generate">/);
+assert.match(source, /<cap-button class="cat-te-ai-generate" hidden>/);
 const normalizeStart = source.indexOf('function normalizeOutputVideoPath(');
 const normalizeOutputVideoPath = new Function('OUTPUT_VIDEO_EXT',
     `return ${source.slice(normalizeStart, source.indexOf('\n}', normalizeStart) + 2)}`)(/\.(mp4|webm|mov|mkv|avi|m4v)$/i);
@@ -63,7 +63,7 @@ await e._refreshWorkflowQueue();
 assert.match(e.aiRunBtn.innerHTML, /workflow_run_preview/);
 await e._runPromptManagerWorkflow();
 assert(e.saved && e.queued.session === e._workflowPreview);
-assert.equal(e._aiOptimizeRightTab, 'preview');
+assert.equal(e._aiOptimizeRightTab, 'settings');
 assert.equal(e.aiOptimizeModal.hidden, false, 'run must not close Prompt Manager');
 
 const busy = editor();
@@ -126,7 +126,7 @@ assert.equal(requests.length, count, 'late frames cannot replace final video');
 
 const h3 = editor();
 h3._runningClipId = 'selected'; h3._runningPromptId = 'h3-run';
-h3._aiOptimizeRightTab = 'preview';
+h3._aiOptimizeRightTab = 'settings';
 h3._workflowPreview = {clipId: 'selected', active: true, promptId: 'h3-run',
     nodeIds: new Set(['638:769']), imageId: 'h3-preview', sequence: 0,
     output: {'638:769': {class_type: 'CAP_H3VideoGenerator'}}};
@@ -239,7 +239,7 @@ const media = {
     getAttribute() { return this.src || null; }, hasAttribute() { return !!this.src; },
     removeAttribute() { this.src = ''; }, pause() {}, load() {}, play() { return Promise.resolve(); },
 };
-const previewRenderer = {aiPreviewPanel: {}, aiPreviewStatus: {}, aiPreviewVideo: media};
+const previewRenderer = {_aiOptimizeRightTab: 'settings', aiPreviewPanel: {}, aiPreviewStatus: {}, aiPreviewVideo: media};
 previewRenderer._syncPreviewSeedButton = () => {};
 const render = method('_renderModelPreview');
 render.call(previewRenderer, {url: '/step1', mime: 'video/mp4'}, 'first');
@@ -262,7 +262,7 @@ pipeline._workflowPreview = {active: true, promptId: 'own', clipId: 'selected',
     nodeIds: new Set(['6:1']), imageId: crypto.randomUUID(), sequence: 0, entry: null};
 pipeline._runningPromptId = 'own';
 pipeline._runningClipId = 'selected';
-pipeline._aiOptimizeRightTab = 'preview';
+pipeline._aiOptimizeRightTab = 'settings';
 pipeline._onPromptExecuted({detail: {prompt_id: 'own', node: '638:679', output: {
     text: ['CapTimelineEditor/project/planned_selected.mp4'],
 }}});
@@ -313,7 +313,7 @@ sampling._runH3Stage = async (clip, action, keyframe, session) => {
     return true;
 };
 await sampling._runPromptManagerWorkflow('draft');
-assert.equal(sampling._aiOptimizeRightTab, 'preview');
+assert.equal(sampling._aiOptimizeRightTab, 'settings');
 assert(sampling._workflowPreview);
 console.log('PASS: keyframe draft sampling creates and passes the same visible workflow preview session');
 sampling._workflowPreview.promptId = 'sampling';

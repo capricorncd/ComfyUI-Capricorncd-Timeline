@@ -53,8 +53,9 @@ try {
     manager._h3DraftVersions = new H3DraftVersions(manager, fixture);
     manager._promptDrafts = new H3DraftVersions(manager, fixture.querySelector('[data-right-pane="drafts"]'), true);
     manager._aiOptimizeClipId = clip.id;
-    const [ai, preview, drafts, videos] = manager.aiRightTabs;
-    assert([ai, preview, drafts, videos].map(b => b.dataset.rightTab).join() === 'ai,preview,drafts,videos', 'tab order');
+    const [settings, ai, drafts, videos] = manager.aiRightTabs;
+    assert(manager.aiRightTabs.map(b => b.dataset.rightTab).join() === 'settings,ai,drafts,videos', 'tab order');
+    assert(settings.classList.contains('is-active'), 'settings is initially active');
     const select = tab => manager._setAiOptimizeRightTab(tab.dataset.rightTab);
     const count = (tab, text) => assert(tab.textContent.endsWith('('+text+')'), tab.textContent + ' expected ' + text);
     select(drafts);

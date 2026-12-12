@@ -19,6 +19,7 @@ import { selectedClipProject } from './editor/SelectedClipProject.js';
  */
 
 import "./components/TabButton.js";
+import { CLIP_AGENTS, CLIP_ROLES } from "./components/ClipSettings.js";
 import {adjustT} from "./components/ClipAdjustments.js";
 import {normalizeClipAdjustments} from "./editor/ClipAdjustments.js";
 import { referenceTimeline, referenceTimelineControls, sliceReferenceTimeline } from './editor/ReferenceTimeline.js';
@@ -170,24 +171,6 @@ const MEDIA_LIBRARY_TABS = [
     { id: "image", get label() { return T("media_kind_image"); } },
     { id: "video", get label() { return T("media_kind_video"); } },
     { id: "audio", get label() { return T("media_kind_audio"); } },
-];
-const CLIP_ROLES = [
-    { id: "multi_ref", get label() { return T("clip_role_multi_ref"); } },
-    { id: "grid_storyboard", get label() { return T("clip_role_grid_storyboard"); } },
-    { id: "multi_keyframe", get label() { return T("clip_role_multi_keyframe"); } },
-    { id: "first_last", get label() { return T("clip_role_first_last"); } },
-    { id: "digital_human", get label() { return T("clip_role_digital_human"); } },
-    { id: "t2v", get label() { return T("clip_role_t2v"); } },
-    { id: "video_ref", get label() { return T("clip_role_video_ref"); } },
-    { id: "video_edit", get label() { return T("clip_role_video_edit"); } },
-    { id: "other", get label() { return T("clip_role_other"); } },
-];
-const CLIP_AGENTS = [
-    { id: "MiniMaxH3", label: "MiniMaxH3" },
-    { id: "LTX", label: "LTX" },
-    { id: "Bernini", label: "Bernini" },
-    { id: "Wan", label: "Wan" },
-    { id: "other", get label() { return T("clip_role_other"); } },
 ];
 const DEFAULT_AI_PROMPT_CONTEXT = {
     clip_prompt: true,
@@ -4067,10 +4050,7 @@ export class CapTimelineEditorApp {
     }
 
     _ensureOverlay() {
-        if (this._overlay) {
-            this._syncClipSettingRefs();
-            return;
-        }
+        if (this._overlay) return;
         const el = document.createElement("div");
         el.className = "cat-te-overlay";
         el.tabIndex = -1;
@@ -4261,59 +4241,7 @@ export class CapTimelineEditorApp {
               <div class="cat-te-visual-clip-body">
               <div class="cat-te-clip-settings">
                 <cap-shot-control class="cat-te-director-keyframe" hidden><cap-button class="cat-te-keyframe-drafts-open">${draftT("title")}</cap-button></cap-shot-control>
-                <label class="cat-te-clip-setting-row">
-                  <span>${T("type_label")}</span>
-                  <select class="cat-te-clip-role" disabled>
-                    <option value="multi_ref">${T("clip_role_multi_ref")}</option>
-                    <option value="grid_storyboard">${T("clip_role_grid_storyboard")}</option>
-                    <option value="multi_keyframe">${T("clip_role_multi_keyframe")}</option>
-                    <option value="first_last">${T("clip_role_first_last")}</option>
-                    <option value="digital_human">${T("clip_role_digital_human")}</option>
-                    <option value="t2v">${T("clip_role_t2v")}</option>
-                    <option value="video_ref">${T("clip_role_video_ref")}</option>
-                    <option value="video_edit">${T("clip_role_video_edit")}</option>
-                    <option value="other">${T("clip_role_other")}</option>
-                  </select>
-                </label>
-                <label class="cat-te-clip-setting-row cat-te-clip-role-custom-row" hidden>
-                  <span>${T("custom_type_label")}</span>
-                  <input class="cat-te-clip-role-custom" type="text" placeholder="${T("enter_type_placeholder")}" disabled />
-                </label>
-                <label class="cat-te-clip-setting-row">
-                  <span>${T("video_model_label")}</span>
-                  <select class="cat-te-clip-agent" disabled>
-                    <option value="MiniMaxH3">MiniMaxH3</option>
-                    <option value="LTX">LTX</option>
-                    <option value="Bernini">Bernini</option>
-                    <option value="Wan">Wan</option>
-                    <option value="other">${T("clip_role_other")}</option>
-                  </select>
-                </label>
-                <label class="cat-te-clip-setting-row cat-te-clip-agent-custom-row" hidden>
-                  <span>${T("custom_video_model_label")}</span>
-                  <input class="cat-te-clip-agent-custom" type="text" placeholder="${T("enter_model_name_placeholder")}" disabled />
-                </label>
-                <label class="cat-te-clip-setting-check">
-                  <input class="cat-te-use-audio-track" type="checkbox" disabled />
-                  <span>${T("use_audio_track_audio_label")}</span>
-                </label>
-                <label class="cat-te-clip-setting-check" title="${T("auto_prompt_title")}">
-                  <input class="cat-te-auto-prompt" type="checkbox" disabled />
-                  <span>${T("auto_prompt_label")}</span>
-                </label>
-                <label class="cat-te-clip-setting-check" title="${T("save_latent_title")}">
-                  <input class="cat-te-save-latent" type="checkbox" disabled />
-                  <span>${T("save_latent_label")}</span>
-                </label>
-                <label class="cat-te-clip-setting-check" title="${T("reference_previous_title")}">
-                  <input class="cat-te-reference-previous" type="checkbox" disabled />
-                  <span>${T("reference_previous_label")}</span>
-                </label>
-                <div class="cat-te-clip-setting-row cat-te-seed-row" title="${T("clip_seed_title")}">
-                  <span>${T("clip_seed_label")}</span>
-                  <input class="cat-te-clip-seed" type="number" min="-1" max="9007199254740991" step="1" value="-1" disabled />
-                  <cap-button shape="square" size="small" class="cat-te-clip-seed-random" title="${T("randomize_seed_title")}" disabled>${iconHtml("refresh", 12)}</cap-button>
-                </div>
+                <cap-clip-settings></cap-clip-settings>
               </div>
               <div class="cat-te-prompt-wrap">
                 <div class="cat-te-prompt-label-row">
@@ -4907,12 +4835,12 @@ export class CapTimelineEditorApp {
                 </div>
                 <div class="cat-te-ai-optimize-right">
                   <div class="cat-te-ai-optimize-tabs cat-te-ai-right-tabs" role="tablist">
-                    <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab is-active" data-right-tab="ai">${T("ai_optimize_tab")}</cap-tab-button>
-                    <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="preview">${T("video_preview_tab")}</cap-tab-button>
+                    <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab is-active" data-right-tab="settings">${T("settings_title")}</cap-tab-button>
+                    <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="ai">${T("ai_optimize_tab")}</cap-tab-button>
                     <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="drafts">${T("preview_sampling_btn")} (0/0)</cap-tab-button>
                     <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="videos">${T("gen_video_label")} (0/0)</cap-tab-button>
                   </div>
-                  <div class="cat-te-ai-right-pane cat-te-ai-right-ai" data-right-pane="ai">
+                  <div class="cat-te-ai-right-pane cat-te-ai-right-ai" data-right-pane="ai" hidden>
                   <div class="cat-te-prompt-includes" aria-label="${T("prompt_includes_label")}">
                     <div class="cat-te-prompt-includes-label">${T("prompt_includes_label")}</div>
                     <div class="cat-te-prompt-includes-chips" role="group">
@@ -5013,15 +4941,10 @@ export class CapTimelineEditorApp {
                   <cap-prompt-skills class="cat-te-ai-skills"></cap-prompt-skills>
                   <div class="cat-te-ai-skill-head"><span>RefMod</span><cap-button class="cat-te-refmod-pick-btn">${refModT('title')}</cap-button></div>
                   </div>
-                  <div class="cat-te-ai-right-pane cat-te-ai-right-preview" data-right-pane="preview" hidden>
-                  <label><cap-form-row>
-                    <span>${T("clip_seed_label")}</span>
-                    <span class="cat-te-model-preview-seed-controls">
-                      <cap-input size="small"><input class="cat-te-model-preview-seed" type="number" min="-1" step="1" value="-1" /></cap-input>
-                      <cap-button shape="square" class="cat-te-model-preview-seed-random" title="${T("randomize_seed_title")}" aria-label="${T("randomize_seed_title")}">${iconHtml("refresh", 12)}</cap-button>
-                      <cap-button class="cat-te-model-preview-seed-use" disabled title="${T("preview_seed_hint")}">${T("preview_seed_use")}</cap-button>
-                    </span>
-                  </cap-form-row></label>
+                  <div class="cat-te-ai-right-pane cat-te-ai-right-settings" data-right-pane="settings">
+                  <cap-clip-settings>
+                    <cap-button class="cat-te-model-preview-seed-use" size="small" disabled title="${T("preview_seed_hint")}">${T("preview_seed_use")}</cap-button>
+                  </cap-clip-settings>
                   <details class="cat-te-disclosure cat-te-model-preview-settings">
                     <summary><span>${T("standalone_preview_title")}</span><span class="cat-te-disclosure-chevron" aria-hidden="true">${iconHtml("chevronRight", 16)}</span></summary>
                     <div class="cat-te-agent-heading">
@@ -5078,7 +5001,7 @@ export class CapTimelineEditorApp {
               <footer class="cat-te-modal-footer cat-te-ai-optimize-actions">
                 <cap-button variant="ghost" size="small" class="cat-te-ai-clip-duration" title="${T("copy_clip_id")}"><span class="cat-te-ai-clip-id-label"></span> <span class="cat-te-ai-clip-duration-value">00:00.00</span></cap-button>
                 <cap-button class="cat-te-ai-draft">${iconHtml("listCollapse", 12)}<span>${T("preview_sampling_btn")}</span></cap-button>
-                <cap-button class="cat-te-ai-generate">${iconHtml("sparkles", 12)}<span>${T("generate_clip_prompt_btn")}</span></cap-button>
+                <cap-button class="cat-te-ai-generate" hidden>${iconHtml("sparkles", 12)}<span>${T("generate_clip_prompt_btn")}</span></cap-button>
                 <cap-button variant="primary" class="cat-te-ai-run">${iconHtml("play", 12)}<span>${T("workflow_run_queue")}</span></cap-button>
                 <cap-button variant="danger" class="cat-te-workflow-stop" hidden>${iconHtml("stop", 12)}<span>${T("workflow_stop")}</span></cap-button>
               </footer>
@@ -5390,18 +5313,8 @@ export class CapTimelineEditorApp {
         }
         this.promptIncludesHost = el.querySelector(".cat-te-prompt-includes");
         this.promptIncludeChips = el.querySelectorAll(".cat-te-prompt-include-chip");
-        this.useAudioTrackAudioCb = el.querySelector(".cat-te-use-audio-track");
-        this.referencePreviousCb = el.querySelector(".cat-te-reference-previous");
-        this.saveLatentCb = el.querySelector(".cat-te-save-latent");
-        this.autoPromptCb = el.querySelector(".cat-te-auto-prompt");
-        this.clipSeedInput = el.querySelector(".cat-te-clip-seed");
-        this.clipSeedRandomBtn = el.querySelector(".cat-te-clip-seed-random");
-        this.clipRoleSelect = el.querySelector(".cat-te-clip-role");
-        this.clipRoleCustomInput = el.querySelector(".cat-te-clip-role-custom");
-        this.clipRoleCustomRow = el.querySelector(".cat-te-clip-role-custom-row");
-        this.clipAgentSelect = el.querySelector(".cat-te-clip-agent");
-        this.clipAgentCustomInput = el.querySelector(".cat-te-clip-agent-custom");
-        this.clipAgentCustomRow = el.querySelector(".cat-te-clip-agent-custom-row");
+        this.clipSettings = el.querySelector(".cat-te-clip-settings cap-clip-settings");
+        this.promptClipSettings = el.querySelector(".cat-te-ai-right-settings cap-clip-settings");
         this.subTextInput = el.querySelector(".cat-te-sub-text");
         this.subFontSelect = el.querySelector(".cat-te-sub-font");
         this.subSizeInput = el.querySelector(".cat-te-sub-size");
@@ -5667,7 +5580,6 @@ export class CapTimelineEditorApp {
             localStorage.setItem(REFMOD_PREVIEW_RATE_KEY, this.refModPreviewRateInput.value);
         });
         this.useClipVideoFilenameCb = el.querySelector(".cat-te-use-clip-video-filename");
-        this.modelPreviewSeedInput = el.querySelector(".cat-te-model-preview-seed");
         this.modelPreviewSeedUseBtn = el.querySelector(".cat-te-model-preview-seed-use");
         this.modelPreviewMegapixelsInput = el.querySelector(".cat-te-model-preview-megapixels");
         this.modelPreviewFileInput = el.querySelector(".cat-te-model-preview-file");
@@ -5835,23 +5747,7 @@ export class CapTimelineEditorApp {
         el.querySelector(".cat-te-model-preview-import")?.addEventListener("click", () => this.modelPreviewFileInput?.click());
         el.querySelector(".cat-te-model-preview-clear")?.addEventListener("click", () => this._clearModelPreviewWorkflow());
         this.modelPreviewFileInput?.addEventListener("change", (e) => void this._importModelPreviewWorkflow(e));
-        el.querySelector(".cat-te-model-preview-seed-random")?.addEventListener("click", (e) => {
-            e.preventDefault();
-            if (!this._findClipById(this._aiOptimizeClipId)) return;
-            this.modelPreviewSeedInput.value = String(this._randomClipSeed());
-            this.modelPreviewSeedInput.dispatchEvent(new Event("change", { bubbles: true }));
-        });
         this.modelPreviewSeedUseBtn?.addEventListener("click", () => this._usePreviewSeed());
-        this.modelPreviewSeedInput?.addEventListener("change", () => {
-            const clip = this._findClipById(this._aiOptimizeClipId);
-            if (!clip) return;
-            this._recordUndo();
-            const meta = this._ensureClipMeta(clip);
-            meta.seed = this._normalizeClipSeed(this.modelPreviewSeedInput.value);
-            this.modelPreviewSeedInput.value = String(meta.seed);
-            if (this._selClip?.id === clip.id && this.clipSeedInput) this.clipSeedInput.value = String(meta.seed);
-            this._saveToWidgets();
-        });
         this.modelPreviewMegapixelsInput?.addEventListener("change", () => {
             const value = this._previewMegapixels(this.modelPreviewMegapixelsInput.value);
             this.modelPreviewMegapixelsInput.value = String(value);
@@ -5942,24 +5838,8 @@ export class CapTimelineEditorApp {
                 this._onPromptIncludeToggle(chip.dataset.include);
             });
         });
-        if (this.referencePreviousCb && !this.referencePreviousCb._catTeBound) {
-            this.referencePreviousCb._catTeBound = true;
-            this.referencePreviousCb?.addEventListener("change", () => this._onReferencePreviousChange());
-            this.saveLatentCb?.addEventListener("change", () => this._onSaveLatentChange());
-            this.autoPromptCb?.addEventListener("change", () => this._onAutoPromptChange());
-            this.clipSeedInput?.addEventListener("change", () => this._onClipSeedChange());
-            this.clipSeedRandomBtn?.addEventListener("click", () => this._randomizeClipSeed());
-        }
-        this.useAudioTrackAudioCb?.addEventListener("change", () => {
-            if (!this._selClip || this.useAudioTrackAudioCb.disabled) return;
-            this._recordUndo();
-            this._generationSettingsMeta(true).useAudioTrackAudio = this.useAudioTrackAudioCb.checked;
-            this._saveToWidgets();
-        });
-        this.clipRoleSelect?.addEventListener("change", () => this._onClipRoleChange());
-        this.clipRoleCustomInput?.addEventListener("change", () => this._onClipRoleCustomChange());
-        this.clipAgentSelect?.addEventListener("change", () => this._onClipAgentChange());
-        this.clipAgentCustomInput?.addEventListener("change", () => this._onClipAgentCustomChange());
+        this.clipSettings.addEventListener("clip-setting-change", e => this._onClipSettingChange(e.detail));
+        this.promptClipSettings.addEventListener("clip-setting-change", e => this._onClipSettingChange(e.detail, true));
         this.clipVolumeInput?.addEventListener("pointerdown", () => this._armClipVolumeUndo());
         this.clipSpeedInput?.addEventListener("change", () => this._onClipSpeedChange());
         this.mediaFlipInput.addEventListener("change", () => {
@@ -6181,7 +6061,8 @@ export class CapTimelineEditorApp {
             else void this._runAiOptimize();
         });
         this.aiPreviewBtn?.addEventListener("click", () => {
-            this._setAiOptimizeRightTab("preview");
+            this._setAiOptimizeRightTab("settings");
+            this.aiPreviewPanel.scrollIntoView({block: "nearest"});
             if (this._modelPreviewPromptId) void this._stopModelPreview();
             else void this._startModelPreview();
         });
@@ -6199,8 +6080,8 @@ export class CapTimelineEditorApp {
             const lang = this._aiOutputLanguage();
             localStorage.setItem(STORAGE_AI_PROMPT_LANG, lang);
         });
-        this.aiTargetAgentSelect?.addEventListener("change", () => void this._onAiPromptTargetChange());
-        this.aiTargetRoleSelect?.addEventListener("change", () => void this._onAiPromptTargetChange());
+        this.aiTargetAgentSelect?.addEventListener("change", e => this._onClipSettingChange({field: "agent", value: e.target.value}, true));
+        this.aiTargetRoleSelect?.addEventListener("change", e => this._onClipSettingChange({field: "clipRole", value: e.target.value}, true));
         this.aiContextInputs?.forEach((input) => {
             input.addEventListener("change", () => {
                 this._saveAiPromptContext();
@@ -8707,9 +8588,11 @@ export class CapTimelineEditorApp {
             if (!this._workflowQueueBusy()) {
                 this._clearWorkflowPreview();
                 session = {clipId: String(clip.id), active: true, promptId: null, nodeIds: new Set(),
+                    keyframeTime: this._aiOptimizeKeyframe?.point.time,
                     imageId: crypto.randomUUID(), sequence: 0, entry: null, status: T("model_preview_queueing")};
                 this._workflowPreview = session;
-                this._setAiOptimizeRightTab("preview");
+                this._setAiOptimizeRightTab("settings");
+                this.aiPreviewPanel?.scrollIntoView({block: "nearest"});
                 this._showWorkflowPreview();
             }
             const queued = action === "draft"
@@ -8768,7 +8651,7 @@ export class CapTimelineEditorApp {
     _showWorkflowPreview() {
         const session = this._workflowPreview;
         if (!session || session.clipId !== String(this._aiOptimizeClipId) || this.aiOptimizeModal?.hidden) return false;
-        if (this._aiOptimizeRightTab !== "preview") return false;
+        if (this._aiOptimizeRightTab !== "settings" || session.keyframeTime !== this._aiOptimizeKeyframe?.point.time) return false;
         this._renderModelPreview(session.entry, session.status);
         return true;
     }
@@ -8868,11 +8751,12 @@ export class CapTimelineEditorApp {
         if (!clip || clip.track?.locked) return null;
         const session = this._workflowPreview;
         if (session) {
-            return session.clipId === String(clip.id) && session.promptId && session.entry
+            return session.clipId === String(clip.id) && session.keyframeTime === this._aiOptimizeKeyframe?.point.time
+                && session.promptId && session.entry
                 ? previewSeedValue(session.seed) : null;
         }
         const entry = this._modelPreviewEntry;
-        if (entry?.clipId !== String(clip.id)) return null;
+        if (this._aiOptimizeKeyframe || entry?.clipId !== String(clip.id)) return null;
         return previewSeedValue(entry.seed ?? this._standalonePreviewSeed);
     }
 
@@ -8880,24 +8764,18 @@ export class CapTimelineEditorApp {
         const button = this.modelPreviewSeedUseBtn;
         if (!button) return;
         const seed = this._previewSeedForClip();
-        button.disabled = seed === null;
+        button.disabled = seed === null || !!this._aiOptimizeBusy;
         button.title = T("preview_seed_hint") + (seed === null ? "" : `\nSeed: ${seed}`);
     }
 
     _usePreviewSeed() {
         const seed = this._previewSeedForClip();
-        if (seed === null) return;
-        const clip = this._findClipById(this._aiOptimizeClipId);
-        this._recordUndo();
-        this._ensureClipMeta(clip).seed = seed;
-        this.modelPreviewSeedInput.value = String(seed);
-        if (this._selClip?.id === clip.id && this.clipSeedInput) this.clipSeedInput.value = String(seed);
-        this._saveToWidgets();
+        if (seed !== null) this._onClipSettingChange({field: "seed", value: seed}, true);
     }
 
     _renderModelPreview(entry = this._modelPreviewEntry, status = "") {
         this._syncPreviewSeedButton();
-        if (!this.aiPreviewPanel || this._aiOptimizeRightTab === "drafts" || this._aiOptimizeRightTab === "videos") return;
+        if (!this.aiPreviewPanel || this.aiOptimizeModal?.hidden || this._aiOptimizeRightTab !== "settings") return;
         this.aiPreviewPanel.hidden = false;
         if (this.aiPreviewStatus) this.aiPreviewStatus.textContent = status;
         const video = this.aiPreviewVideo;
@@ -9054,7 +8932,6 @@ export class CapTimelineEditorApp {
         const meta = this._ensureClipMeta(clip);
         const seed = previewSeedValue(meta.seed) ?? this._randomClipSeed();
         const files = this._clipAiOptimizeFiles(clip);
-        if (this.modelPreviewSeedInput) this.modelPreviewSeedInput.value = String(meta.seed);
         const previewProject = this._buildProject();
         const previewSettings = previewProject?.settings || {};
         const projectWidth = Math.max(1, Number(previewSettings.width) || Number(this._w("width")?.value) || PY_SCALAR_DEFAULTS.width);
@@ -9222,7 +9099,9 @@ export class CapTimelineEditorApp {
             seed: previewSeedValue(d.seed),
             final: true,
         };
-        this._renderModelPreview(this._modelPreviewEntry, T("model_preview_receiving"));
+        if (!this._aiOptimizeKeyframe && clipId === String(this._aiOptimizeClipId)) {
+            this._renderModelPreview(this._modelPreviewEntry, T("model_preview_receiving"));
+        }
     }
 
     /**
@@ -20928,87 +20807,16 @@ export class CapTimelineEditorApp {
         this._clipVolumeUndoArmed = false;
     }
 
-    /** Re-resolve right-panel setting controls if refs are stale/missing. */
-    _syncClipSettingRefs() {
-        const el = this._overlay;
-        if (!el) return;
-        const referencePrevious = el.querySelector(".cat-te-reference-previous");
-        const seed = el.querySelector(".cat-te-clip-seed");
-        const seedRandom = el.querySelector(".cat-te-clip-seed-random");
-        const role = el.querySelector(".cat-te-clip-role");
-        const agent = el.querySelector(".cat-te-clip-agent");
-        if (!referencePrevious) return;
-        this.referencePreviousCb = referencePrevious;
-        this.saveLatentCb = el.querySelector(".cat-te-save-latent");
-        this.autoPromptCb = el.querySelector(".cat-te-auto-prompt");
-        this.clipSeedInput = seed;
-        this.clipSeedRandomBtn = seedRandom;
-        this.clipRoleSelect = role;
-        this.clipRoleCustomInput = el.querySelector(".cat-te-clip-role-custom");
-        this.clipRoleCustomRow = el.querySelector(".cat-te-clip-role-custom-row");
-        this.clipAgentSelect = agent;
-        this.clipAgentCustomInput = el.querySelector(".cat-te-clip-agent-custom");
-        this.clipAgentCustomRow = el.querySelector(".cat-te-clip-agent-custom-row");
-        if (!referencePrevious._catTeBound) {
-            referencePrevious._catTeBound = true;
-            referencePrevious?.addEventListener("change", () => this._onReferencePreviousChange());
-            this.saveLatentCb?.addEventListener("change", () => this._onSaveLatentChange());
-            this.autoPromptCb?.addEventListener("change", () => this._onAutoPromptChange());
-            seed?.addEventListener("change", () => this._onClipSeedChange());
-            seedRandom?.addEventListener("click", () => this._randomizeClipSeed());
-        }
-    }
-
     _setVisualSettingsEnabled(enabled, m = null) {
         const disabled = !enabled;
-        const generation = this._generationSettingsMeta() || m;
+        const generation = enabled ? this._generationSettingsMeta() : null;
         const draftsButton = this._overlay?.querySelector(".cat-te-h3-drafts-open");
         if (draftsButton) {
             draftsButton.disabled = disabled;
             draftsButton.textContent = draftCountLabel(m?.h3Drafts);
         }
         this._refreshKeyframeDrafts();
-        if (this.useAudioTrackAudioCb) {
-            this.useAudioTrackAudioCb.disabled = disabled;
-            this.useAudioTrackAudioCb.checked = enabled && !!generation?.useAudioTrackAudio;
-        }
-        if (this.autoPromptCb) {
-            this.autoPromptCb.disabled = disabled;
-            this.autoPromptCb.checked = enabled && !!generation?.autoPrompt;
-        }
-        if (this.saveLatentCb) {
-            this.saveLatentCb.disabled = disabled;
-            this.saveLatentCb.checked = enabled && !!generation?.saveLatent;
-        }
-        if (this.referencePreviousCb) {
-            this.referencePreviousCb.disabled = disabled;
-            this.referencePreviousCb.checked = enabled && !!generation?.referencePrevious;
-        }
-        if (this.clipSeedInput) {
-            this.clipSeedInput.disabled = disabled;
-            this.clipSeedInput.value = enabled ? String(this._normalizeClipSeed(generation?.seed)) : "-1";
-        }
-        if (this.clipSeedRandomBtn) this.clipSeedRandomBtn.disabled = disabled;
-        if (this.clipRoleSelect) {
-            this.clipRoleSelect.disabled = disabled;
-            this.clipRoleSelect.value = enabled ? this._knownClipRole(m?.clipRole) : "multi_ref";
-        }
-        if (this.clipAgentSelect) {
-            this.clipAgentSelect.disabled = disabled;
-            this.clipAgentSelect.value = enabled
-                ? (m?.agent === "other" ? "other" : this._knownClipAgent(m?.agent))
-                : "MiniMaxH3";
-        }
-        if (this.clipRoleCustomInput) {
-            this.clipRoleCustomInput.disabled = disabled || m?.clipRole !== "other";
-            this.clipRoleCustomInput.value = enabled ? (m?.clipRoleCustom || "") : "";
-        }
-        if (this.clipAgentCustomInput) {
-            this.clipAgentCustomInput.disabled = disabled || m?.agent !== "other";
-            this.clipAgentCustomInput.value = enabled ? (m?.agentCustom || "") : "";
-        }
-        this.clipRoleCustomRow && (this.clipRoleCustomRow.hidden = !enabled || m?.clipRole !== "other");
-        this.clipAgentCustomRow && (this.clipAgentCustomRow.hidden = !enabled || m?.agent !== "other");
+        this.clipSettings.configure(m, generation, disabled || !!this._selClip?.track?.locked);
         if (this.aiOptimizeBtn) this.aiOptimizeBtn.disabled = !enabled;
     }
 
@@ -21054,7 +20862,6 @@ export class CapTimelineEditorApp {
             return;
         }
         const clip = this._syncSelectedClip();
-        this._syncClipSettingRefs();
         this._syncSidebarMode(!!clip);
         const isAudio = clip?.track?.type === "audio";
         const isVoiceover = isVoiceoverTrackType(clip?.track?.type);
@@ -22052,8 +21859,8 @@ export class CapTimelineEditorApp {
         this._setAiOptimizeBusy(this._aiOptimizeBusy);
     }
 
-    _setAiOptimizeRightTab(tab = "ai") {
-        const next = ["preview", "drafts", "videos"].includes(tab) ? tab : "ai";
+    _setAiOptimizeRightTab(tab = "settings") {
+        const next = ["ai", "drafts", "videos"].includes(tab) ? tab : "settings";
         if (this._aiOptimizeRightTab === "drafts" && next !== "drafts") {
             this._promptDrafts.stop();
             this._promptDrafts.inline.replaceChildren();
@@ -22070,14 +21877,14 @@ export class CapTimelineEditorApp {
             pane.hidden = pane.dataset.rightPane !== next;
         });
         if (this._aiOptimizeClipId && this._promptDrafts) this._refreshPromptVersionTabs(true);
-        if (next !== "preview") {
+        if (next !== "settings") {
             this.aiPreviewVideo?.pause();
             this._stopModelPreviewAudio();
             return;
         }
         if (this._showWorkflowPreview()) return;
         const clipId = String(this._aiOptimizeClipId || "");
-        const matches = clipId && (
+        const matches = clipId && !this._aiOptimizeKeyframe && (
             clipId === String(this._modelPreviewClipId || "")
             || clipId === String(this._modelPreviewEntry?.clipId || "")
         );
@@ -22194,32 +22001,24 @@ export class CapTimelineEditorApp {
         return String(this.aiTargetAgentSelect?.value || "MiniMaxH3");
     }
 
-    async _onAiPromptTargetChange() {
-        const clip = this._findClipById(this._aiOptimizeClipId) || this._selClip;
-        if (!clip) return;
-        this._recordUndo();
-        const meta = this._ensureClipMeta(clip);
-        const targetAgent = this._aiPromptTargetAgent();
-        if (meta.agent !== targetAgent) meta.agentCustom = "";
-        meta.agent = targetAgent;
-        if (this.aiTargetRoleSelect?.value === "digital_human" && meta.clipRole !== "digital_human") {
-            meta.useAudioTrackAudio = true;
-        }
-        meta.clipRole = String(this.aiTargetRoleSelect?.value || "multi_ref");
-        meta.clipRoleCustom = "";
-        this._meta.set(clip.id, meta);
-        this._saveToWidgets();
-        await this._loadAiAgentPrompt(meta.agent, meta.clipRole);
-        this._syncAiPromptTargetControls();
-    }
-
     _syncAiPromptTargetControls() {
+        const clip = this._findClipById(this._aiOptimizeClipId);
+        const meta = clip && this._ensureClipMeta(clip);
+        if (clip) {
+            const point = this._aiOptimizeKeyframe?.point;
+            const disabled = this._aiOptimizeBusy || !!clip.track.locked;
+            this.promptClipSettings.configure(meta, point ? point.generation : meta, disabled);
+            this._syncPreviewSeedButton();
+            this.aiTargetAgentSelect.value = meta.agent;
+            this.aiTargetRoleSelect.value = meta.clipRole;
+            this.aiTargetAgentSelect.disabled = disabled;
+            this.aiTargetRoleSelect.disabled = disabled;
+        }
         const isH3 = this._aiPromptTargetAgent() === "MiniMaxH3";
         for (const button of [this.agentPromptPickBtn, this.agentPromptRefreshBtn, this.agentPromptClearBtn]) {
             if (button) button.disabled = !!this._aiOptimizeBusy;
         }
-        const skillClip = this._findClipById(this._aiOptimizeClipId);
-        if (this.aiSkills) this.aiSkills.configure(skillClip ? this._ensureClipMeta(skillClip).promptSkills : [], !isH3 || this._aiOptimizeBusy);
+        if (this.aiSkills) this.aiSkills.configure(meta?.promptSkills || [], !isH3 || this._aiOptimizeBusy);
         if (this.skillPickBtn) this.skillPickBtn.disabled = !isH3 || this._aiOptimizeBusy;
         if (this.skillSyncBtn) this.skillSyncBtn.disabled = !isH3 || this._aiOptimizeBusy || this._skillSyncBusy;
     }
@@ -22236,8 +22035,8 @@ export class CapTimelineEditorApp {
         if (promptTab) promptTab.textContent = keyframe ? T("keyframe_prompt_tab") : T("clip_prompt_tab");
         this.aiOptimizeModal.hidden = false;
         this._aiOptimizeSrc = "clip";
-        this._setAiOptimizeRightTab("ai");
-        await this._bindAiOptimizeToClip(clip, { reloadModels: true });
+        this.promptClipSettings.parentElement.scrollTop = 0;
+        await this._bindAiOptimizeToClip(clip, { reloadModels: true, tab: "settings" });
     }
 
     _closeAiOptimizeModal() {
@@ -22285,7 +22084,7 @@ export class CapTimelineEditorApp {
         if (this.aiOptimizeNextBtn) this.aiOptimizeNextBtn.disabled = !multi;
     }
 
-    async _bindAiOptimizeToClip(clip, { reloadModels = false } = {}) {
+    async _bindAiOptimizeToClip(clip, { reloadModels = false, tab = this._aiOptimizeRightTab } = {}) {
         this._stopModelPreviewAudio();
         if (!clip || !this.aiOptimizeModal) return;
         this._cancelAiOptimize();
@@ -22293,40 +22092,22 @@ export class CapTimelineEditorApp {
         const meta = this._ensureClipMeta(clip);
         this._aiOptimizeClipId = clip.id;
         this._promptDrafts.previewId = null;
-        this._refreshPromptVersionTabs(true);
-        this._syncPreviewSeedButton();
+        this._setAiOptimizeRightTab(tab);
         this._syncWorkflowRunButton();
         void this._refreshWorkflowQueue();
         if (this.aiOptimizeTitle) {
             this.aiOptimizeTitle.textContent = T("prompt_manager_title");
         }
-        this.aiSkills?.configure(meta.promptSkills);
         this._restoreAiOutputLanguage();
         this._restoreAiPromptContext();
-        if (this.modelPreviewSeedInput) this.modelPreviewSeedInput.value = String(this._normalizeClipSeed(meta.seed));
         if (this.modelPreviewMegapixelsInput) this.modelPreviewMegapixelsInput.value = String(this._previewMegapixels());
         this._updateModelPreviewConfigName();
-        const targetAgent = ["MiniMaxH3", "LTX", "Bernini", "Wan", "other"].includes(meta.agent)
-            ? meta.agent
-            : "MiniMaxH3";
-        if (this.aiTargetAgentSelect) this.aiTargetAgentSelect.value = targetAgent;
-        if (this.aiTargetRoleSelect) this.aiTargetRoleSelect.value = this._knownClipRole(meta.clipRole);
         this._setAiOptimizeSrcTab(this._aiOptimizeSrc || "clip");
         this._syncPromptIncludesUi(meta);
         if (reloadModels) await this._loadAiOptimizeModels();
-        await this._loadAiAgentPrompt(targetAgent, meta.clipRole || "multi_ref");
-        this._syncAiPromptTargetControls();
+        await this._loadAiAgentPrompt(meta.agent, meta.clipRole);
         this._syncAiOptimizeNavButtons();
-        if (String(clip.id) === String(this._modelPreviewClipId)
-            || String(clip.id) === String(this._modelPreviewEntry?.clipId)) {
-            this._renderModelPreview(this._modelPreviewEntry, this._modelPreviewPromptId
-                ? T("model_preview_running")
-                : T("model_preview_complete"));
-        } else {
-            this._renderModelPreview(null, T("model_preview_waiting"));
-        }
         this._syncModelPreviewButton();
-        this._showWorkflowPreview();
     }
 
     async _stepAiOptimizeClip(delta) {
@@ -22431,8 +22212,6 @@ export class CapTimelineEditorApp {
 
     _setAiOptimizeBusy(busy) {
         this._aiOptimizeBusy = !!busy;
-        if (this.aiTargetAgentSelect) this.aiTargetAgentSelect.disabled = !!busy;
-        if (this.aiTargetRoleSelect) this.aiTargetRoleSelect.disabled = !!busy;
         this.aiContextInputs?.forEach((input) => { input.disabled = !!busy; });
         if (busy) {
             if (this.aiOptimizePrevBtn) this.aiOptimizePrevBtn.disabled = true;
@@ -22700,47 +22479,44 @@ export class CapTimelineEditorApp {
         this._saveToWidgets();
     }
 
-    _onClipRoleChange() {
-        if (!this._selClip || this.clipRoleSelect?.disabled) return;
+    /** The dialog can target a different Clip or keyframe than the timeline selection. */
+    _onClipSettingChange({field, value}, fromPrompt = false) {
+        const clip = fromPrompt ? this._findClipById(this._aiOptimizeClipId) : this._selClip;
+        if (!clip || clip.track?.locked || (fromPrompt && this._aiOptimizeBusy)) return;
         this._recordUndo();
-        const m = this._ensureClipMeta(this._selClip);
-        m.clipRole = this._knownClipRole(this.clipRoleSelect.value);
-        this._refreshClipResourceViews(this._selClip);
-        if (m.clipRole === "digital_human") m.useAudioTrackAudio = true;
-        if (m.clipRole !== "other") m.clipRoleCustom = "";
-        this._meta.set(this._selClip.id, m);
-        this._setVisualSettingsEnabled(true, m);
+        const meta = this._ensureClipMeta(clip);
+        const generation = () => {
+            if (!fromPrompt) return this._generationSettingsMeta(true);
+            const point = this._aiOptimizeKeyframe?.point;
+            return point ? (point.generation ||= {}) : meta;
+        };
+        if (field === "clipRole") {
+            meta.clipRole = this._knownClipRole(value);
+            if (meta.clipRole !== "other") meta.clipRoleCustom = "";
+            if (meta.clipRole === "digital_human") generation().useAudioTrackAudio = true;
+            this._refreshClipResourceViews(clip);
+        } else if (field === "agent") {
+            meta.agent = this._knownClipAgent(value);
+            if (meta.agent !== "other") meta.agentCustom = "";
+        } else if (field === "clipRoleCustom" || field === "agentCustom") {
+            meta[field] = value;
+        } else if (field === "seed") {
+            generation().seed = value === null ? this._randomClipSeed() : this._normalizeClipSeed(value);
+        } else {
+            const settings = generation();
+            settings[field] = value;
+            if (field === "referencePrevious") settings.h3MotionContextLength = value ? 22 : 0;
+        }
         this._saveToWidgets();
-        this._updatePromptPanel();
-    }
-
-    _onClipRoleCustomChange() {
-        if (!this._selClip || this.clipRoleCustomInput?.disabled) return;
-        this._recordUndo();
-        const m = this._ensureClipMeta(this._selClip);
-        m.clipRoleCustom = String(this.clipRoleCustomInput.value || "").trim();
-        this.clipRoleCustomInput.value = m.clipRoleCustom;
-        this._meta.set(this._selClip.id, m);
-    }
-
-    _onClipAgentChange() {
-        if (!this._selClip || this.clipAgentSelect?.disabled) return;
-        this._recordUndo();
-        const m = this._ensureClipMeta(this._selClip);
-        const value = String(this.clipAgentSelect.value || "");
-        m.agent = value === "other" ? "other" : this._knownClipAgent(value);
-        if (m.agent !== "other") m.agentCustom = "";
-        this._meta.set(this._selClip.id, m);
-        this._updatePromptPanel();
-    }
-
-    _onClipAgentCustomChange() {
-        if (!this._selClip || this.clipAgentCustomInput?.disabled) return;
-        this._recordUndo();
-        const m = this._ensureClipMeta(this._selClip);
-        m.agentCustom = String(this.clipAgentCustomInput.value || "").trim();
-        this.clipAgentCustomInput.value = m.agentCustom;
-        this._meta.set(this._selClip.id, m);
+        const targetChanged = field === "clipRole" || field === "agent";
+        if (this._selClip === clip) {
+            if (targetChanged) this._updatePromptPanel();
+            else this.clipSettings.configure(meta, this._generationSettingsMeta(), false);
+        }
+        if (fromPrompt) {
+            this._syncAiPromptTargetControls();
+            if (targetChanged) void this._loadAiAgentPrompt(meta.agent, meta.clipRole);
+        }
     }
 
     _generationSettingsMeta(create = false) {
@@ -22752,29 +22528,6 @@ export class CapTimelineEditorApp {
             return {...defaults, ...point.generation};
         }
         return this._selClip ? this._ensureClipMeta(this._selClip) : null;
-    }
-
-    _onAutoPromptChange() {
-        if (!this._selClip || this.autoPromptCb?.disabled) return;
-        this._recordUndo();
-        this._generationSettingsMeta(true).autoPrompt = !!this.autoPromptCb?.checked;
-        this._saveToWidgets();
-    }
-
-    _onSaveLatentChange() {
-        if (!this._selClip || this.saveLatentCb?.disabled) return;
-        this._recordUndo();
-        this._generationSettingsMeta(true).saveLatent = !!this.saveLatentCb.checked;
-        this._saveToWidgets();
-    }
-
-    _onReferencePreviousChange() {
-        if (!this._selClip || this.referencePreviousCb?.disabled) return;
-        this._recordUndo();
-        const m = this._generationSettingsMeta(true);
-        m.referencePrevious = !!this.referencePreviousCb.checked;
-        m.h3MotionContextLength = m.referencePrevious ? 22 : 0;
-        this._saveToWidgets();
     }
 
     _clampH3MotionContextLength(frames) {
@@ -22792,24 +22545,6 @@ export class CapTimelineEditorApp {
         crypto.getRandomValues(values);
         const seed = (BigInt(values[0]) << 32n) | BigInt(values[1]);
         return Number(seed % BigInt(Number.MAX_SAFE_INTEGER));
-    }
-
-    _onClipSeedChange() {
-        if (!this._selClip || this.clipSeedInput?.disabled) return;
-        this._recordUndo();
-        const m = this._generationSettingsMeta(true);
-        m.seed = this._normalizeClipSeed(this.clipSeedInput.value);
-        this.clipSeedInput.value = String(m.seed);
-        this._saveToWidgets();
-    }
-
-    _randomizeClipSeed() {
-        if (!this._selClip || this.clipSeedRandomBtn?.disabled) return;
-        this._recordUndo();
-        const m = this._generationSettingsMeta(true);
-        m.seed = this._randomClipSeed();
-        if (this.clipSeedInput) this.clipSeedInput.value = String(m.seed);
-        this._saveToWidgets();
     }
 
     /** Persist audio fade seconds from the Clip onto clip meta (ms). */

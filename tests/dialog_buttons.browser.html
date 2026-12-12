@@ -22,7 +22,7 @@ try {
     const start = source.indexOf('<div class="cat-te-modal-backdrop cat-te-media-preview-modal"');
     const end = source.indexOf('`;', start);
     const fixture = document.querySelector('#fixture');
-    fixture.innerHTML = new Function('T', 'iconHtml', 'OUTPUT_VIDEOS_TIME_RANGES', 'return `' + source.slice(start, end) + '`;')(key => key, iconHtml, [{id:'1h', label:'1h'}]);
+    fixture.innerHTML = new Function('T', 'iconHtml', 'OUTPUT_VIDEOS_TIME_RANGES', 'refModT', 'alignmentT', 'return `' + source.slice(start, end) + '`;')(key => key, iconHtml, [{id:'1h', label:'1h'}], key => key, key => key);
     assert(!fixture.querySelector('button'), 'no native button left in dialog markup');
     const buttons = [...fixture.querySelectorAll('cap-button, cap-tab-button')];
     const closeButtons = [...fixture.querySelectorAll('.cat-te-modal-close'),
@@ -64,7 +64,7 @@ try {
     modal.hidden = false;
     const tabs = [...modal.querySelectorAll('cap-tab-button[data-source-tab]')];
     const appendTab = tabs.find(tab => tab.dataset.sourceTab === 'append_prompt');
-    assert(appendTab && modal.querySelectorAll('cap-tab-button[data-right-tab]').length === 2, 'source and preview tabs retained');
+    assert(appendTab && modal.querySelector('cap-tab-button[data-right-tab="settings"]'), 'source and settings tabs retained');
     const method = name => {
         const at = source.indexOf('    ' + name + '(');
         return new Function('SETTING_PROMPT_KEYS', 'normalizePromptIncludes', 'return ({' + source.slice(at, source.indexOf('\n    }', at) + 6) + '}).' + name)(['prepend_prompt', 'append_prompt'], v => v);
@@ -106,9 +106,9 @@ try {
     const font = document.querySelector('.cat-te-font-picker-item'); assert(font.localName === 'cap-button', 'dynamic font entries use component');
     font.click(); assert(!document.querySelector('.cat-te-font-picker'), 'font selection closes list');
     const confirmation = showCapConfirm('Remove?', {alternateLabel:'Alternative'});
-    const confirm = document.querySelector('.cap-ui-confirm-dialog');
-    assert(!confirm.querySelector('button') && confirm.querySelectorAll('cap-button').length === 4, 'confirmation actions migrated');
-    confirm.querySelector('.cap-ui-confirm-alternate').click(); assert(await confirmation === 'alternate', 'alternate confirmation result preserved');
+    const confirm = document.querySelector('body > cap-dialog [data-dialog-actions]');
+    assert(!confirm.querySelector('button') && confirm.querySelectorAll('cap-button').length === 3, 'confirmation actions migrated');
+    confirm.children[1].click(); assert(await confirmation === 'alternate', 'alternate confirmation result preserved');
     result.dataset.result = 'pass'; result.textContent = `PASS: ${buttons.length} dialog buttons; tabs, disabled, focus, layout and dynamic actions`;
 } catch (error) { result.dataset.result = 'fail'; result.textContent = error.stack; }
 </script>

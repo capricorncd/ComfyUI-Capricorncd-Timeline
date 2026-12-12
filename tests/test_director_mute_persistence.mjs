@@ -65,10 +65,10 @@ console.log('Director mute survives project JSON save and restore for empty, ima
 {
     const meta = {clipRole: 'multi_ref', useAudioTrackAudio: false};
     let saved = 0;
-    const app = {_selClip: {id: 'director'}, clipRoleSelect: {value: 'digital_human'},
+    const app = {_selClip: {id: 'director'}, _generationSettingsMeta: () => meta,
         _recordUndo() {}, _ensureClipMeta: () => meta, _knownClipRole: value => value,
-        _meta: new Map(), _setVisualSettingsEnabled() {}, _saveToWidgets() {saved++;}, _updatePromptPanel() {}, _refreshClipResourceViews() {}};
-    method('_onClipRoleChange').call(app);
+        _saveToWidgets() {saved++;}, _updatePromptPanel() {}, _refreshClipResourceViews() {}};
+    method('_onClipSettingChange').call(app, {field: 'clipRole', value: 'digital_human'});
     assert.equal(meta.useAudioTrackAudio, true);
     assert.equal(saved, 1);
 }

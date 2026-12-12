@@ -8,13 +8,13 @@ const markup = app.slice(start, app.indexOf('`;', start));
 assert(start > 0 && markup.includes('cat-te-agent-save'), 'scan the complete dialog markup');
 assert(!nativeButton.test(markup), 'all static dialog buttons use components');
 for (const name of ['_showGenVideoGeneration', '_setupGenEditTrackControls', '_setupGenEditAudioTrackControls',
-    '_attachPromptCopyButtons', '_setupVoiceoverEditTrackControls', '_renderOutputVideosPicker',
-    '_renderSkillPicker']) {
+    '_attachPromptCopyButtons', '_setupVoiceoverEditTrackControls', '_renderOutputVideosPicker']) {
     const start = app.search(new RegExp('    (?:async )?' + name + '\\('));
     assert(start >= 0, name + ' exists');
     assert(!nativeButton.test(app.slice(start, app.indexOf('\n    }', start))), name + ' dynamic buttons use components');
 }
-for (const path of ['js/editor/AgentSettings.js', 'js/editor/BgmSettings.js', 'js/editor/VoiceSettings.js',
+for (const path of ['js/components/ClipSettings.js', 'js/components/SkillPicker.js',
+    'js/editor/AgentSettings.js', 'js/editor/BgmSettings.js', 'js/editor/VoiceSettings.js',
     'js/editor/CharacterVoice.js', 'js/editor/FontPicker.js', 'js/editor/SubtitleSpeech.js', 'js/cap_ui.js']) {
     assert(!nativeButton.test(read(path)), path + ' uses components');
 }

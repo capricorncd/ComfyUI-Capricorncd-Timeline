@@ -1,3 +1,4 @@
+import { cleanRunPrompts } from "../js/editor/RunPromptCleanup.js";
 import { stripPromptComments } from "../js/prompt_text.js";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,7 +23,7 @@ const app = {
 };
 const CapTimelineEditorApp = { _clipRunJobs: [] };
 const errors = [];
-const deps = { confirmKeyframeRun: async () => ({}), stripPromptComments, app, api, CapTimelineEditorApp, T: key => key, draftT: key => key, isDirectorTrackType: type => type === "director", showCapAlert: msg => errors.push(msg),
+const deps = { cleanRunPrompts, confirmKeyframeRun: async () => ({}), stripPromptComments, app, api, CapTimelineEditorApp, T: key => key, draftT: key => key, isDirectorTrackType: type => type === "director", showCapAlert: msg => errors.push(msg),
     defaultImageMeta: () => ({}), isSubtitleTrackType: () => false, isSubtitleClipMeta: () => false };
 function method(name) {
     const start = source.search(new RegExp(`    (?:static |async )?${name}\\(`));

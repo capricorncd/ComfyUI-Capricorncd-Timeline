@@ -8,6 +8,66 @@ def asset_name(row):
     return str(row.get('name') or str(row.get('file') or '').replace('\\', '/').rsplit('/', 1)[-1]).strip()
 
 
+def _mention_pattern(names):
+    choices = '|'.join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    return re.compile(r'(?<![A-Za-z0-9_@])@(' + choices + r')(?![\w])')
+
+
+_SUBJECT_LINE = re.compile(r'^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\s*)?<Subject\s+\d+>\s*(?:[:：]|来自|from\b|@)', re.I)
+_DESCRIPTION = re.compile(r'<(?:描述|description)>', re.I)
+_NEXT_MENTION = re.compile(r'(?<![A-Za-z0-9_@])@(?=\S)')
+
+
+def append_subject_descriptions(prompt, rows, *, automatic, description_for):
+    """Expand each image's own Subject segment before H3 replaces its @name."""
+    if not automatic and not _DESCRIPTION.search(prompt):
+        return prompt
+    assets = {}
+    for row in rows:
+        name = asset_name(row)
+        if name:
+            # Ambiguous names are reported by compile_h3_mentions. Never choose a description for them.
+            assets[name] = row if name not in assets else None
+    if not assets:
+        return prompt
+    pattern = _mention_pattern(assets)
+    descriptions = {}
+    lines = prompt.split('\n')
+    for index, line in enumerate(lines):
+        if not _SUBJECT_LINE.match(line):
+            continue
+        parts = []
+        cursor = 0
+        for match in pattern.finditer(line):
+            row = assets[match[1]]
+            if not row or row.get('kind', 'image') != 'image':
+                continue
+            # Even an unresolved @name starts a new segment. Its marker must not
+            # silently pick up the preceding image's description.
+            following = _NEXT_MENTION.search(line, match.end())
+            stop = following.start() if following else len(line)
+            tail = line[match.end():stop]
+            explicit = _DESCRIPTION.search(tail)
+            if not explicit and not automatic:
+                continue
+            if match[1] not in descriptions:
+                text = strip_comment_lines(description_for(row))
+                descriptions[match[1]] = ' '.join(part.strip() for part in text.split('\n') if part.strip())
+            description = descriptions[match[1]]
+            if explicit:
+                expanded = _DESCRIPTION.sub(lambda _: description, tail)
+                if re.match(r'\w', expanded):
+                    expanded = ' ' + expanded
+            elif description and description not in tail:
+                expanded = tail.rstrip() + ' ' + description + (' ' if following else '')
+            else:
+                continue
+            parts.extend((line[cursor:match.end()], expanded))
+            cursor = stop
+        lines[index] = ''.join(parts) + line[cursor:]
+    return '\n'.join(lines)
+
+
 def compile_h3_mentions(prompt, references):
     prompt = strip_comment_lines(prompt)
     aliases = {}
@@ -17,7 +77,7 @@ def compile_h3_mentions(prompt, references):
                 aliases.setdefault(name, set()).add(tag)
     if not aliases or '@' not in prompt:
         return prompt
-    pattern = re.compile(r'(?<![A-Za-z0-9_@])@(' + '|'.join(re.escape(name) for name in sorted(aliases, key=len, reverse=True)) + r')(?![\w])')
+    pattern = _mention_pattern(aliases)
     def replace(match):
         tags = aliases[match[1]]
         if len(tags) != 1:
@@ -46,6 +106,9 @@ def prompt_reference_rows(project, clip):
     selected = set(clip.get('prompt_media_ids') or [])
     texts = [clip.get('prompt', '')]
     settings = project.get('settings') or {}
+    for run in (settings.get('h3_generation') or {}).get('keyframe_runs', []):
+        if str(run.get('clip_id')) == str(clip.get('id')):
+            texts.extend(interval.get('prompt', '') for interval in run.get('intervals', []))
     for key in ('prepend_prompt', 'append_prompt'):
         if clip.get('use_' + key, True):
             texts.append(settings.get(key, ''))

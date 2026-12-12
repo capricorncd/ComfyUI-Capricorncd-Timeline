@@ -1,6 +1,9 @@
+import ast
 import importlib.util
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import Mock
 import sys
 import types
 
@@ -13,6 +16,87 @@ h3 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(h3)
 
 class MentionTests(unittest.TestCase):
+    def make_parser(self, read_metadata=None):
+        tree = ast.parse((path.parent / 'cap_data_json_parser.py').read_text(encoding='utf-8'))
+        parser = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CAP_DataJsonClipParser')
+        methods = {'_compose_prompt', '_compose_legacy_prompt', '_timeline_prompt_includes', '_strip_comment_lines',
+                   '_ref_list', '_ref_id', '_resolved_material_path'}
+        parser.body = [n for n in parser.body if isinstance(n, ast.FunctionDef) and n.name in methods]
+        scope = dict(os=os, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
+                     append_subject_descriptions=h3.append_subject_descriptions)
+        exec(compile(ast.Module(body=[parser], type_ignores=[]), '<parser>', 'exec'), scope)
+        return scope['CAP_DataJsonClipParser']()
+
+    def test_timeline_expands_subject_images_before_compiling_picture_tags(self):
+        compose = self.make_parser()._compose_prompt
+        assets = {
+            'a': dict(name='若曦', kind='image', setting_description='黑发。\r\n // hidden\n白衣。'),
+            'b': dict(name='若曦 A', kind='image', setting_description='短发。'),
+            'c': dict(file='refs/背景(2).png', kind='image', setting_description='球场。'),
+            'd': dict(name='禁用', kind='image', setting_description='hidden'),
+            'e': dict(name='舞蹈', kind='video', setting_description='video'),
+            'f': dict(name='未引用', kind='image', setting_description='unused'),
+        }
+        raw = ('subject_definitions:\n<Subject 1>: @若曦.\n- <Subject 2>：@若曦 A、@背景(2).png。\n'
+               '<Subject 3>: @禁用 @舞蹈 @未找到\n<Subject 4>: @若曦 A. 短发。\nsummary: @若曦')
+        clip = dict(prompt=raw, prompt_includes=['resource', 'clip'],
+                    images=['a', 'b', 'c', dict(id='d', use_prompt=False), 'f'], videos=['e'])
+        full = compose(clip, '', assets, prepend_prompt='Style\n// ignore', append_prompt='Sound')
+        expected = raw.replace('@若曦.', '@若曦. 黑发。 白衣。').replace('@若曦 A、@背景(2).png。', '@若曦 A、 短发。 @背景(2).png。 球场。')
+        self.assertEqual(full, 'Style\n\n' + expected + '\n\nSound')
+        compiled = h3.compile_h3_mentions(full, [(assets['b'], '<Picture 1>'), (assets['a'], '<Picture 2>')])
+        self.assertIn('<Subject 1>: <Picture 2>. 黑发。 白衣。\n', compiled)
+        self.assertEqual(clip['prompt'], raw)
+        clip['prompt_includes'] = ['clip']
+        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), raw)
+        clip['prompt_includes'] = ['resource']
+        self.assertEqual(compose(clip, '', assets, prepend_prompt='<Subject 1>: @若曦.'), '<Subject 1>: @若曦. 黑发。 白衣。')
+        clip.update(auto_prompt=True, h3_generated_prompt='<Subject 1>: @若曦. 黑发。 白衣。')
+        self.assertEqual(compose(clip, '', assets, prepend_prompt='Style'), clip['h3_generated_prompt'])
+
+    def test_subject_positions_are_local_to_each_mention(self):
+        compose = self.make_parser()._compose_prompt
+        assets = {'a': dict(name='若曦', setting_description='黑发。'), 'b': dict(name='音沐', setting_description='红发。')}
+        raw = '<Subject 1>: @若曦.<描述> aaa bb cccc。 @音沐. @若曦.<description> 右侧。\nsummary: @若曦.<描述>'
+        explicit = '<Subject 1>: @若曦.黑发。 aaa bb cccc。 @音沐. @若曦.黑发。 右侧。\nsummary: @若曦.<描述>'
+        for automatic in (False, True):
+            clip = dict(prompt=raw, images=['a', 'b'], prompt_includes=['clip', 'resource'] if automatic else ['clip'])
+            full = compose(clip, '', assets, prepend_prompt='')
+            expected = explicit.replace('@音沐.', '@音沐. 红发。') if automatic else explicit
+            self.assertEqual(full, expected)
+            self.assertEqual(clip['prompt'], raw)
+            compiled = h3.compile_h3_mentions(full, [(assets['a'], '<Picture 2>'), (assets['b'], '<Picture 1>')])
+            self.assertEqual(compiled, expected.replace('@若曦', '<Picture 2>').replace('@音沐', '<Picture 1>'))
+        clip.update(prompt='<Subject 2>: @若曦<description> <desc> <说明> @不存在.<描述>', prompt_includes=['clip'])
+        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), '<Subject 2>: @若曦 黑发。 <desc> <说明> @不存在.<描述>')
+
+    def test_background_prefers_edited_description_and_only_reads_missing_image_once(self):
+        read = Mock(return_value={'description': '图片描述。'})
+        parser = self.make_parser(read)
+        parser._clip_prompt_includes = lambda clip: ['clip']
+        parser._normalize_prompt_concat_order = lambda order: ['clip']
+        image = dict(id='a', name='老鬼', kind='image', file=str(path.resolve()), setting_description='手写描述。')
+        clip = dict(prompt='<Subject 1>: @老鬼.<描述> @老鬼.<description>', images=['a'])
+        self.assertEqual(parser._compose_prompt(clip, '', {'a': image}), '<Subject 1>: @老鬼.手写描述。 @老鬼.手写描述。')
+        read.assert_not_called()
+        image['setting_description'] = ' '
+        self.assertEqual(parser._compose_prompt(clip, '', {'a': image}), '<Subject 1>: @老鬼.图片描述。 @老鬼.图片描述。')
+        read.assert_called_once_with(image['file'], 'image')
+        self.assertEqual(image['setting_description'], ' ')
+        clip['prompt'] = '<Subject 1>: @老鬼.'
+        self.assertEqual(parser._compose_prompt(clip, '', {'a': image}), clip['prompt'])
+        read.assert_called_once()
+        clip.update(images=[image], prompt_includes=['clip', 'resource'])
+        self.assertEqual(parser._compose_prompt(clip, '', {}), '<Subject 1>: @老鬼. 图片描述。')
+        self.assertEqual(parser._compose_prompt(clip, '', None), clip['prompt'], 'text-only runs skip inline attachments')
+        self.assertEqual(read.call_count, 2)
+
+    def test_pasted_keyframe_mentions_only_load_for_the_requested_clip(self):
+        run = dict(clip_id='a', intervals=[dict(prompt='<Subject 1>: @人物.')])
+        project = dict(media=[dict(id='hero', name='人物')], settings=dict(h3_generation=dict(keyframe_runs=[run])))
+        self.assertEqual(h3.prompt_reference_rows(project, dict(id='a')), project['media'])
+        self.assertEqual(h3.prompt_reference_rows(project, dict(id='b')), [])
+
     def test_commented_refmods_do_not_load_but_explicit_bindings_remain(self):
         refs = [{'path':'短剧/半身'}, {'path':'打斗/回旋踢'}]
         self.assertEqual(h3.refmod_reference_rows(refs, '// @短剧/半身\n动作 @打斗/回旋踢'), refs[1:])

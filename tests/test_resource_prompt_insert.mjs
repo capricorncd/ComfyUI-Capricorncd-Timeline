@@ -9,7 +9,7 @@ const method = name => {
     return new Function('SETTING_PROMPT_KEYS', `return ({${source.slice(start, source.indexOf('\n    }', start) + 6)}}).${name}`)(['prepend_prompt', 'append_prompt']);
 };
 const assets = [
-    {id: 'a', setting_description: '晴天咖啡厅。'},
+    {id: 'a', name: '咖啡厅', setting_description: '晴天咖啡厅。'},
     {id: 'b', setting_description: '戴眼镜的女孩'},
 ];
 const clip = {id: 'clip', track: {locked: false}};
@@ -86,6 +86,9 @@ assert.match(meta.prompt, /^subject_definitions:\n- <Subject 18>/, 'active edito
 delete app.aiSrcText; delete app._aiOptimizeSrc;
 index = 0; meta.prompt = '';
 assert.equal(app._aiResourceSubjectEntry(clip), '- <Subject 1> 来自 <Picture 1>。晴天咖啡厅。', 'no duplicate trailing punctuation');
+meta.promptIncludes = ['resource', 'clip'];
+app._insertAiResourceDescription();
+assert.equal(meta.prompt, '- <Subject 1>: @咖啡厅.', 'linked descriptions stay out of the editable prompt');
 const previousUndo = undo;
 for (index of [1, 2, 9]) app._insertAiResourceDescription();
 index = 0; clip.track.locked = true; app._insertAiResourceDescription();

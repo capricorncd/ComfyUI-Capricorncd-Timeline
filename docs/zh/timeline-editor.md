@@ -107,7 +107,13 @@ Timeline Editor 保存**按轨道嵌套的 `project_json`**，并输出精简的
 
 导入、恢复及导出 Schema 4 工程时，Clip 提示词和已有的全局前置/后置提示词按原文保留，不解析或重排 MiniMax H3 段落。`overall_soundscape` 可以留在各 Clip 中，不会被汇总到全局后置提示词。旧版字段兼容转换也不会把 Clip 内容搬到全局。
 
-左侧最后的**完整提示词** Tab 只读显示用于生成的最终拼接文本：启用的全局前置 → 启用的素材描述 → Clip 提示词 → 启用的全局后置。随「使用提示词」选项更新，去除 `//` 注释行，不回写到 Clip 提示词。
+右侧**设置 → 使用提示词**可选择全局前置、素材描述、Clip 提示词和全局后置。左侧**完整提示词**只读显示所选内容，去除 `//` 注释行，保留输入框原文。
+
+在 Clip 或关键帧的 `<Subject N>` 定义行中，用 `@素材名` 引用图片。优先使用时间轴素材设置中保存的**素材描述**。后台生成时，如果没有这段文字，才读取图片元数据中的描述。
+
+- 勾选**素材描述**后，每张图片的描述自动补在下一个 `@素材名` 前，最后一张补在行末。
+- 用 `<描述>` 或 `<description>` 指定前一张图片的描述位置。即使未勾选也会生效，勾选后同一处引用也只补写一次。比如输入 `<Subject 1>: @若曦.<描述> 看向窗外。`，完整提示词会显示 `<Subject 1>: @若曦.黑发，白衣。 看向窗外。`。
+- 普通正文中的引用不会补写描述。生成时，H3 按实际加载顺序替换素材名，保留描述和其他文字。
 
 富文本提示词框中，未选中文本时 **Ctrl+C** 复制光标所在整行；粘贴这种整行内容且没有选区时，插入到当前行下方。选中文字复制或从其他应用复制的普通文本，粘贴到光标位置；有选区时始终替换选区。按实际换行分行，不按视觉折行；Agent 提示词和 Prompt Skill 输入框同样支持 Ctrl+/ 切换 `//` 注释，生成时过滤注释行，Markdown 标题正常保留。
 
@@ -118,7 +124,7 @@ H3 普通参考生成时，`@素材名` 在提交前按实际加载顺序替换�
 - 弹窗右侧依次为“设置”“AI 优化”“预览采样”“生成视频”。打开时默认显示“设置”，上方与侧栏共用 Clip 设置，底部显示视频预览。编辑关键帧时，类型和模型仍属于 Clip，音频、自动提示词、保存 latent、衔接和种子只修改当前关键帧。
 - AI 生成只写入当前 `clip.prompt`；工程级前置、后置提示词只有在对应 Tab 或工程面板中手动编辑时才会变化。
 - 完整素材预览中，删除图标左侧的眼睛可禁用当前素材。禁用素材不再出现在预览切换和计数中，但仍保留在列表模式，可从列表重新启用；全部禁用时会提示切换到列表恢复。支持撤销，锁定轨道不可修改。
-- 素材描述下方的“插入到 Clip 提示词”按 [H3 官方 Ref2VA 规范](https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/h3-prompt-writing/references/ref-en.txt)的主体/来源关系插入 `- <Subject N> 来自 <Picture n>。【素材描述】。`，来源说明与描述分句，保留描述原文，不调用 AI 改写或翻译。Subject 使用已有非注释标签最大编号的下一号；Picture 按启用图片的顺序编号。条目插入第一个非注释 `subject_definitions:` 行的下一行，没有该标题时放到首行，随后切换到 Clip 提示词页。无描述、禁用、非图片素材和锁定轨道不可插入；支持撤销。
+- “插入到 Clip 提示词”在勾选“素材描述”时插入 `- <Subject N>: @素材名.`，否则插入带 `<Picture n>` 和描述原文的定义。Subject 编号接续已有非注释标签的最大编号。条目插入第一个非注释 `subject_definitions:` 标题的下一行，没有标题时放到首行。仅可插入已启用且有描述的图片，锁定轨道不可插入，支持撤销。
 - “提供给大模型”可分别控制：当前 Clip 提示词、素材描述、图片/首尾帧数据、视频参考数据、时间轴背景音频数据，以及当前 Clip 最新一条已启用的上一版生成视频。上一版生成视频默认不发送；启用后，Agent 将其作为待诊断的生成结果，对照提示词和参考素材修正画面、动作、镜头与一致性问题。素材中保存的图片生成提示词不会发送给 Clip 提示词 Agent。
 - “目标提示词格式”决定 Clip 视频模型所需的返回格式；“生成模式”用于区分 MiniMax H3 多图参考、首尾帧、文生视频、视频参考/编辑等模式，也用于生成 LTX 等模型所需的相应格式。
 - “模型”选择实际执行请求的已配置 Agent（例如 ChatGPT、Gemini）或本地 Qwen3-VL；目标视频模型与执行提示词优化的模型相互独立。
@@ -327,7 +333,7 @@ H3 普通参考生成时，`@素材名` 在提交前按实际加载顺序替换�
 | `source` | 可选；视频等含 `in_ms` / `out_ms` / `duration_ms`（源内裁剪） |
 | `name` | 标题 |
 | `prompt` | Clip 提示词；MiniMax H3 工程在这里保存 `subject_definitions`、`summary`、`retention_analysis` |
-| `prompt_includes` | Clip 内启用的提示词部分：`clip` 和/或 `resource`；`resource` 拼接素材的 `setting_description` |
+| `prompt_includes` | `clip` 启用 Clip 提示词，`resource` 自动补齐 Subject 定义中各张图片的 `setting_description` |
 | `use_prepend_prompt` | 是否在该 Clip 的提示词内容之前拼接工程 `prepend_prompt`（默认 `true`） |
 | `use_append_prompt` | 是否在该 Clip 的提示词内容之后拼接工程 `append_prompt`（默认 `true`） |
 | `use_media_prompts` | 兼容字段名；与 `media_ids` 等长，控制是否使用对应素材描述 |
@@ -378,8 +384,8 @@ MV、漫剧项目生成器必须按以下方式拆分每个 MiniMax H3 结果：
 - `prompt`：完整写入 `subject_definitions`、`summary`、`retention_analysis` 三段，并保留段落标题。
 - `prompt`：保存完整的 Clip 提示词；MiniMax H3 内容包含带标题的 `subject_definitions`、`summary`、`retention_analysis` 与 `detailed_description`。
 - `settings.append_prompt`：在后置内容中完整保存两个声音段落，先写 `overall_soundscape: ...`，再写 `non_diegetic_music: ...`，之后写负面约束。
-- `prompt_includes`：`clip` 表示完整 Clip 提示词，`resource` 表示已启用素材的 `setting_description`；旧工程中的 `media` 会迁移为 `resource`。
-- 提示词拼接顺序固定为：启用的 `prepend_prompt` → 启用的素材描述 → 启用的 Clip 提示词 → 启用的 `append_prompt`。
+- 依次拼接已启用的 `prepend_prompt`、Clip 提示词和 `append_prompt`。
+- `resource` 控制图片描述的自动补写。`<描述>` 和 `<description>` 始终按指定位置展开。旧工程中的 `media` 会迁移为 `resource`。
 
 ### 示例（schema 3，字段示意）
 

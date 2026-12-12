@@ -43,6 +43,23 @@ try {
     assert(form.getBoundingClientRect().bottom <= e.aiPreviewPanel.getBoundingClientRect().top, 'preview below the form');
     assert(settings.lastElementChild === e.aiPreviewPanel && !modal.querySelector('[data-right-tab="preview"]'), 'embedded preview only');
     assert(!e.saves && !e.undos, 'opening is read-only');
+    assert(settings.querySelectorAll('[data-include]').length === 4 && !modal.querySelector('[data-right-pane="ai"] [data-include]'), 'all four prompt options belong to Settings');
+    const resource = settings.querySelector('[data-include="resource"]');
+    e._projectResources.push({id:'hero', kind:'image', name:'Hero', file:'hero.png', setting_description:'Black hair.'});
+    meta.prompt = '<Subject 1>: @Hero.';
+    e._setAiOptimizeSrcTab('final');
+    resource.click();
+    assert(resource.getAttribute('aria-pressed') === 'true' && e.aiSrcText.value === '<Subject 1>: @Hero. Black hair.', 'settings affect the managed Clip without sidebar selection');
+    resource.click();
+    assert(e.aiSrcText.value === '<Subject 1>: @Hero.' && meta.prompt === e.aiSrcText.value, 'disabling restores raw text');
+    meta.prompt = '<Subject 1>: @Hero.<描述> left @Hero.<description> right';
+    e._refreshFinalPromptDisplay();
+    assert(e.aiSrcText.value === '<Subject 1>: @Hero.Black hair. left @Hero.Black hair. right', 'both markers work with automatic descriptions off');
+    e._setAiOptimizeSrcTab('clip');
+    assert(e.aiSrcText.value === meta.prompt && meta.prompt.includes('<描述>'), 'editable text preserves the markers');
+    e._projectResources.pop();
+    meta.prompt = '';
+    e._setAiOptimizeSrcTab('clip');
     e._syncWorkflowRunButton();
     assert(e.aiClipDurationEl.textContent === '00:00.00', 'missing duration uses zero');
     clip.duration = 5.5;
@@ -161,7 +178,8 @@ try {
     track.locked = true;
     await e._openAiOptimizeModal(clip);
     assert(!settings.hidden && seedInput.disabled && role.disabled, 'reopening defaults to Settings and respects locks');
-    assert(e.undos === e.saves && e.saves === 9, 'one undo and save per change');
+    assert(resource.disabled, 'locked Clip cannot change prompt inclusion');
+    assert(e.undos === e.saves && e.saves === 11, 'one undo and save per change');
     window.previewUI = e;
     document.querySelector('#result').textContent = 'PASS: Clip settings, embedded preview, shared buttons, scoped stop and standalone mode';
 } catch (error) {

@@ -15,9 +15,11 @@ from .cap_minimax_h3 import CAP_MiniMaxH3ReferenceToVideo
 from .cap_timeline_editor import (
     CAP_TimelineEditor,
     _add_material,
+    _append_prompt_visual_entries,
     _clip_visual_entries,
     _timeline_prompt_includes,
 )
+from .h3_prompt_mentions import prompt_reference_rows
 from .timecode import resolve_media_path
 
 
@@ -103,6 +105,8 @@ def _preview_data(
         return resolve_media_path(file, assets_dir="", location="input")
 
     entries = _clip_visual_entries(project, clip)
+    prompt_images = [row for row in prompt_reference_rows(project, clip) if row.get("kind", "image") == "image"]
+    _append_prompt_visual_entries(entries, prompt_images)
     image_refs = []
     video_refs = []
     for entry in entries:
@@ -112,7 +116,7 @@ def _preview_data(
         mid = _add_material(materials, seen, row, resolve_media)
         if not mid:
             continue
-        ref = {"id": mid}
+        ref = {"id": mid, "use_prompt": entry["use_prompt"]}
         if str(row.get("kind") or "image").lower() == "video":
             video_refs.append(ref)
         else:

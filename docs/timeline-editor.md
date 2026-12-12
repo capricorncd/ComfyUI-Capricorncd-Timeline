@@ -78,7 +78,13 @@ Open the editor from the node launcher (fullscreen shell). Edits sync back into 
 
 Importing, restoring and exporting Schema 4 projects preserves Clip prompts and existing global Prepend/Append prompts verbatim, without parsing or rearranging MiniMax H3 sections. Clip-local `overall_soundscape` stays in its Clip rather than being collected into the global Append prompt. Legacy field conversion also keeps Clip content out of global prompts.
 
-The last left-side tab, **Full Prompt**, is read-only and shows the same composed text used for generation: enabled global prefix → enabled asset descriptions → Clip prompt → enabled global append. It follows the inclusion controls and removes `//` comment lines; nothing is written back to the Clip prompt.
+Use **Settings → Include Prompts** to select the global prefix, asset descriptions, Clip prompt and global suffix. **Full Prompt** shows the composed text without `//` comment lines and leaves the editable fields unchanged.
+
+Reference an image with `@name` in a Clip or keyframe `<Subject N>` definition. The description saved in the timeline asset settings takes priority. Background generation reads the description from image metadata only when the saved text is missing.
+
+- With **Asset description** enabled, each image’s description appears before the next `@name` or at the end of the line for the last image.
+- Use `<description>` or `<描述>` to position the preceding image’s description. This works with the option off and replaces automatic placement for that mention when it is on. For example, `<Subject 1>: @Hero. <description> At the window.` becomes `<Subject 1>: @Hero. Black hair, white shirt. At the window.`
+- Mentions in ordinary prose add no descriptions. H3 replaces each name with its assigned reference tag and keeps the surrounding text.
 
 Rich prompt fields: with no text selected, **Ctrl+C** copies the current logical line; pasting that line with no selection inserts it below the current line. Text copied from a selection or another application pastes at the cursor. Pasting over a selection replaces it normally. Agent Prompt and Prompt Skill fields use the same editor: Ctrl+/ toggles `//` comments, which are omitted when generating. Markdown headings remain active text.
 
@@ -89,7 +95,7 @@ For ordinary H3 reference generation, `@asset name` resolves before submission t
 - The right side provides AI Optimize and Video Preview tabs. Preview-workflow import, clearing, Clip seed, preview resolution (MP), and load status are configured in Video Preview instead of the editor Settings dialog. Clicking the bottom Preview button switches to Video Preview before the preview workflow starts.
 - AI generation only writes the current `clip.prompt`; project-level Prepend and Append prompts change only through direct edits in their tabs or the project panel.
 - In the full-width asset preview, the eye icon to the left of Delete disables the current reference. Preview navigation and its count skip disabled references; the list keeps them available for re-enabling. If all are disabled, switch to the list to restore one. These changes support undo and respect track locks.
-- **Insert into Clip prompt**, below the asset description, inserts an H3-style Subject definition citing the selected image. Subject numbering follows the highest existing non-comment Subject label; Picture numbering follows enabled image order. The stored description is kept in its original language. The line goes immediately after the first non-comment `subject_definitions:` heading, or at the start if absent; the Clip prompt tab opens afterward. Empty descriptions, disabled/non-image resources and locked tracks cannot insert. The edit supports undo. This follows the label/provenance structure in the [official Ref2VA guide](https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/h3-prompt-writing/references/ref-en.txt), not an AI rewrite or translation.
+- **Insert into Clip prompt** inserts `- <Subject N>: @name.` when **Asset description** is enabled. Otherwise it inserts the Picture tag and the stored description. Subject numbering continues from the highest uncommented label. The line goes after the first uncommented `subject_definitions:` heading or at the start if absent. Insertion requires an enabled image with a description and an unlocked track. The edit supports undo.
 - “Provide to model” independently controls the current Clip prompt, asset descriptions, image/keyframe data, video-reference data, overlapping timeline audio data, and the current Clip's latest enabled generated video. The previous generated video is off by default; when enabled, the Agent treats it as a result to diagnose against the prompt and references, then corrects visual, action, camera, and continuity failures. Stored image-generation prompts are not sent to the Clip-prompt Agent.
 - Target prompt format selects the output contract for the Clip's video model, while generation mode selects multi-reference, first/last-frame, text-to-video, video-reference, or video-edit behavior. The execution model is selected separately from configured Agents such as ChatGPT or Gemini, or a local Qwen3-VL model.
 - Local Qwen3-VL does not receive audio. When audio data is enabled, use a configured Agent that accepts audio; audio usage can be automatic, performance-driven, lip-sync, or disabled. Enabled, unmuted audio-track clips overlapping the current Clip are source-trimmed, positioned, faded, and mixed into one WAV whose duration exactly matches the current Clip before it is sent.
@@ -298,7 +304,7 @@ Times are milliseconds snapped to the project `fps` frame grid: `start_ms` / `du
 | `source` | Optional; video trim: `in_ms` / `out_ms` / `duration_ms` |
 | `name` | Title |
 | `prompt` | Clip prompt. MiniMax H3 projects store `subject_definitions`, `summary`, and `retention_analysis` here |
-| `prompt_includes` | Enabled Clip parts: `clip` and/or `resource`; `resource` composes media `setting_description` values |
+| `prompt_includes` | `clip` includes the Clip prompt. `resource` appends the referenced image’s `setting_description` to its Subject definition. |
 | `use_prepend_prompt` | Whether to place the project `prepend_prompt` before this Clip’s prompt parts (default `true`) |
 | `use_append_prompt` | Whether to place the project `append_prompt` after this Clip’s prompt parts (default `true`) |
 | `use_media_prompts` | Compatibility field name; bool[] aligned with `media_ids`, controlling their asset descriptions |
@@ -349,8 +355,8 @@ MV and motion-comic project generators must split each MiniMax H3 result as foll
 - `prompt`: the complete `subject_definitions`, `summary`, and `retention_analysis` sections, including their headings.
 - `prompt`: stores the complete Clip prompt. For MiniMax H3 this includes `subject_definitions`, `summary`, `retention_analysis`, and `detailed_description` with their headings.
 - `settings.append_prompt`: keep both complete sound sections in the appended value: `overall_soundscape: ...`, then `non_diegetic_music: ...`; negative constraints follow them.
-- `prompt_includes`: use `clip` to include the complete Clip prompt and `resource` to include enabled media `setting_description` values. Legacy `media` values migrate to `resource`.
-- Prompt composition order is fixed: enabled `prepend_prompt` → enabled asset descriptions → enabled Clip prompt → enabled `append_prompt`.
+- Enabled prompt sections appear in the order `prepend_prompt`, Clip prompt, `append_prompt`.
+- `resource` controls automatic placement. Explicit `<description>` and `<描述>` markers work independently. Legacy `media` values migrate to `resource`.
 
 ### Example (schema 3, illustrative)
 

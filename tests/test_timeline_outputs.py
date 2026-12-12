@@ -14,6 +14,8 @@ node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'C
 contract = {n.targets[0].id: ast.literal_eval(n.value) for n in node.body
             if isinstance(n, ast.Assign) and n.targets[0].id in ('RETURN_NAMES', 'RETURN_TYPES')}
 execute = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == 'execute')
+append_refs = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_append_prompt_visual_entries')
+timeline_execute = compile(ast.Module(body=[append_refs, execute], type_ignores=[]), '<timeline execute>', 'exec')
 
 
 class TimelineOutputsTests(unittest.TestCase):
@@ -28,7 +30,7 @@ class TimelineOutputsTests(unittest.TestCase):
                          _timeline_prompt_includes=lambda c: ['clip'], _clip_seed=lambda c: 1,
                          _h3_motion_context_length=lambda c: c.get('h3_motion_context_length', 0),
                          _clip_image_refs=lambda e: [])
-        exec(compile(ast.Module(body=[execute], type_ignores=[]), '<timeline execute>', 'exec'), namespace)
+        exec(timeline_execute, namespace)
         first = dict(id='a', prompt='First', save_latent=True, generated_videos=[
             dict(file='b_previous_run.mp4', enabled=True, h3_context_from='b-video'),
             dict(file='disabled.mp4', enabled=False), dict(file='existing.mp4'), dict(file='older.mp4')])
@@ -127,7 +129,7 @@ class TimelineOutputsTests(unittest.TestCase):
             _clip_image_refs=lambda e: [], compose_reference_timeline=compose,
             _add_material=lambda materials, seen, row, resolve: row['id'],
             resolve_media_path=lambda name, **kw: name)
-        exec(compile(ast.Module(body=[execute], type_ignores=[]), '<timeline execute>', 'exec'), namespace)
+        exec(timeline_execute, namespace)
         unrelated = dict(id='unrelated', prompt='Old clip', reference_timeline={'videos': [{}]})
         previous = dict(id='previous', prompt='Previous', reference_timeline={'videos': [{}]},
                         generated_videos=[dict(file='existing.mp4')])
@@ -168,7 +170,7 @@ class TimelineOutputsTests(unittest.TestCase):
                          clear_clip_prompt_vl=lambda: None, _setting_prompt=lambda s, k: s.get(k, ''),
                          _safe_filename_part=lambda name, default: name or default,
                          plan_h3_clips=lambda clips, fps: None)
-        exec(compile(ast.Module(body=[execute], type_ignores=[]), '<timeline execute>', 'exec'), namespace)
+        exec(timeline_execute, namespace)
         audio = object()
         instance = SimpleNamespace(
             _project=lambda value: json.loads(value), _visual_segments=lambda clips: [],

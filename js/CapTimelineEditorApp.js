@@ -136,7 +136,7 @@ const SETTING_PROMPT_KEYS = [
     "prepend_prompt",
     "append_prompt",
 ];
-/** Prompt parts selectable through clip.prompt_includes, in fixed composition order. */
+/** Clip prompt and inline image descriptions stored in clip.prompt_includes. */
 const PROMPT_PART_KEYS = ["resource", "clip"];
 const PROMPT_PART_KEY_SET = new Set(PROMPT_PART_KEYS);
 const PROMPT_TOGGLE_KEYS = ["prepend_prompt", ...PROMPT_PART_KEYS, "append_prompt"];
@@ -4841,15 +4841,6 @@ export class CapTimelineEditorApp {
                     <cap-tab-button variant="ghost" class="cat-te-ai-tab cat-te-ai-right-tab" data-right-tab="videos">${T("gen_video_label")} (0/0)</cap-tab-button>
                   </div>
                   <div class="cat-te-ai-right-pane cat-te-ai-right-ai" data-right-pane="ai" hidden>
-                  <div class="cat-te-prompt-includes" aria-label="${T("prompt_includes_label")}">
-                    <div class="cat-te-prompt-includes-label">${T("prompt_includes_label")}</div>
-                    <div class="cat-te-prompt-includes-chips" role="group">
-                      <cap-button class="cat-te-prompt-include-chip" data-include="prepend_prompt" title="${T("prompt_include_prepend_title")}">${T("prompt_include_prepend")}</cap-button>
-                      <cap-button class="cat-te-prompt-include-chip" data-include="resource" title="${T("prompt_include_media_title")}">${T("prompt_include_media")}</cap-button>
-                      <cap-button class="cat-te-prompt-include-chip" data-include="clip" title="${T("prompt_include_clip_title")}">${T("prompt_include_clip")}</cap-button>
-                      <cap-button class="cat-te-prompt-include-chip" data-include="append_prompt" title="${T("prompt_include_append_title")}">${T("prompt_include_append")}</cap-button>
-                    </div>
-                  </div>
                   <div class="cat-te-ai-context">
                     <div class="cat-te-ai-context-title">${T("ai_context_title")}</div>
                     <div class="cat-te-ai-context-grid">
@@ -4942,6 +4933,15 @@ export class CapTimelineEditorApp {
                   <div class="cat-te-ai-skill-head"><span>RefMod</span><cap-button class="cat-te-refmod-pick-btn">${refModT('title')}</cap-button></div>
                   </div>
                   <div class="cat-te-ai-right-pane cat-te-ai-right-settings" data-right-pane="settings">
+                  <div class="cat-te-prompt-includes" aria-label="${T("prompt_includes_label")}">
+                    <div class="cat-te-prompt-includes-label">${T("prompt_includes_label")}</div>
+                    <div class="cat-te-prompt-includes-chips" role="group">
+                      <cap-button class="cat-te-prompt-include-chip" data-include="prepend_prompt" title="${T("prompt_include_prepend_title")}">${T("prompt_include_prepend")}</cap-button>
+                      <cap-button class="cat-te-prompt-include-chip" data-include="resource" title="${T("prompt_include_media_title")}">${T("prompt_include_media")}</cap-button>
+                      <cap-button class="cat-te-prompt-include-chip" data-include="clip" title="${T("prompt_include_clip_title")}">${T("prompt_include_clip")}</cap-button>
+                      <cap-button class="cat-te-prompt-include-chip" data-include="append_prompt" title="${T("prompt_include_append_title")}">${T("prompt_include_append")}</cap-button>
+                    </div>
+                  </div>
                   <cap-clip-settings>
                     <cap-button class="cat-te-model-preview-seed-use" size="small" disabled title="${T("preview_seed_hint")}">${T("preview_seed_use")}</cap-button>
                   </cap-clip-settings>
@@ -17552,6 +17552,7 @@ export class CapTimelineEditorApp {
             mediaType = String(this.mediaPreviewTypeCustom?.value || "").trim() || "other";
         }
         const name = this.mediaPreviewName?.value.trim() || file.split(/[\\/]/).pop() || file;
+        const settingDescription = String(this.mediaSettingDescription?.value || "");
         const gridPanels = Number(this.mediaPreviewGridPanels?.value) || 0;
         const flipHorizontal = this.mediaPreviewFlip?.checked === true;
         if (name !== (prev.name || file.split(/[\\/]/).pop() || file) || mediaType !== prev.mediaType || gridPanels !== (prev.gridPanels || 0) || flipHorizontal !== (prev.flipHorizontal === true)) this._recordUndo();
@@ -17559,7 +17560,7 @@ export class CapTimelineEditorApp {
             ...prev,
             name,
             generationPrompt: String(this.mediaGenerationPrompt?.value || ""),
-            settingDescription: String(this.mediaSettingDescription?.value || ""),
+            settingDescription,
             mediaType,
             gridPanels,
             flipHorizontal,
@@ -17567,6 +17568,8 @@ export class CapTimelineEditorApp {
         });
         if (name !== (prev.name || file.split(/[\\/]/).pop() || file)) {
             this._renameMediaPromptReferences(prev.name || file.split(/[\\/]/).pop() || file, name);
+        } else if (settingDescription !== prev.settingDescription) {
+            this._refreshFinalPromptDisplay();
         }
         this._saveToWidgets();
     }
@@ -20823,7 +20826,6 @@ export class CapTimelineEditorApp {
     _disableVisualPromptControls() {
         this._setVisualSettingsEnabled(false);
         if (this.promptInput) this.promptInput.disabled = true;
-        this._setPromptIncludesEnabled(false);
         try {
             setRichPromptValue(this.promptInput, "", false);
         } catch (err) {
@@ -20841,19 +20843,10 @@ export class CapTimelineEditorApp {
                 : key === "append_prompt"
                     ? useAppend !== false
                     : selected.includes(key);
-            chip.classList.toggle("is-active", enabled && active);
+            chip.classList.toggle("is-active", active);
             chip.setAttribute("aria-pressed", String(active));
         });
         this.promptIncludesHost?.classList.toggle("is-disabled", !enabled);
-    }
-
-    _syncPromptIncludesUi(meta) {
-        this._setPromptIncludesEnabled(
-            true,
-            normalizePromptIncludes(meta?.promptIncludes),
-            meta?.usePrependPrompt,
-            meta?.useAppendPrompt,
-        );
     }
 
     _updatePromptPanel() {
@@ -20891,11 +20884,9 @@ export class CapTimelineEditorApp {
             let m = this._meta.get(clip.id) || defaultImageMeta(this._trackIndex(clip.track));
             this._setVisualSettingsEnabled(true, m);
             if (this.promptInput) this.promptInput.disabled = false;
-            this._syncPromptIncludesUi(m);
             try {
                 m = this._ensureClipMeta(clip) || m;
                 this._setVisualSettingsEnabled(true, m);
-                this._syncPromptIncludesUi(m);
                 this._refreshFinalPromptDisplay(clip, m);
             } catch (err) {
                 console.error("[CapTE] clip meta / prompt fill failed", err);
@@ -21496,33 +21487,59 @@ export class CapTimelineEditorApp {
         return stripPromptComments(text).trim();
     }
 
+    // Expand image metadata only in the composed text. Keep editable @mentions
+    // intact so changes to the image description also reach the next run.
     _composeFinalPrompt(clip, meta = null) {
         if (!clip) return "";
         const m = meta || this._ensureClipMeta(clip);
         const includes = normalizePromptIncludes(m.promptIncludes);
-        const values = {
-            clip: m.prompt,
-            resource: this._clipItems(m)
-                .filter((item) => item.enabled !== false && item.useMediaPrompt !== false)
-                .map((item) => {
-                    const media = (item.id && this._findMediaById(item.id)) || this._findMedia(item.kind, item.file);
-                    return this._stripPromptComments(media?.setting_description);
-                })
-                .filter(Boolean)
-                .join("\n\n"),
-        };
         const parts = [];
         const prepend = this._stripPromptComments(this._readSettingPrompt("prepend_prompt"));
         if (m.usePrependPrompt !== false && prepend) parts.push(prepend);
-        for (const key of ["resource", "clip"]) {
-            if (!includes.includes(key)) continue;
-            const text = this._stripPromptComments(values[key]);
-            if (!text) continue;
-            parts.push(text);
-        }
+        const text = this._stripPromptComments(m.prompt);
+        if (includes.includes("clip") && text) parts.push(text);
         const append = this._stripPromptComments(this._readSettingPrompt("append_prompt"));
         if (m.useAppendPrompt !== false && append) parts.push(append);
-        return parts.join("\n\n");
+        const prompt = parts.join("\n\n");
+        const automatic = includes.includes("resource");
+        const placeholder = /<(?:描述|description)>/gi;
+        if (!prompt.includes("@") || (!automatic && prompt.search(placeholder) < 0)) return prompt;
+
+        const excluded = new Set(this._clipItems(m)
+            .filter(item => item.enabled === false || item.useMediaPrompt === false).map(item => item.id));
+        const assets = this._projectResources.map(row => ({
+            name: String(row.name || row.file.split(/[\\/]/).pop()).trim(), row,
+        })).filter(asset => prompt.includes("@" + asset.name));
+        return prompt.split("\n").map(line => {
+            if (!/^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\s*)?<Subject\s+\d+>\s*(?:[:：]|来自|from\b|@)/i.test(line)) return line;
+            // Each @name owns the text up to the next mention. An explicit position
+            // overrides automatic placement for this image only, even with the toggle off.
+            let result = "";
+            let cursor = 0;
+            for (const {assets: matches, end} of assetMentionRanges(line, assets)) {
+                if (matches.length !== 1) continue;
+                const {row} = matches[0];
+                if (row.kind !== "image" || excluded.has(row.id)) continue;
+                const next = line.slice(end).search(/(?<![A-Za-z0-9_@])@(?=\S)/);
+                const stop = next < 0 ? line.length : end + next;
+                const tail = line.slice(end, stop);
+                const description = this._stripPromptComments(row.setting_description)
+                    .split("\n").map(part => part.trim()).filter(Boolean).join(" ");
+                let expanded;
+                if (tail.search(placeholder) >= 0) {
+                    expanded = tail.replace(placeholder, () => description);
+                    // Preserve the @name boundary when the marker directly follows it.
+                    if (/^[\p{L}\p{N}_]/u.test(expanded)) expanded = " " + expanded;
+                } else if (automatic && description && !tail.includes(description)) {
+                    expanded = tail.trimEnd() + " " + description + (next < 0 ? "" : " ");
+                } else {
+                    continue;
+                }
+                result += line.slice(cursor, end) + expanded;
+                cursor = stop;
+            }
+            return result + line.slice(cursor);
+        }).join("\n");
     }
 
     _refreshFinalPromptDisplay(clip = this._selClip, meta = null) {
@@ -21783,6 +21800,10 @@ export class CapTimelineEditorApp {
         const prompt = this._stripPromptComments(currentPrompt);
         const used = [...prompt.matchAll(/<Subject\s+(\d+)>/gi)].map(match => Number(match[1]));
         const subject = used.reduce((max, n) => Math.max(max, n), 0) + 1;
+        if (meta.promptIncludes?.includes("resource")) {
+            const name = media.name || media.file.split(/[\\/]/).pop();
+            return `- <Subject ${subject}>: @${name}.`;
+        }
         return `- <Subject ${subject}> 来自 <Picture ${picture}>。${description}${/[。！？.!?]$/.test(description) ? "" : "。"}`;
     }
 
@@ -22007,6 +22028,7 @@ export class CapTimelineEditorApp {
         if (clip) {
             const point = this._aiOptimizeKeyframe?.point;
             const disabled = this._aiOptimizeBusy || !!clip.track.locked;
+            this._setPromptIncludesEnabled(!disabled, meta.promptIncludes, meta.usePrependPrompt, meta.useAppendPrompt);
             this.promptClipSettings.configure(meta, point ? point.generation : meta, disabled);
             this._syncPreviewSeedButton();
             this.aiTargetAgentSelect.value = meta.agent;
@@ -22103,7 +22125,6 @@ export class CapTimelineEditorApp {
         if (this.modelPreviewMegapixelsInput) this.modelPreviewMegapixelsInput.value = String(this._previewMegapixels());
         this._updateModelPreviewConfigName();
         this._setAiOptimizeSrcTab(this._aiOptimizeSrc || "clip");
-        this._syncPromptIncludesUi(meta);
         if (reloadModels) await this._loadAiOptimizeModels();
         await this._loadAiAgentPrompt(meta.agent, meta.clipRole);
         this._syncAiOptimizeNavButtons();
@@ -22459,9 +22480,10 @@ export class CapTimelineEditorApp {
     }
 
     _onPromptIncludeToggle(key) {
-        if (!this._selClip || !PROMPT_TOGGLE_KEY_SET.has(key)) return;
+        const clip = this._findClipById(this._aiOptimizeClipId);
+        if (!clip || clip.track?.locked || !PROMPT_TOGGLE_KEY_SET.has(key)) return;
         this._recordUndo();
-        const m = this._meta.get(this._selClip.id) ?? defaultImageMeta();
+        const m = this._ensureClipMeta(clip);
         if (key === "prepend_prompt") {
             m.usePrependPrompt = m.usePrependPrompt === false;
         } else if (key === "append_prompt") {
@@ -22473,9 +22495,8 @@ export class CapTimelineEditorApp {
                 : [...current, key];
             m.promptIncludes = PROMPT_PART_KEYS.filter((k) => next.includes(k));
         }
-        this._meta.set(this._selClip.id, m);
-        this._syncPromptIncludesUi(m);
-        this._refreshFinalPromptDisplay(this._selClip, m);
+        this._setPromptIncludesEnabled(true, m.promptIncludes, m.usePrependPrompt, m.useAppendPrompt);
+        this._refreshFinalPromptDisplay();
         this._saveToWidgets();
     }
 
@@ -22712,6 +22733,9 @@ export class CapTimelineEditorApp {
                     row.use_prepend_prompt = m.usePrependPrompt !== false;
                     row.use_append_prompt = m.useAppendPrompt !== false;
                     row.media_enabled = items.map((item) => item.enabled !== false);
+                    if (items.some(item => item.useMediaPrompt === false)) {
+                        row.use_media_prompts = items.map(item => item.useMediaPrompt !== false);
+                    }
                     row.auto_prompt = !!m.autoPrompt;
                     row.prompt_skills = copyPromptSkills(m.promptSkills);
                     row.reference_previous = !!m.referencePrevious;

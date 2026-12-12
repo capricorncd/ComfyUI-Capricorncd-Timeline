@@ -10,6 +10,8 @@ from .audio_envelope import apply_volume_points
 from .media_speed import playback_rate
 
 from .cap_te_notify import EVENT_CLIP_RUNNING, notify_timeline
+from .cap_load_image_metadata import read_asset_metadata
+from .h3_prompt_mentions import append_subject_descriptions
 from .prompt_text import strip_comment_lines
 from .timecode import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, resolve_media_path
 
@@ -248,8 +250,50 @@ class CAP_DataJsonClipParser:
                         *, style_prompt: str = "", non_diegetic_music: str = "",
                         negative_prompt: str = "", prompt_concat_order=None,
                         prepend_prompt: str | None = None, append_prompt: str | None = None) -> str:
-        if clip.get("auto_prompt") and clip.get("h3_generated_prompt"):
-            return strip_comment_lines(clip["h3_generated_prompt"]).strip()
+        timeline = prepend_prompt is not None or append_prompt is not None
+        generated = clip.get("auto_prompt") and clip.get("h3_generated_prompt")
+        if generated:
+            prompt = strip_comment_lines(generated).strip()
+        elif timeline:
+            includes = self._timeline_prompt_includes(clip)
+            parts = [
+                prepend_prompt if clip.get("use_prepend_prompt", True) is not False else "",
+                clip.get("prompt") if "clip" in includes else "",
+                append_prompt if clip.get("use_append_prompt", True) is not False else "",
+            ]
+            clean = (self._strip_comment_lines(part or "").strip() for part in parts)
+            prompt = "\n\n".join(part for part in clean if part)
+        else:
+            prompt = self._compose_legacy_prompt(clip, global_prompt, materials, style_prompt,
+                                                 non_diegetic_music, negative_prompt, prompt_concat_order)
+        if "@" not in prompt or materials is None:
+            return prompt
+
+        # Standalone Clip JSON can carry the image directly on the reference.
+        rows = {}
+        for ref in self._ref_list(clip.get("images")) + self._ref_list(clip.get("videos")):
+            if isinstance(ref, dict) and (ref.get("use_prompt") is False or ref.get("enabled") is False):
+                continue
+            mid = self._ref_id(ref)
+            row = materials.get(mid, ref)
+            if isinstance(row, dict):
+                rows[mid or row.get("file")] = row
+
+        # Background runs can have only the file reference. Read its metadata lazily
+        # and never merge an old embedded description into the edited timeline text.
+        def description_for(row):
+            description = str(row.get("setting_description") or "").strip()
+            if description or not row.get("file"):
+                return description
+            path = self._resolved_material_path(row.get("id") or row["file"], rows, row["file"])
+            return read_asset_metadata(path, "image")["description"] if os.path.isfile(path) else ""
+
+        includes = self._timeline_prompt_includes(clip) if timeline else clip.get("prompt_includes") or []
+        return append_subject_descriptions(prompt, rows.values(), automatic="resource" in includes,
+                                           description_for=description_for)
+
+    def _compose_legacy_prompt(self, clip, global_prompt, materials, style_prompt, non_diegetic_music,
+                               negative_prompt, prompt_concat_order):
         includes = set(self._clip_prompt_includes(clip))
         order = self._normalize_prompt_concat_order(prompt_concat_order)
         materials = materials if isinstance(materials, dict) else {}
@@ -271,28 +315,10 @@ class CAP_DataJsonClipParser:
                 clip.get("detailed_description") or clip.get("ai_prompt") or ""
             ).strip(),
             "media": "\n\n".join(media_parts),
-            "resource": "\n\n".join(media_parts),
             "non_diegetic_music": self._strip_comment_lines(non_diegetic_music).strip(),
             "negative": self._strip_comment_lines(negative_prompt).strip(),
         }
-        parts = []
-        if prepend_prompt is not None or append_prompt is not None:
-            includes = set(self._timeline_prompt_includes(clip))
-            order = ("resource", "clip")
-            prepend = self._strip_comment_lines(prepend_prompt or "").strip()
-            if clip.get("use_prepend_prompt", True) is not False and prepend:
-                parts.append(prepend)
-        for key in order:
-            if key not in includes:
-                continue
-            text = texts.get(key) or ""
-            if text:
-                parts.append(text)
-        if prepend_prompt is not None or append_prompt is not None:
-            append = self._strip_comment_lines(append_prompt or "").strip()
-            if clip.get("use_append_prompt", True) is not False and append:
-                parts.append(append)
-        return "\n\n".join(part for part in parts if part)
+        return "\n\n".join(texts[key] for key in order if key in includes and texts.get(key))
 
     def _ref_id(self, ref) -> str:
         if isinstance(ref, dict):
@@ -576,6 +602,8 @@ class CAP_DataJsonClipParser:
             entry = self._visual_ref_entry(ref, materials)
             if entry is None:
                 continue
+            if isinstance(ref, dict) and ref.get("use_prompt") is False:
+                entry["use_prompt"] = False
             _remember(entry.get("id"))
             if entry.get("kind") == "video":
                 videos.append(entry)

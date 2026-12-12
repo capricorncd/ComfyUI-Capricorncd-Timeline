@@ -117,6 +117,16 @@ def _clip_visual_entries(project: dict, clip: dict) -> list[dict]:
     return out
 
 
+def _append_prompt_visual_entries(entries: list, prompt_refs: list) -> None:
+    """Include @mentions outside the Clip strip without re-enabling a disabled image's description."""
+    visible_ids = {entry["id"] for entry in entries if entry.get("enabled")}
+    disabled_ids = {entry["id"] for entry in entries if not entry.get("enabled")}
+    for ref in prompt_refs:
+        if ref.get("kind") != "audio" and ref.get("id") not in visible_ids:
+            entries.append({"row": ref, "id": ref["id"], "enabled": True,
+                            "use_prompt": ref["id"] not in disabled_ids, "prompt_only": True})
+
+
 def _clip_image_refs(entries: list) -> list[dict]:
     out = []
     for entry in entries or []:
@@ -786,10 +796,7 @@ class CAP_TimelineEditor:
             prompt_refs = prompt_reference_rows(project, clip)
             if clip.get("reference_timeline"):
                 prompt_refs = [ref for ref in prompt_refs if ref.get("kind") not in ("video", "audio")]
-            visible_ids = {entry["id"] for entry in entries if entry.get("enabled")}
-            for ref in prompt_refs:
-                if ref.get("kind") != "audio" and ref.get("id") not in visible_ids:
-                    entries.append({"row": ref, "id": ref["id"], "enabled": True, "use_prompt": True, "prompt_only": True})
+            _append_prompt_visual_entries(entries, prompt_refs)
             has_media = any(e.get("enabled") and e.get("id") for e in entries)
             has_prompt = bool(_strip_comment_lines(clip.get("prompt") or "").strip())
             # Empty package clips are timeline placeholders (preview only).

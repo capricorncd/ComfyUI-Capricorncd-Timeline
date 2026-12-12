@@ -31,27 +31,31 @@ def prompt_materials(data, row, parser, video_frame_count=0, video_frame_mode="u
         entry = parser._visual_ref_entry(ref, materials)
         if entry is None:
             continue
-        material = materials.get(parser._ref_id(ref), {})
-        entry["name"] = asset_name(entry)
-        entry["setting_description"] = material.get("setting_description", "")
+        material = materials.get(parser._ref_id(ref))
+        if material is None:
+            material = dict(ref) if isinstance(ref, dict) else {}
+        entry["name"] = asset_name(material) or asset_name(entry)
+        entry["setting_description"] = str(material.get("setting_description") or "").strip()
         path, kind = entry["file"], entry["kind"]
         start = len(pictures) + 1
         frame_mapping = ""
         if kind == "image":
-            metadata = read_image_metadata(path)
-            raw = json.loads(metadata["raw"])["info"].get("ImageAssetMetadata", {})
-            if isinstance(raw, str):
-                try:
-                    raw = json.loads(raw)
-                except ValueError:
-                    raw = {}
-            if isinstance(raw, dict) and raw.get("schema_version") == 1:
-                description = raw.get("setting_description") or ""
-                constraints = raw.get("consistency_constraints") or []
+            if not entry["setting_description"]:
+                metadata = read_image_metadata(path)
+                description = metadata.get("description", "")
+                material["setting_description"] = description
+                raw = json.loads(metadata["raw"])["info"].get("ImageAssetMetadata", {})
+                if isinstance(raw, str):
+                    try:
+                        raw = json.loads(raw)
+                    except ValueError:
+                        raw = {}
+                constraints = []
+                if isinstance(raw, dict) and raw.get("schema_version") == 1:
+                    constraints = raw.get("consistency_constraints") or []
                 if not isinstance(constraints, list):
                     constraints = [constraints]
-                entry["setting_description"] = "\n".join(str(value) for value in
-                    (description, *constraints, entry["setting_description"]) if value)
+                entry["setting_description"] = "\n".join(str(value) for value in (description, *constraints) if value)
             with Image.open(path) as image:
                 pictures.append(ImageOps.exif_transpose(image).convert("RGB"))
         elif kind == "video":
@@ -177,7 +181,7 @@ def generate_h3_prompts(clip, data, config, progress=None):
         source = dict(row)
         source.pop("h3_generated_prompt", None)
         send_attachments = config.get("send_attachments", True)
-        materials, files, images, mapping = {}, [], None, []
+        materials, files, images, mapping = None, [], None, []
         if send_attachments:
             materials, files, images, mapping = prompt_materials(data, source, parser, config.get("video_frame_count", 0),
                 config.get("video_frame_mode", "uniform"), config.get("video_frame_numbers", ""))

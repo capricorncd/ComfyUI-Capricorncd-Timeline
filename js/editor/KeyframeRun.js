@@ -26,11 +26,13 @@ export function parseIntervalSelection(value, count) {
 
 export function keyframeIntervals(duration, fps, points = []) {
     const end = Math.round(duration * fps);
-    const starts = new Map([[0, {description: ''}]]);
+    const starts = new Map();
     for (const point of points) {
         const frame = Math.round(point.time * fps);
         if (frame >= 0 && frame < end) starts.set(frame, point);
     }
+    if (!starts.size) return [];
+    if (!starts.has(0)) starts.set(0, {description: ''});
     const frames = [...starts.keys()].sort((a, b) => a - b);
     return frames.map((start, i) => ({start_frame: start, end_frame: frames[i + 1] ?? end, prompt: starts.get(start).description || '', ...(starts.get(start).generation ? {generation: {...starts.get(start).generation}} : {})}));
 }
@@ -41,12 +43,12 @@ function clipKeyframeRun(editor, clip) {
     const target = editor._directorKeyframes.target(clip);
     if (!target) return null;
     const saved = editor._directorKeyframes.points(target);
-    if (target.local && !saved.length) return null;
     const fps = editor.getFps();
     const points = saved.map(point => ({
         time: (point.time - target.start) / target.rate, description: point.description, generation: point.generation,
     }));
     const intervals = keyframeIntervals(clip.duration, fps, points);
+    if (!intervals.length) return null;
     for (const [index, interval] of intervals.entries()) {
         interval.generation = {useAudioTrackAudio: false, autoPrompt: false, saveLatent: false,
             referencePrevious: false, seed: -1, ...interval.generation};

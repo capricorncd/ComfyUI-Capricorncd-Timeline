@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source = readFileSync(new URL('../js/editor/KeyframeRun.js', import.meta.url), 'utf8');
-const {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun, intervalPreviewParts} = new Function('makeT', 'referenceTimeline', source.replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '') + '\nreturn {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun, intervalPreviewParts};')(() => () => '', editor => editor.refs);
+const {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun, intervalPreviewParts, confirmKeyframeRun} = new Function('makeT', 'referenceTimeline', source.replace(/^import .*;\r?\n/gm, '').replaceAll('export ', '') + '\nreturn {parseIntervalSelection, keyframeIntervals, addKeyframeVideo, selectedKeyframeRun, intervalPreviewParts, confirmKeyframeRun};')(() => () => '', editor => editor.refs);
 const selected = parseIntervalSelection('1,3,5-90', 100);
 assert(selected.has(90)); assert(!selected.has(91)); assert(!selected.has(2)); assert.equal(selected.size, 88);
 assert.equal(parseIntervalSelection('', 10), null);
@@ -43,6 +43,17 @@ editor._directorKeyframes.selection.point=points[1];
 request=selectedKeyframeRun(editor);
 assert.deepEqual(request.keyframe_runs[0].intervals,[{start_frame:96,end_frame:216,prompt:'middle',generation:{useAudioTrackAudio:false,autoPrompt:false,saveLatent:false,referencePrevious:false,seed:-1}}]);
 assert.deepEqual(request.keyframe_runs[0].reference,{id:'source',start:10,rate:2});
+{
+    const savedPoints = editor._directorKeyframes.points;
+    for (const marks of [[], [{time: 8}, {time: 34}]]) {
+        editor._directorKeyframes.points = () => marks;
+        assert.deepEqual(await confirmKeyframeRun(editor, [clip]), {},
+            'Empty and out-of-window reference markers queue the whole Clip without a dialog');
+    }
+    editor._directorKeyframes.points = savedPoints;
+    assert.deepEqual(keyframeIntervals(2, 24, [{time: 1}]).map(row => row.start_frame), [0, 24]);
+    assert.deepEqual(keyframeIntervals(2, 24, [{time: 0}]).map(row => row.start_frame), [0]);
+}
 const appSource=readFileSync(new URL('../js/CapTimelineEditorApp.js',import.meta.url),'utf8');
 const start=appSource.indexOf('    async _runSelectedKeyframeDownstream(');
 const runSelected=new Function('selectedKeyframeRun','return ({'+appSource.slice(start,appSource.indexOf('\n    }',start)+6)+'})._runSelectedKeyframeDownstream;')(selectedKeyframeRun);

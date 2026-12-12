@@ -24,6 +24,11 @@ const app = {_timeline: timeline, _selClip: clip, getFps: () => 24, _ensureClipM
     _recordUndo() {records++;}, _saveToWidgets() {saves++;}, _refreshFinalPromptDisplay() {}, _updateClipInfoPanel() {}};
 editor = new DirectorKeyframes(app, panel, type => type === 'image');
 assert.deepEqual(shotWindow(clip, videoTrimSource(app)), {start: 10, rate: 1, duration: 5});
+meta.video_shots = {source_id: clip.id, points: []};
+editor.sync(clip);
+assert.deepEqual(editor.points(editor.target(clip)), [], 'Opening a cleared video-reference Clip keeps its markers empty');
+delete meta.video_shots;
+delete media.video_shots;
 editor.sync(clip);
 assert.deepEqual(media.video_shots, {source_id: 'original', points: [{time: 10, description: ''}]});
 editor.add(clip, 22);

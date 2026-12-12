@@ -70,7 +70,10 @@ export class DirectorKeyframes {
         let markers = clip?.el?.querySelector('cap-shot-markers');
         if (!target) { markers?.remove(); return; }
         if (!target.media.video_shots) {
-            target.media.video_shots = {source_id: target.source.item.id, points: target.local ? [] : [{time: target.start, description: ''}]};
+            const clipShots = this.app._ensureClipMeta(clip).video_shots;
+            const cleared = clipShots?.source_id === clip.id && clipShots.points?.length === 0;
+            target.media.video_shots = {source_id: target.source.item.id,
+                points: target.local || cleared ? [] : [{time: target.start, description: ''}]};
         }
         if (!markers) {
             markers = document.createElement('cap-shot-markers');

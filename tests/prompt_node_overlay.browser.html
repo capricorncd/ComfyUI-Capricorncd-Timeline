@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rich Prompt Input toolbar lifecycle</title>
+<script type="importmap">
+{"imports":{"/scripts/app.js":"data:text/javascript,export const app={registerExtension(extension){this.extension=extension}}"}}
+</script>
+<canvas></canvas>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import { app } from '/scripts/app.js';
+import '../js/prompt_input_rich.js';
+
+const result = document.querySelector('#result');
+const assert = (ok, message) => { if (!ok) throw Error(message); };
+const waitForRetry = () => new Promise(resolve => setTimeout(resolve, 120));
+const canvas = document.querySelector('canvas');
+const nodes = new Map();
+const graph = {getNodeById: id => nodes.get(id)};
+app.canvas = {graph, canvas, convertOffsetToCanvas: point => point};
+const bars = () => document.querySelectorAll('.cap-ui-node-btn-wrap');
+class PromptNode {
+    comfyClass = 'CAP_RichPromptInput';
+    pos = [20, 80];
+    size = [300, 180];
+    widgets = [{name: 'prompt', value: 'text'}];
+    constructor(id) {
+        this.id = id;
+        app.extension.nodeCreated?.(this);
+    }
+    add() {
+        nodes.set(this.id, this);
+        this.graph = graph;
+        this.onAdded?.(graph);
+    }
+    remove() {
+        this.onRemoved();
+        this.graph = null;
+        nodes.delete(this.id);
+    }
+}
+try {
+    await app.extension.beforeRegisterNodeDef(PromptNode, {name: 'CAP_RichPromptInput'});
+    const node = new PromptNode(1);
+    assert(!bars().length, 'a node outside the graph has no canvas toolbar');
+    node.add();
+    node.configure({});
+    node.onAfterGraphConfigured();
+    assert(bars().length === 1 && bars()[0].children.length === 3, 'one toolbar with three actions');
+    assert(app.canvas._capTitleOverlayCbs.size === 1, 'one redraw callback per node');
+    node.remove();
+    const ta = document.createElement('textarea');
+    node.widgets[0].inputEl = ta;
+    document.body.append(ta);
+    await waitForRetry();
+    app.canvas.onDrawForeground();
+    assert(!bars().length && !ta._capRichAttached, 'late widget mount cannot revive the removed node');
+    node.add();
+    assert(bars().length === 1 && ta._capRichAttached, 'adding the node again restores its toolbar and editor');
+    node.remove();
+    assert(!ta._capRichAttached && !bars().length, 'removing a mounted node detaches both controls');
+    ta.remove();
+
+    app.canvas.canvas = null;
+    const pending = new PromptNode(2);
+    pending.add();
+    pending.remove();
+    app.canvas.canvas = canvas;
+    const replacement = new PromptNode(2);
+    replacement.add();
+    await waitForRetry();
+    window.dispatchEvent(new Event('resize'));
+    assert(bars().length === 1 && bars()[0] === replacement._capPlibBtnWrap, 'delayed anchor cannot reuse a deleted node ID');
+    app.canvas.graph = {};
+    app.canvas.onDrawForeground();
+    assert(bars()[0].style.display === 'none', 'a different displayed graph hides the toolbar');
+    app.canvas.graph = graph;
+    app.canvas.onDrawForeground();
+    assert(bars()[0].style.display !== 'none', 'returning to the graph shows the toolbar');
+
+    const reused = new PromptNode(2);
+    reused.add();
+    app.canvas.onDrawForeground();
+    assert(bars().length === 1 && bars()[0] === reused._capPlibBtnWrap, 'redraw discards a stale owner even without onRemoved');
+    reused.remove();
+    assert(!bars().length && !app.canvas._capTitleOverlayCbs.size, 'no orphan buttons or callbacks');
+
+    const host = document.createElement('div');
+    host.dataset.nodeId = '3';
+    host.innerHTML = '<div class="lg-node-header"></div>';
+    document.body.append(host);
+    const vueNode = new PromptNode(3);
+    vueNode.add();
+    assert(host.firstChild.contains(bars()[0]), 'DOM node toolbar belongs to its header');
+    vueNode.remove();
+    await waitForRetry();
+    assert(!bars().length, 'header observers stay disconnected after removal');
+    result.textContent = 'PASS: prompt node removal, delayed mounts and re-add';
+} catch (error) {
+    result.textContent = 'FAIL: ' + error.stack;
+    throw error;
+}
+</script>

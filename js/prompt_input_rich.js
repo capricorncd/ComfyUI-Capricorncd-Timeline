@@ -9,6 +9,7 @@ import {
     addPromptHistory,
     ensurePromptLibraryButtons,
     rememberPromptCaret,
+    removePromptLibraryButtons,
 } from "./cap_prompt_library.js";
 import {
     applyWidgetValuesByNames,
@@ -39,7 +40,7 @@ function repairLegacyPromptValues(node, info) {
 
 function ensureRichBind(widget) {
     const ta = resolvePromptTextarea(widget);
-    if (!ta) return false;
+    if (!ta?.isConnected) return false;
     if (widget._capBoundTa && widget._capBoundTa !== ta) {
         detachRichPromptHandler(widget._capBoundTa);
         widget._capBoundTa = null;
@@ -63,6 +64,8 @@ function setupNodeUi(node, info = null) {
     const prompt = getPromptWidget(node);
     if (!prompt) return;
     if (info) repairLegacyPromptValues(node, info);
+    if (!node.graph) return;
+    clearTimeout(node._capPromptSyncTimer);
     const snapshot = captureWidgetValues(node);
     delete prompt.computedHeight;
     delete prompt._capLayoutKey;
@@ -70,18 +73,13 @@ function setupNodeUi(node, info = null) {
     delete prompt._capAppliedH;
     ensurePromptLibraryButtons(node);
     restoreWidgetValues(node, snapshot);
-    ensureRichBind(prompt);
-    ensurePromptLibraryButtons(node);
+    trySyncPromptDisplay(node);
 }
 
 function trySyncPromptDisplay(node, tries = 0) {
     const prompt = getPromptWidget(node);
-    if (!prompt) return;
-    if (ensureRichBind(prompt)) {
-        ensurePromptLibraryButtons(node);
-        return;
-    }
-    if (tries < 80) setTimeout(() => trySyncPromptDisplay(node, tries + 1), 50);
+    if (node.graph?.getNodeById(node.id) !== node || !prompt || ensureRichBind(prompt)) return;
+    if (tries < 80) node._capPromptSyncTimer = setTimeout(() => trySyncPromptDisplay(node, tries + 1), 50);
 }
 
 function recordHistoryFromNode(node) {
@@ -96,17 +94,23 @@ app.registerExtension({
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== NODE_CLASS) return;
 
+        // LiteGraph also constructs temporary nodes that never enter a graph or receive onRemoved.
+        const onAdded = nodeType.prototype.onAdded;
+        nodeType.prototype.onAdded = function () {
+            const result = onAdded?.apply(this, arguments);
+            if (!app.configuringGraph) setupNodeUi(this);
+            return result;
+        };
+
         const onRemoved = nodeType.prototype.onRemoved;
         nodeType.prototype.onRemoved = function () {
+            clearTimeout(this._capPromptSyncTimer);
+            removePromptLibraryButtons(this);
             const prompt = getPromptWidget(this);
             if (prompt?._capBoundTa) {
                 detachRichPromptHandler(prompt._capBoundTa);
                 prompt._capBoundTa = null;
             }
-            this._capPlibBtnWrap?.remove?.();
-            this._capPlibBtnWrap = null;
-            for (const fn of this._capOverlayCleanups ?? []) fn();
-            this._capOverlayCleanups = [];
             return onRemoved?.apply(this, arguments);
         };
 
@@ -123,7 +127,6 @@ app.registerExtension({
         nodeType.prototype.configure = function (info) {
             const result = configure?.apply(this, arguments);
             setupNodeUi(this, info);
-            trySyncPromptDisplay(this);
             return result;
         };
 
@@ -131,7 +134,6 @@ app.registerExtension({
         nodeType.prototype.onAfterGraphConfigured = function () {
             onAfterGraphConfigured?.apply(this, arguments);
             setupNodeUi(this);
-            trySyncPromptDisplay(this);
         };
 
         const onExecuted = nodeType.prototype.onExecuted;
@@ -139,12 +141,5 @@ app.registerExtension({
             onExecuted?.apply(this, arguments);
             recordHistoryFromNode(this);
         };
-    },
-
-    nodeCreated(node) {
-        if (node.comfyClass !== NODE_CLASS) return;
-        if (app.configuringGraph) return;
-        setupNodeUi(node);
-        trySyncPromptDisplay(node);
     },
 });

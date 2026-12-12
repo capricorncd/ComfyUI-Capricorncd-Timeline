@@ -1166,35 +1166,47 @@ function bindPromptHeaderButtons(wrap, node, openHistory, openPreset) {
     };
 }
 
-function ensurePromptHeaderOverlay(node, openHistory, openPreset, tries = 0) {
+export function removePromptLibraryButtons(node) {
+    clearTimeout(node._capPlibAnchorTimer);
+    for (const cleanup of node._capOverlayCleanups ?? []) cleanup();
+    node._capOverlayCleanups = [];
+    node._capPlibBtnWrap?.remove();
+    node._capPlibBtnWrap = null;
+}
+
+function ensurePromptHeaderOverlay(node, openHistory, openPreset) {
+    if (node._capPlibBtnWrap) return;
     ensureCapUiCss();
-    let wrap = node._capPlibBtnWrap;
-    if (!wrap) {
-        wrap = document.createElement("div");
-        wrap.className = "cap-ui-node-btn-wrap cap-ui-node-btn-wrap--row";
-        node._capPlibBtnWrap = wrap;
-    }
+    const wrap = document.createElement("div");
+    wrap.className = "cap-ui-node-btn-wrap cap-ui-node-btn-wrap--row";
+    node._capPlibBtnWrap = wrap;
     bindPromptHeaderButtons(wrap, node, openHistory, openPreset);
 
-    const vueEl = findVueNodeEl(node);
     const anchor = () => {
-        if (vueEl || findVueNodeEl(node)) {
+        // A redraw can outlive the node or find a different node reusing its ID.
+        if (node._capPlibBtnWrap !== wrap) return null;
+        if (node.graph?.getNodeById(node.id) !== node) {
+            removePromptLibraryButtons(node);
+            return null;
+        }
+        if (findVueNodeEl(node)) {
             return positionOverlayInNodeHeader(node, wrap)
                 ?? positionOverlayFixedToHeader(node, wrap);
         }
         return positionOverlayOnCanvasTitle(node, wrap)
             ?? hoistNodeOverlay(node, wrap, { top: 4, left: 6 });
     };
-    const host = anchor();
-    if (!host) {
-        if (tries < 80) setTimeout(() => ensurePromptHeaderOverlay(node, openHistory, openPreset, tries + 1), 50);
-        return;
-    }
-    if (vueEl || findVueNodeEl(node)) {
-        watchNodeOverlayAnchor(node, wrap, anchor, "plib");
-    } else {
-        watchCanvasTitleOverlay(node, wrap, anchor, "plib");
-    }
+    const attach = (tries = 0) => {
+        if (!anchor()) {
+            if (node._capPlibBtnWrap !== wrap) return;
+            if (tries >= 80) return removePromptLibraryButtons(node);
+            node._capPlibAnchorTimer = setTimeout(() => attach(tries + 1), 50);
+            return;
+        }
+        if (findVueNodeEl(node)) watchNodeOverlayAnchor(node, wrap, anchor, "plib");
+        else watchCanvasTitleOverlay(node, wrap, anchor, "plib");
+    };
+    attach();
 }
 
 export function ensurePromptLibraryButtons(node) {

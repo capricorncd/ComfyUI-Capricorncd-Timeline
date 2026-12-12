@@ -92,7 +92,12 @@ def restore_draft(data, version_id):
         raise ValueError("Select a first-pass version belonging to this director Clip.")
     snapshot = copy.deepcopy(manifest["data"])
     row = snapshot["clips"][manifest["index"]]
-    if snapshot["fps"] != data["fps"] or row["end_ms"] - row["start_ms"] != current[0]["end_ms"] - current[0]["start_ms"]:
+    saved_duration = row["end_ms"] - row["start_ms"]
+    current_duration = current[0]["end_ms"] - current[0]["start_ms"]
+    # Rebasing frame-aligned endpoints can change their integer-ms difference by one.
+    same_duration = (abs(saved_duration - current_duration) <= 1
+                     and round(saved_duration * data["fps"] / 1000) == round(current_duration * data["fps"] / 1000))
+    if snapshot["fps"] != data["fps"] or not same_duration:
         raise ValueError("Clip duration or project fps changed. Restore them or generate a new first-pass candidate.")
     saved_segment = row.get("keyframe_segment") or {}
     current_segment = current[0].get("keyframe_segment") or {}

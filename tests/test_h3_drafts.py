@@ -53,6 +53,27 @@ class DraftStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'fps changed'):
             self.scope['restore_draft'](self.data, manifest['id'])
 
+    def test_restore_accepts_one_ms_rounding_after_timeline_rebase(self):
+        self.row.update(start_ms=4917, end_ms=9583)
+        manifest = self.scope['save_draft']({'samples': torch.zeros(1, 2, 3)},
+                                          self.data, 0, 608, 352, 124, 'candidate', 8)
+        self.row.update(start_ms=45500, end_ms=50167)
+        restored, _ = self.scope['restore_draft'](self.data, manifest['id'])
+        self.assertEqual(restored['clips'][0]['end_ms'] - restored['clips'][0]['start_ms'], 4666)
+        self.assertEqual(self.scope['read_draft'](manifest['id'])['data']['clips'][0]['end_ms'], 9583)
+        for end_ms in (50168, 50208):
+            self.row['end_ms'] = end_ms
+            with self.subTest(end_ms=end_ms), self.assertRaisesRegex(ValueError, 'duration or project fps changed'):
+                self.scope['restore_draft'](self.data, manifest['id'])
+
+    def test_restore_rejects_one_ms_difference_that_changes_frame_count(self):
+        self.row.update(start_ms=0, end_ms=20)
+        manifest = self.scope['save_draft']({'samples': torch.zeros(1, 2, 3)},
+                                          self.data, 0, 608, 352, 5, 'candidate', 8)
+        self.row['end_ms'] = 21
+        with self.assertRaisesRegex(ValueError, 'duration or project fps changed'):
+            self.scope['restore_draft'](self.data, manifest['id'])
+
     def test_dated_id_retries_existing_directory(self):
         self.scope['datetime'] = SimpleNamespace(now=lambda: datetime(2026, 10, 28, 23))
         candidates = iter(('deadbeef', 'cafebabe'))

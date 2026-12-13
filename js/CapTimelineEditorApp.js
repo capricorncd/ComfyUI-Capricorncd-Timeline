@@ -4980,7 +4980,7 @@ export class CapTimelineEditorApp {
                     </div>
                     <div class="cat-te-ai-preview-stage">
                       <img class="cat-te-ai-preview-image" alt="${T("model_preview_title")}" hidden />
-                      <video class="cat-te-ai-preview-video" controls autoplay loop muted playsinline hidden></video>
+                      <video class="cat-te-ai-preview-video" controls loop playsinline preload="auto" hidden></video>
                       <div class="cat-te-ai-preview-empty"></div>
                     </div>
                     <label class="cat-te-modal-check-row">
@@ -5521,6 +5521,7 @@ export class CapTimelineEditorApp {
         this.aiPreviewVideo = el.querySelector(".cat-te-ai-preview-video");
         this.aiPreviewTimelineAudio = el.querySelector(".cat-te-preview-timeline-audio");
         this.aiPreviewTimelineAudio.addEventListener("change", () => {
+            this.aiPreviewVideo.muted = this.aiPreviewVideo.defaultMuted || this.aiPreviewTimelineAudio.checked;
             if (this.aiPreviewTimelineAudio.checked) this._ensurePlaybackContext();
             this._syncModelPreviewAudio(true);
         });
@@ -8808,10 +8809,12 @@ export class CapTimelineEditorApp {
                         msg: video.error?.message || `MediaError ${video.error?.code || ""}`,
                     });
                 };
-                video.muted = true;
-                video.loop = true;
+                // Only silent sampling steps autoplay. A completed video waits for Play with its own audio enabled.
+                video.pause();
+                video.defaultMuted = !entry.final;
+                video.muted = video.defaultMuted || !!this.aiPreviewTimelineAudio?.checked;
                 video.src = videoUrl;
-                void video.play().catch(() => { /* Playback controls remain available. */ });
+                if (!entry.final) void video.play().catch(() => { /* Playback controls remain available. */ });
             }
         } else if (entry?.url && this.aiPreviewImage) {
             if (this.aiPreviewImage.getAttribute("src") !== entry.url) this.aiPreviewImage.src = entry.url;

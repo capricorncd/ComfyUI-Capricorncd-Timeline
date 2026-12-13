@@ -378,6 +378,8 @@ function hookScalarWidgets(node) {
 function onTeGlobalKeyDown(e) {
     const te = CapTimelineEditorApp._open;
     if (!te) return;
+    // The IME owns its candidate keys. Alt+wheel should only refocus the timeline outside fields.
+    if ((e.key === "Alt" || e.isComposing || e.keyCode === 229) && isEditingField(e)) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey
         && (["KeyC", "KeyV", "KeyX"].includes(e.code) || ["c", "v", "x"].includes(e.key?.toLowerCase()))
         && (isEditingField(e) || ((e.code === "KeyC" || e.key?.toLowerCase() === "c") && window.getSelection()?.toString()))) {
@@ -415,7 +417,7 @@ function onTeGlobalPaste(e) {
 
 function onTeGlobalKeyUp(e) {
     const te = CapTimelineEditorApp._open;
-    if (!te || e.key !== "Alt") return;
+    if (!te || e.key !== "Alt" || isEditingField(e)) return;
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation?.();

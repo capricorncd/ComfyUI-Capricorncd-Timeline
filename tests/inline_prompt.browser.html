@@ -45,7 +45,8 @@ try {
  assert(ta.value===text,'backspace cannot remove tag');
  ta.setSelectionRange(tokenStart,tokenEnd);
  editor.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertText',data:'replace',bubbles:true,cancelable:true}));
- assert(ta.value===text,'cannot replace tag contents');
+ assert(ta.value===text.slice(0,tokenStart)+'replace'+text.slice(tokenEnd),'a fully selected tag can be replaced');
+ undoRichPrompt(ta); assert(ta.value===text,'undo whole tag replacement');
  ta.readOnly=true; component.configure(ta,assets);assert(!editor.isContentEditable,'readonly');
  ta.readOnly=false;component.configure(ta,assets);
  const tag=editor.querySelector('.tag');tag.dispatchEvent(new PointerEvent('pointerenter'));
@@ -66,6 +67,9 @@ try {
  assert(clipboard.getData('text/plain')===ta.value,'plain text copy');
  setRichPromptValue(ta,'输入');ta.focus();ta.setSelectionRange(2,2);
  editor.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+ const imeKey=new KeyboardEvent('keydown',{key:'Process',code:'KeyZ',ctrlKey:true,isComposing:true,bubbles:true,composed:true,cancelable:true});
+ editor.dispatchEvent(imeKey);
+ assert(!imeKey.defaultPrevented && editor.matches(':focus'),'IME owns composition keys without triggering undo');
  const composed=document.createTextNode('中文');editor.append(composed);
  const range=document.createRange();range.setStart(composed,2);range.collapse(true);
  const selection=component.shadowRoot.getSelection();selection.removeAllRanges();selection.addRange(range);

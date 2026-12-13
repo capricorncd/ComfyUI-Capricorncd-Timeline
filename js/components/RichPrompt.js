@@ -3,6 +3,7 @@
 import { isPromptComment } from "../prompt_text.js";
 
 const LINE_CLIPBOARD_TYPE = "application/x-cap-rich-prompt-line";
+const INPUT_METHOD_KEYS = new Set(["Control", "Shift", "Alt", "AltGraph", "Meta", "Process", "ModeChange"]);
 
 export function escapeHtml(t) {
     return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -445,10 +446,11 @@ export function detachRichPromptHandler(ta) {
     ta._capMirror?.remove();
     ta._capMirror = null;
     ta.parentElement?.classList.remove("cat-prompt-rich-wrap");
-    if (ta._capRichKeydown) {
-        ta.removeEventListener("keydown", ta._capRichKeydown);
-        window.removeEventListener("keydown", ta._capRichKeydown, true);
-        ta._capRichKeydown = null;
+    if (ta._capRichOnKey) {
+        ta.removeEventListener("keydown", ta._capRichOnKey);
+        window.removeEventListener("keydown", ta._capRichOnKey, true);
+        window.removeEventListener("keyup", ta._capRichOnKey, true);
+        ta._capRichOnKey = null;
     }
     ta._capRichAttached = false;
     ta._capRichHistory = null;
@@ -505,35 +507,46 @@ export function attachRichPromptHandler(ta, { mode = "widget" } = {}) {
     ta._capRichMode = mode;
     if (!ta._capRichHistory) resetPromptHistory(ta);
 
-    const onKeydown = (e) => {
+    const onKey = (e) => {
         if (!ta.isConnected) {
             detachRichPromptHandler(ta);
             return;
         }
+        const mod = e.ctrlKey || e.metaKey;
+        const ime = e.isComposing || e.keyCode === 229 || INPUT_METHOD_KEYS.has(e.key)
+            || (mod && (e.code === "Space" || e.key === " "));
+        if (!ime && (!mod || e.type === "keyup")) return;
         const fromTa = e.target === ta || e.currentTarget === ta || document.activeElement === ta
-            || (ta._capInlineEditor && e.composedPath().includes(ta._capInlineEditor));
+            || e.composedPath().includes(ta._capInlineEditor || ta);
         if (!fromTa) return;
 
-        const mod = e.ctrlKey || e.metaKey;
+        // Keep IME presses and releases away from canvas shortcuts without
+        // cancelling the system's language switch or the editor's composition.
+        if (ime) {
+            e.stopImmediatePropagation();
+            return;
+        }
+
         const key = (e.code?.startsWith("Key") ? e.code.slice(3) : e.key).toLowerCase();
-        if (mod && !e.altKey && (key === "z" || key === "y")) {
+        if (!e.altKey && (key === "z" || key === "y")) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation?.();
-            if (!e.isComposing) undoRichPrompt(ta, key === "y" || e.shiftKey);
+            undoRichPrompt(ta, key === "y" || e.shiftKey);
             return;
         }
-        if (mod && !e.altKey && (e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide")) {
+        if (!e.altKey && (e.key === "/" || e.code === "Slash" || e.code === "NumpadDivide")) {
             e.preventDefault();
             e.stopPropagation();
             e.stopImmediatePropagation?.();
             toggleComment(ta);
         }
     };
-    if (!ta._capRichKeydown) {
-        ta._capRichKeydown = onKeydown;
-        ta.addEventListener("keydown", onKeydown);
-        window.addEventListener("keydown", onKeydown, true);
+    if (!ta._capRichOnKey) {
+        ta._capRichOnKey = onKey;
+        ta.addEventListener("keydown", onKey);
+        window.addEventListener("keydown", onKey, true);
+        window.addEventListener("keyup", onKey, true);
     }
 
     bindRichPromptListeners(ta);

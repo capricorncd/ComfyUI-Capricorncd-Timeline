@@ -1,22 +1,27 @@
 <!doctype html><meta charset="utf-8"><title>Prompt cursor shortcuts</title>
 <script type="importmap">{"imports":{"/scripts/app.js":"data:text/javascript,export const app={};"}}</script>
 <label>Clip prompt<textarea>abcdef</textarea></label>
+<textarea id="source">abcdef</textarea><cap-inline-prompt></cap-inline-prompt>
 <cap-shot-control></cap-shot-control>
 <div tabindex="0" id="timeline">Timeline</div>
 <pre id="result">RUNNING</pre>
 <script type="module">
 import '../js/components/ShotControl.js';
+import '../js/components/InlinePromptEditor.js';
+import {attachRichPromptHandler} from '../js/components/RichPrompt.js';
 import {isEditingField} from '../js/timeline/utils.js';
 const assert = (condition, message) => { if (!condition) throw Error(message); };
 try {
     const source = await (await fetch('../js/cap_timeline_editor.js')).text();
     const start = source.indexOf('function onTeGlobalKeyDown(');
-    const state = {_open:{handleModalKey:()=>false, handleGenEditKey:()=>false,
+    const timeline = document.querySelector('#timeline');
+    const state = {_open:{_overlay:timeline, handleModalKey:()=>false, handleGenEditKey:()=>false,
         handleShortcutKey:()=>false, handleMediaPreviewKey:()=>false,
         handleAiOptimizeKey:()=>false, handleDeleteKey:()=>false}};
-    const handler = new Function('CapTimelineEditorApp', 'isEditingField',
-        source.slice(start, source.indexOf('\nfunction onTeGlobalKeyUp', start)) + ';return onTeGlobalKeyDown;')(state, isEditingField);
-    window.addEventListener('keydown', handler, true);
+    const [down, up] = new Function('CapTimelineEditorApp', 'isEditingField',
+        source.slice(start, source.indexOf('\nfunction removeObsoleteWidgets', start)) + ';return [onTeGlobalKeyDown, onTeGlobalKeyUp];')(state, isEditingField);
+    window.addEventListener('keydown', down, true);
+    window.addEventListener('keyup', up, true);
     let shortcuts = 0;
     window.addEventListener('keydown', event => {
         if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
@@ -33,11 +38,61 @@ try {
         }
     }
     assert(shortcuts === 0, 'Prompt editing triggered an external shortcut');
-    const timeline = document.querySelector('#timeline');
+    const field = document.querySelector('textarea');
+    const ta = document.querySelector('#source');
+    attachRichPromptHandler(field);
+    attachRichPromptHandler(ta);
+    const inline = document.querySelector('cap-inline-prompt');
+    inline.configure(ta, []);
+    const press = (target, type, key, flags = {}) => {
+        const event = new KeyboardEvent(type, {key, bubbles:true, composed:true, cancelable:true, ...flags});
+        target.dispatchEvent(event);
+        assert(!event.defaultPrevented, type + ' ' + key + ' must retain its native IME action');
+        assert(target.matches(':focus'), type + ' ' + key + ' moved focus out of the prompt');
+    };
+    for (const [input, target] of [[field, field], [panel.description, panel.description], [ta, inline.editor]]) {
+        input.focus();
+        input.setSelectionRange(2, 4);
+        for (const type of ['keydown', 'keyup']) press(target, type, 'Alt', {altKey:type === 'keydown'});
+        assert(input.selectionStart === 2 && input.selectionEnd === 4, 'Alt lost the selection');
+    }
+    // Model an outer canvas shortcut that takes focus if a switch key escapes the field.
+    const stealFocus = () => timeline.focus();
+    document.addEventListener('keydown', stealFocus, true);
+    document.addEventListener('keyup', stealFocus, true);
+    const active = state._open;
+    for (const [input, target, open] of [[ta, inline.editor, active], [panel.description, panel.description, active], [field, field, null]]) {
+        state._open = open;
+        input.focus();
+        input.setSelectionRange(2, 4);
+        press(target, 'keydown', 'Control', {ctrlKey:true});
+        press(target, 'keydown', 'Shift', {ctrlKey:true, shiftKey:true});
+        press(target, 'keyup', 'Shift', {ctrlKey:true});
+        press(target, 'keyup', 'Control');
+        press(target, 'keydown', 'Alt', {altKey:true});
+        press(target, 'keydown', 'Shift', {altKey:true, shiftKey:true});
+        press(target, 'keyup', 'Alt', {shiftKey:true});
+        press(target, 'keyup', 'Shift');
+        press(target, 'keydown', ' ', {ctrlKey:true, code:'Space'});
+        press(target, 'keyup', ' ', {ctrlKey:true, code:'Space'});
+        press(target, 'keydown', 'Process', {isComposing:true});
+        press(target, 'keydown', 'Escape', {isComposing:true});
+        assert(input.selectionStart === 2 && input.selectionEnd === 4, 'switching input methods lost selection');
+        document.execCommand('insertText', false, '中文');
+        assert(input.value === 'ab中文ef', 'typing after switching must replace the original selection');
+        timeline.focus();
+        assert(document.activeElement === timeline, 'intentional focus change must still work');
+    }
+    state._open = active;
+    document.removeEventListener('keydown', stealFocus, true);
+    document.removeEventListener('keyup', stealFocus, true);
     timeline.focus();
     timeline.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
     assert(shortcuts === 1, 'Timeline navigation was blocked outside text fields');
-    document.querySelector('#result').textContent = 'PASS: prompt and shadow keyframe caret/selection keys remain native; timeline shortcuts still work';
+    const alt = new KeyboardEvent('keydown',{key:'Alt',bubbles:true,cancelable:true});
+    timeline.dispatchEvent(alt);
+    assert(alt.defaultPrevented, 'timeline still owns Alt outside inputs');
+    document.querySelector('#result').textContent = 'PASS: IME switches, focus, selection, continued typing and timeline shortcuts';
 } catch (error) {
     document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
     throw error;

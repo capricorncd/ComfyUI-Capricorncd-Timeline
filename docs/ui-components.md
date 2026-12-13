@@ -315,6 +315,8 @@ Interface font size is set in Settings → General (default 16px, 10–24px), sa
 
 ## Rich prompt editor
 
+While editing a prompt, the system keeps control of input method switches and composition keys. Canvas shortcuts must leave focus and the selection in the editor on both keydown and keyup. Verify with `tests/prompt_cursor.browser.html` for the prompt node, Clip editor and keyframe field.
+
 `js/components/RichPrompt.js` owns the shared `<cap-rich-prompt>` syntax mirror, comment shortcut, plain-text paste, line clipboard and cleanup. It enhances an existing native textarea without moving it, preserving ComfyUI widget bindings, labels, selection and form events. The mirror is hidden from assistive technology; the textarea remains the accessible input. Removing the component releases its listeners and resize observer.
 
 Use `attachRichPromptHandler(textarea, { mode: "overlay" })` in editor forms; the default `widget` mode supports ComfyUI nodes. Use `setRichPromptValue(textarea, text)` for programmatic updates and `detachRichPromptHandler(textarea)` for explicit disposal. Existing native `input` events carry edits. `bindRichPromptWidget(widget)` handles node widgets. Callers do not manipulate mirror markup.

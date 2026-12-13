@@ -1,11 +1,13 @@
 <!doctype html>
 <meta charset="utf-8">
 <title>Rich prompt line clipboard</title>
+<script type="importmap">{"imports":{"/scripts/app.js":"data:text/javascript,export const app={};"}}</script>
 <div><textarea id="prompt" style="width:300px;height:180px"></textarea></div>
 <div><textarea id="skill" aria-label="Prompt Skill"></textarea></div>
 <div><textarea id="agent" aria-label="Agent Prompt"></textarea></div>
 <pre id="result">RUNNING</pre>
 <script type="module">
+import { isEditingField } from '../js/timeline/utils.js';
 import { attachRichPromptHandler, detachRichPromptHandler, setRichPromptValue, syncRichPromptEnabled, toggleComment, undoRichPrompt } from '../js/components/RichPrompt.js';
 const assert = (ok, message) => { if (!ok) throw Error(message); };
 try {
@@ -132,7 +134,7 @@ try {
     clipboard('paste', ' changed');
     const appSource = await (await fetch('../js/CapTimelineEditorApp.js')).text();
     const routeStart = appSource.indexOf('    handleShortcutKey(');
-    const handleShortcut = new Function('undoRichPrompt', `return ({${appSource.slice(routeStart, appSource.indexOf('\n    }', routeStart) + 6)}}).handleShortcutKey`)(undoRichPrompt);
+    const handleShortcut = new Function('undoRichPrompt', 'isEditingField', `return ({${appSource.slice(routeStart, appSource.indexOf('\n    }', routeStart) + 6)}}).handleShortcutKey`)(undoRichPrompt, isEditingField);
     const editor = {
         _overlay: {classList:{contains:()=>true}}, _shortcutModKey: event => event.key,
         genEditModal: {hidden:false}, undo() { throw Error('text shortcut must not undo timeline'); },

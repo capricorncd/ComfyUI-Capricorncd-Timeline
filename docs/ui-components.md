@@ -427,6 +427,8 @@ Catalog source: MiniMax-AI/MiniMax-H3 `skills/h3-prompt-writing/references/{ref,
 
 `::d` opens Chinese/English/Japanese dialogue language choices with the UI language first. Selecting inserts `<d>[Language]</d>` and positions the caret inside. The prompt template/reference toolbar includes a help icon with localized hover instructions for `@`, `:h3`, `::h3`, `::d` and keyboard selection.
 
+On a Subject line, the reference description menu offers `<d>` after an image mention. The editor stores the marker literally. Full prompt preview and generation expand either `<d>` or `<D>` and preserve paired dialogue tags. Verify with `tests/prompt_templates.browser.html` and `tests/workflow_run_preview.browser.html`.
+
 `cap-help-icon` (`HelpIcon.js`) uses the shared help/info SVG and button. Call `configure(label, text)` with localized plain text. Set `icon="info"` for an information icon; the default is Help. Hover, focus or click opens a top-layer tooltip immediately; moving into the tooltip keeps it readable. Escape, leaving, outside clicks and resize dismiss it. It constrains placement to the viewport and avoids native title delays. Prompt input help uses this component.
 
 `cap-inline-prompt` exposes `part="editor"` for a containing prompt field to own its border and background. Prompt toolbar containers show a single focus outline around the full field, including the toolbar; global prepend/append fields use flex sizing so the editable area fills the available height.

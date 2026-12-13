@@ -1,4 +1,4 @@
-import { stripPromptComments } from "../js/prompt_text.js";
+import { NEXT_MENTION, SUBJECT_LINE, stripPromptComments } from "../js/prompt_text.js";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -9,9 +9,9 @@ const ranges = new Function(inline.slice(rangeStart, inline.indexOf('\nexport cl
 const method = name => {
     const start = source.indexOf(`    ${name}(`);
     assert(start >= 0, name);
-    return new Function('assetMentionRanges', 'stripPromptComments', 'SETTING_PROMPT_KEYS', 'normalizePromptIncludes', 'setRichPromptValue',
+    return new Function('assetMentionRanges', 'NEXT_MENTION', 'SUBJECT_LINE', 'stripPromptComments', 'SETTING_PROMPT_KEYS', 'normalizePromptIncludes', 'setRichPromptValue',
         `return ({${source.slice(start, source.indexOf('\n    }', start) + 6)}}).${name}`)(
-        ranges, stripPromptComments, ['prepend_prompt', 'append_prompt'], value => value ?? ['clip'], (input, text) => { input.value = text; });
+        ranges, NEXT_MENTION, SUBJECT_LINE, stripPromptComments, ['prepend_prompt', 'append_prompt'], value => value ?? ['clip'], (input, text) => { input.value = text; });
 };
 const clip = { id: 'managed' }, other = { id: 'sidebar' };
 const meta = { prompt: 'Action\n// hidden action', promptIncludes: ['resource', 'clip'], items: [
@@ -59,8 +59,8 @@ app._refreshFinalPromptDisplay();
 assert.equal(app.aiSrcText.value, 'Style\n\n' + raw.replace('@若曦.', '@若曦. 黑发。 白衣。')
     .replace('@若曦 A、@背景(2).png。', '@若曦 A、 短发。 @背景(2).png。 球场。') + '\n\nSound');
 assert.equal(app._promptManagerValue('clip', clip), raw);
-const mixed = '<Subject 1>: @若曦.<描述> aaa bb cccc。 @若曦 A. @背景(2).png.<description> 镜头。\nsummary: @若曦.<描述>';
-const explicit = '<Subject 1>: @若曦.黑发。 白衣。 aaa bb cccc。 @若曦 A. @背景(2).png.球场。 镜头。\nsummary: @若曦.<描述>';
+const mixed = '<Subject 1>: @若曦.<d> aaa bb cccc。 @若曦 A. @背景(2).png.<D> 镜头。\nsummary: @若曦.<d>';
+const explicit = '<Subject 1>: @若曦.黑发。 白衣。 aaa bb cccc。 @若曦 A. @背景(2).png.球场。 镜头。\nsummary: @若曦.<d>';
 for (const enabled of [false, true]) {
     const input = {...meta, prompt: mixed, promptIncludes: enabled ? ['clip', 'resource'] : ['clip']};
     const expected = enabled ? explicit.replace('@若曦 A.', '@若曦 A. 短发。') : explicit;
@@ -70,9 +70,9 @@ for (const enabled of [false, true]) {
 const repeated = '<Subject 2>: @若曦. 左边 @若曦. 右边';
 assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: repeated}),
     'Style\n\n<Subject 2>: @若曦. 左边 黑发。 白衣。 @若曦. 右边 黑发。 白衣。\n\nSound');
-const exact = '<Subject 3>: @若曦<description> <desc> <说明> @不存在.<描述>';
+const exact = '<Subject 3>: @若曦<D> <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>';
 assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: exact, promptIncludes: ['clip']}),
-    'Style\n\n<Subject 3>: @若曦 黑发。 白衣。 <desc> <说明> @不存在.<描述>\n\nSound');
+    'Style\n\n<Subject 3>: @若曦 黑发。 白衣。 <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>\n\nSound');
 app._projectResources[0].setting_description = '新描述';
 assert.match(app._promptManagerValue('final', clip), /@若曦\. 新描述\n/);
 meta.promptIncludes = ['clip'];

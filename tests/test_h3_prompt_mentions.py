@@ -57,8 +57,8 @@ class MentionTests(unittest.TestCase):
     def test_subject_positions_are_local_to_each_mention(self):
         compose = self.make_parser()._compose_prompt
         assets = {'a': dict(name='若曦', setting_description='黑发。'), 'b': dict(name='音沐', setting_description='红发。')}
-        raw = '<Subject 1>: @若曦.<描述> aaa bb cccc。 @音沐. @若曦.<description> 右侧。\nsummary: @若曦.<描述>'
-        explicit = '<Subject 1>: @若曦.黑发。 aaa bb cccc。 @音沐. @若曦.黑发。 右侧。\nsummary: @若曦.<描述>'
+        raw = '<Subject 1>: @若曦.<d> aaa bb cccc。 @音沐. @若曦.<D> 右侧。\nsummary: @若曦.<d>'
+        explicit = '<Subject 1>: @若曦.黑发。 aaa bb cccc。 @音沐. @若曦.黑发。 右侧。\nsummary: @若曦.<d>'
         for automatic in (False, True):
             clip = dict(prompt=raw, images=['a', 'b'], prompt_includes=['clip', 'resource'] if automatic else ['clip'])
             full = compose(clip, '', assets, prepend_prompt='')
@@ -67,8 +67,8 @@ class MentionTests(unittest.TestCase):
             self.assertEqual(clip['prompt'], raw)
             compiled = h3.compile_h3_mentions(full, [(assets['a'], '<Picture 2>'), (assets['b'], '<Picture 1>')])
             self.assertEqual(compiled, expected.replace('@若曦', '<Picture 2>').replace('@音沐', '<Picture 1>'))
-        clip.update(prompt='<Subject 2>: @若曦<description> <desc> <说明> @不存在.<描述>', prompt_includes=['clip'])
-        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), '<Subject 2>: @若曦 黑发。 <desc> <说明> @不存在.<描述>')
+        clip.update(prompt='<Subject 2>: @若曦<D> <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>', prompt_includes=['clip'])
+        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), '<Subject 2>: @若曦 黑发。 <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>')
 
     def test_background_prefers_edited_description_and_only_reads_missing_image_once(self):
         read = Mock(return_value={'description': '图片描述。'})
@@ -76,7 +76,7 @@ class MentionTests(unittest.TestCase):
         parser._clip_prompt_includes = lambda clip: ['clip']
         parser._normalize_prompt_concat_order = lambda order: ['clip']
         image = dict(id='a', name='老鬼', kind='image', file=str(path.resolve()), setting_description='手写描述。')
-        clip = dict(prompt='<Subject 1>: @老鬼.<描述> @老鬼.<description>', images=['a'])
+        clip = dict(prompt='<Subject 1>: @老鬼.<d> @老鬼.<D>', images=['a'])
         self.assertEqual(parser._compose_prompt(clip, '', {'a': image}), '<Subject 1>: @老鬼.手写描述。 @老鬼.手写描述。')
         read.assert_not_called()
         image['setting_description'] = ' '

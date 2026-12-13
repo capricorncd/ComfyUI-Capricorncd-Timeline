@@ -68,7 +68,7 @@ import { isEditingField, normalizePlaybackRate } from "./timeline/utils.js";
 import { normalizeVolumePoints, migrateAudioFades, volumeAt } from "./timeline/AudioEnvelope.js";
 import { parseTimecode, formatTimecode, frameIndexFromSecs, encodeClipTimingMs, decodeClipTimingSecs } from "./timecode.js";
 import "./components/Tag.js";
-import { stripPromptComments } from "./prompt_text.js";
+import { NEXT_MENTION, SUBJECT_LINE, stripPromptComments } from "./prompt_text.js";
 import { undoRichPrompt, attachRichPromptHandler, setRichPromptValue, resolvePromptTextarea, updateRichPromptMirror, replaceRichPromptRange } from "./components/RichPrompt.js";
 import { loadExtensionCss, showCapConfirm, showCapAlert } from "./cap_ui.js";
 import { iconHtml } from "./cap_icons.js";
@@ -21505,7 +21505,8 @@ export class CapTimelineEditorApp {
         if (m.useAppendPrompt !== false && append) parts.push(append);
         const prompt = parts.join("\n\n");
         const automatic = includes.includes("resource");
-        const placeholder = /<(?:描述|description)>/gi;
+        // Keep paired H3 dialogue tags intact, matching backend/h3_prompt_mentions.py.
+        const placeholder = /<d>(?!(?:(?!<d>).)*<\/d>)/gi;
         if (!prompt.includes("@") || (!automatic && prompt.search(placeholder) < 0)) return prompt;
 
         const excluded = new Set(this._clipItems(m)
@@ -21514,7 +21515,7 @@ export class CapTimelineEditorApp {
             name: String(row.name || row.file.split(/[\\/]/).pop()).trim(), row,
         })).filter(asset => prompt.includes("@" + asset.name));
         return prompt.split("\n").map(line => {
-            if (!/^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\s*)?<Subject\s+\d+>\s*(?:[:：]|来自|from\b|@)/i.test(line)) return line;
+            if (!SUBJECT_LINE.test(line)) return line;
             // Each @name owns the text up to the next mention. An explicit position
             // overrides automatic placement for this image only, even with the toggle off.
             let result = "";
@@ -21523,7 +21524,7 @@ export class CapTimelineEditorApp {
                 if (matches.length !== 1) continue;
                 const {row} = matches[0];
                 if (row.kind !== "image" || excluded.has(row.id)) continue;
-                const next = line.slice(end).search(/(?<![A-Za-z0-9_@])@(?=\S)/);
+                const next = line.slice(end).search(NEXT_MENTION);
                 const stop = next < 0 ? line.length : end + next;
                 const tail = line.slice(end, stop);
                 const description = this._stripPromptComments(row.setting_description)

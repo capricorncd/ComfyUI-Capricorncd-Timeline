@@ -10,7 +10,7 @@ import { iconHtml } from '../cap_icons.js';
 import { t } from '../i18n/prompt_templates.js';
 import { replaceRichPromptRange } from './RichPrompt.js';
 import { assetMentionRanges } from './InlinePromptEditor.js';
-import { stripPromptComments } from '../prompt_text.js';
+import { NEXT_MENTION, SUBJECT_LINE, stripPromptComments } from '../prompt_text.js';
 import { readPromptTemplates, writePromptTemplates, sortPromptTemplates, mergePromptTemplates } from '../editor/PromptTemplates.js';
 
 export function mentionedPromptAssets(text, assets) {
@@ -88,11 +88,20 @@ export class PromptTemplateActions extends HTMLElement {
             }
             items.push({separator: true}, {label: t('manage'), icon: 'pencil', fn: () => this.manage()});
         } else {
-            items = mentionedPromptAssets(ta.value, this.getAssets()).map(asset => ({
+            const assets = mentionedPromptAssets(ta.value, this.getAssets());
+            items = assets.map(asset => ({
                 label: `@${asset.name}${asset.description ? '' : ' — ' + t('no_description')}`,
                 icon: 'insert', disabled: !asset.description || ta.disabled || ta.readOnly,
                 fn: () => insert(asset.description),
             }));
+            const before = ta.value.slice(0, selection[0]);
+            const line = before.slice(before.lastIndexOf('\n') + 1);
+            if (SUBJECT_LINE.test(line)) {
+                const last = assetMentionRanges(line, assets).at(-1);
+                if (last?.assets.length === 1 && last.assets[0].kind === 'image' && !NEXT_MENTION.test(line.slice(last.end))) {
+                    items.unshift({label: t('description_marker'), icon: 'insert', fn: () => insert('<d>')}, {separator: true});
+                }
+            }
             if (!items.length) items.push({label: t('empty'), disabled: true});
         }
         menu.setItems(items);

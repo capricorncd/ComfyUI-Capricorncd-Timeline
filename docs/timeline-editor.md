@@ -83,7 +83,7 @@ Use **Settings → Include Prompts** to select the global prefix, asset descript
 Reference an image with `@name` in a Clip or keyframe `<Subject N>` definition. The description saved in the timeline asset settings takes priority. Background generation reads the description from image metadata only when the saved text is missing.
 
 - With **Asset description** enabled, each image’s description appears before the next `@name` or at the end of the line for the last image.
-- Use `<description>` or `<描述>` to position the preceding image’s description. This works with the option off and replaces automatic placement for that mention when it is on. For example, `<Subject 1>: @Hero. <description> At the window.` becomes `<Subject 1>: @Hero. Black hair, white shirt. At the window.`
+- Type `<d>` or `<D>` after `@name`, or choose **`<d>` Image description placeholder** from **Insert reference description**. This works with the option off and overrides automatic placement for that mention when it is on. For example, `<Subject 1>: @Hero. <d> At the window.` becomes `<Subject 1>: @Hero. Black hair, white shirt. At the window.` Paired `<d>…</d>` tags still mark dialogue and lyrics.
 - Mentions in ordinary prose add no descriptions. H3 replaces each name with its assigned reference tag and keeps the surrounding text.
 
 Rich prompt fields: with no text selected, **Ctrl+C** copies the current logical line; pasting that line with no selection inserts it below the current line. Text copied from a selection or another application pastes at the cursor. Pasting over a selection replaces it normally. Agent Prompt and Prompt Skill fields use the same editor: Ctrl+/ toggles `//` comments, which are omitted when generating. Markdown headings remain active text.
@@ -356,7 +356,7 @@ MV and motion-comic project generators must split each MiniMax H3 result as foll
 - `prompt`: stores the complete Clip prompt. For MiniMax H3 this includes `subject_definitions`, `summary`, `retention_analysis`, and `detailed_description` with their headings.
 - `settings.append_prompt`: keep both complete sound sections in the appended value: `overall_soundscape: ...`, then `non_diegetic_music: ...`; negative constraints follow them.
 - Enabled prompt sections appear in the order `prepend_prompt`, Clip prompt, `append_prompt`.
-- `resource` controls automatic placement. Explicit `<description>` and `<描述>` markers work independently. Legacy `media` values migrate to `resource`.
+- `resource` controls automatic placement. A standalone `<d>` marker works independently and ignores case. Legacy `media` values migrate to `resource`.
 
 ### Example (schema 3, illustrative)
 

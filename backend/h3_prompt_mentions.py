@@ -14,7 +14,8 @@ def _mention_pattern(names):
 
 
 _SUBJECT_LINE = re.compile(r'^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\s*)?<Subject\s+\d+>\s*(?:[:：]|来自|from\b|@)', re.I)
-_DESCRIPTION = re.compile(r'<(?:描述|description)>', re.I)
+# A closing </d> before the next <d> marks H3 dialogue, not an image placeholder.
+_DESCRIPTION = re.compile(r'<d>(?!(?:(?!<d>).)*</d>)', re.I)
 _NEXT_MENTION = re.compile(r'(?<![A-Za-z0-9_@])@(?=\S)')
 
 

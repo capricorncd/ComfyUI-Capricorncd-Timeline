@@ -52,11 +52,11 @@ try {
     assert(resource.getAttribute('aria-pressed') === 'true' && e.aiSrcText.value === '<Subject 1>: @Hero. Black hair.', 'settings affect the managed Clip without sidebar selection');
     resource.click();
     assert(e.aiSrcText.value === '<Subject 1>: @Hero.' && meta.prompt === e.aiSrcText.value, 'disabling restores raw text');
-    meta.prompt = '<Subject 1>: @Hero.<描述> left @Hero.<description> right';
+    meta.prompt = '<Subject 1>: @Hero.<d> left @Hero.<D> right';
     e._refreshFinalPromptDisplay();
-    assert(e.aiSrcText.value === '<Subject 1>: @Hero.Black hair. left @Hero.Black hair. right', 'both markers work with automatic descriptions off');
+    assert(e.aiSrcText.value === '<Subject 1>: @Hero.Black hair. left @Hero.Black hair. right', 'description markers ignore case with automatic descriptions off');
     e._setAiOptimizeSrcTab('clip');
-    assert(e.aiSrcText.value === meta.prompt && meta.prompt.includes('<描述>'), 'editable text preserves the markers');
+    assert(e.aiSrcText.value === meta.prompt && meta.prompt.includes('<d>'), 'editable text preserves the markers');
     e._projectResources.pop();
     meta.prompt = '';
     e._setAiOptimizeSrcTab('clip');

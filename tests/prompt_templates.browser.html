@@ -17,12 +17,13 @@
     import {attachRichPromptHandler} from '../js/components/RichPrompt.js';
     const ta = document.querySelector('textarea');
     attachRichPromptHandler(ta);
-    const assets = [{id:'character',name:'角色长发',description:'黑色长发，红色11号篮球服，保持面容和服装一致。'},
+    const assets = [{id:'character',kind:'image',name:'角色长发',description:'黑色长发，红色11号篮球服，保持面容和服装一致。'},
         {id:'court',name:'球场',description:'室内篮球场，木质地板，标准篮球架。'}];
     let history = {schema_version:1,items:[]};
     document.querySelector('cap-prompt-history-actions').bind(ta,()=>history,data=>history=data,{getAssets:()=>assets});
     document.querySelector('cap-readonly-prompt').value = '只读提示词保留复制功能。';
-    const help = document.querySelector('cap-prompt-history-actions').shadowRoot.querySelector('cap-prompt-template-actions').shadowRoot.querySelector('cap-help-icon');
+    const actions = document.querySelector('cap-prompt-history-actions').shadowRoot.querySelector('cap-prompt-template-actions');
+    const help = actions.shadowRoot.querySelector('cap-help-icon');
     const button = help.shadowRoot.querySelector('cap-button');
     const tip = help.shadowRoot.querySelector('[role=tooltip]');
     button.dispatchEvent(new Event('pointerenter'));
@@ -33,5 +34,16 @@
     if (!tip.matches(':popover-open')) throw new Error('Focus must open help');
     button.dispatchEvent(new Event('focusout'));
     if (tip.matches(':popover-open')) throw new Error('Blur must close help');
-    document.querySelector('#result').textContent='PASS: help hover, focus and Escape';
+    const references = actions.shadowRoot.querySelectorAll('cap-dropdown-button')[1];
+    const openMenu = () => actions.openMenu(references, 'references');
+    const ordinary = openMenu();
+    if (ordinary.shadowRoot.textContent.includes('<d>')) throw new Error('No marker outside a Subject definition');
+    ordinary.remove();
+    ta.value = '<Subject 1>: @角色长发. 看向窗外。';
+    ta.selectionStart = ta.selectionEnd = ta.value.indexOf(' 看向');
+    const marker = openMenu().shadowRoot.querySelector('cap-button');
+    if (!marker.textContent.includes('<d>')) throw new Error('Image description marker missing');
+    marker.click();
+    if (ta.value !== '<Subject 1>: @角色长发.<d> 看向窗外。') throw new Error('Marker must be inserted at the caret');
+    document.querySelector('#result').textContent='PASS: help hover, focus, Escape and Subject description menu';
 </script>

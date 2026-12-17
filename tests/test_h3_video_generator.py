@@ -1294,6 +1294,7 @@ class StrictKeyframeTests(unittest.TestCase):
         self.reference = Mock(return_value=SimpleNamespace(args=("positive", "latent")))
         self.guide = Mock(return_value=SimpleNamespace(args=("guided",)))
         self.scope = dict(compile_h3_mentions=mentions.compile_h3_mentions, playback_rate=lambda value: float(value or 1), nodes=SimpleNamespace(MAX_RESOLUTION=16384), H3_FPS=24, align_frame_count=lambda x: x,
+                          resolve_frame_mentions=mentions.resolve_frame_mentions,
                           os=SimpleNamespace(path=SimpleNamespace(isfile=lambda p: True)),
                           CAP_DataJsonClipParser=object, torch=SimpleNamespace(Tensor=object, zeros=lambda *a: "blank"), MAX_REF_IMAGES=9, MAX_REF_VIDEOS=3, MAX_REF_AUDIOS=3, REF_VIDEO_MAX_SEC=15, REF_VIDEO_FPS=24,
                           _kind_of=lambda row, path: row.get("kind", "image"),
@@ -1361,6 +1362,19 @@ class StrictKeyframeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "enabled frame anchor"):
             self.prepare([{"id": "hero", "file": "hero"}], anchor_image_ids=[])
         self.reference.assert_not_called()
+
+    def test_explicit_prompt_anchors_are_not_inferred_from_mention_order(self):
+        images = [dict(id="end", file="last", name="尾帧"), dict(id="hero", file="hero", name="人物"),
+                  dict(id="start", file="first", name="首帧")]
+        self.prepare(images, anchor_image_ids=[], prompt="<eF>@尾帧. @人物. <FF>@首帧.")
+        self.assertEqual([(c.kwargs["frame_idx"], c.kwargs["image"]) for c in self.guide.call_args_list],
+                         [(0, "first"), (-1, "last")])
+        with self.assertRaisesRegex(ValueError, "Clip shot-3"):
+            self.prepare(images[1:], source_clip_id="shot-3", anchor_image_ids=["start", "end"], last_frame_media_id="end")
+
+    def test_loop_uses_one_reference_for_both_frames(self):
+        self.prepare([dict(id="a", file="loop", name="画面")], anchor_image_ids=[], prompt="<Ff>@画面. <EF>@画面.")
+        self.assertEqual(self.native.call_args.kwargs, {"first_frame": "loop", "last_frame": "loop"})
 
     def test_assigned_last_frame_only(self):
         self.prepare([{"id": "end", "file": "last"}], last_frame_media_id="end")

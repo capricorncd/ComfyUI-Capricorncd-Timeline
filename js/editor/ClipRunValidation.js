@@ -29,6 +29,24 @@ export function relatedH3ClipIds(project, clipId) {
 
 // H3 frame padding is handled by source spans, never by moving storyboard boundaries.
 export function planClipRunLayout(project, clipIds = null) {
+    const selected = clipIds && new Set(clipIds.map(String));
+    const images = new Set((project.media || []).filter(row => row.kind === 'image').map(row => row.id));
+    for (const track of project.tracks || []) {
+        if (track.visible === false || !['director', 'visual', 'image', 'video'].includes(track.type || 'visual')) continue;
+        for (const clip of track.clips || []) {
+            if (clip.clip_role !== 'first_last' || !h3(clip) || !active(clip)) continue;
+            if (selected && !selected.has(String(clip.id))) continue;
+            if (clip.start_image || clip.end_image
+                || (clip.media_ids || []).some((id, i) => images.has(id) && clip.media_enabled?.[i] !== false)) continue;
+            const prompts = [clip.prompt, ...(clip.keyframes?.points || []).map(point => point.description)];
+            for (const key of ['prepend_prompt', 'append_prompt']) {
+                if (clip['use_' + key] !== false) prompts.push(project.settings?.[key]);
+            }
+            if (!/<(?:ff|ef)>[ \t]*@\S/i.test(stripPromptComments(prompts.join('\n')))) {
+                return {error: 'frame_required', clip: clip.id};
+            }
+        }
+    }
     return { changes: [] };
 }
 

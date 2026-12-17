@@ -7,6 +7,20 @@ const makeProject = () => ({ settings: { fps: 24 }, tracks: [{ type: 'director',
         prompt: 'shot', agent: 'MiniMaxH3', reference_previous: i > 0, save_latent: i < 2, h3_motion_context_length: 22 })) }] });
 const project = makeProject();
 const before = JSON.stringify(project);
+const frames = makeProject();
+frames.media = [{id:'hero', kind:'image'}, {id:'video', kind:'video'}];
+const shot = frames.tracks[0].clips[0];
+Object.assign(shot, {clip_role:'first_last', prompt:'@Hero', media_ids:['hero','video'], media_enabled:[false,true]});
+assert.deepEqual(planClipRunLayout(frames), {error:'frame_required', clip:'0'});
+assert.deepEqual(planClipRunLayout(frames, ['1']), {changes:[]});
+for (const marker of ['ff', 'FF', 'Ef', 'eF', 'fF', 'ef']) {
+    shot.prompt = '<' + marker + '>@Hero';
+    assert.deepEqual(planClipRunLayout(frames), {changes:[]});
+}
+shot.prompt = '// <FF>@Hero\n<f>@Hero <e>@Hero';
+assert.equal(planClipRunLayout(frames).error, 'frame_required');
+shot.media_enabled[0] = true;
+assert.deepEqual(planClipRunLayout(frames), {changes:[]});
 for (const id of ['0', '1', '2']) assert.deepEqual(relatedH3ClipIds(project, id), ['0', '1', '2']);
 assert.deepEqual(relatedH3ClipIds(project, 'missing'), []);
 const broken = makeProject(); broken.tracks[0].clips[1].enabled = false;
@@ -58,7 +72,7 @@ assert.equal(queued, 3); assert.equal(undo, 0); assert.equal(dialogs, 0);
 
 let removed = false;
 const removeMenu = method('_removeCtxMenu', { document: { querySelector: () => ({ remove() { removed = true; } }) } });
-assert.equal(removeMenu.call({ _overlay: { querySelector: () => null }, _fontPicker: { close: () => false } }), false);
+assert.equal(removeMenu.call({ _overlay: { querySelector: () => null }, _fontPicker: { close: () => false }, _setTrackMenuHighlight() {} }), false);
 assert.equal(removed, false);
 
 let batches = [], relatedChoice = false;

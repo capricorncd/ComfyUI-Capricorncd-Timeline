@@ -17,6 +17,51 @@ _SUBJECT_LINE = re.compile(r'^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\
 # A closing </d> before the next <d> marks H3 dialogue, not an image placeholder.
 _DESCRIPTION = re.compile(r'<d>(?!(?:(?!<d>).)*</d>)', re.I)
 _NEXT_MENTION = re.compile(r'(?<![A-Za-z0-9_@])@(?=\S)')
+_FRAME_MARKER = re.compile(r'<(ff|ef)>[ \t]*(?=@)', re.I)
+
+
+def resolve_frame_mentions(clip, materials, prepend="", append=""):
+    """Bind the active Clip or keyframe prompt without changing the saved project.
+
+    Explicit frame markers replace positional binding. In particular <ef>@End
+    alone must never pin an unmarked character reference as the first frame.
+    """
+    parts = [prepend if clip.get("use_prepend_prompt", True) else "",
+             clip.get("prompt"), append if clip.get("use_append_prompt", True) else ""]
+    text = strip_comment_lines("\n".join(part for part in parts if part))
+    if not _FRAME_MARKER.search(text):
+        return clip
+    names = {}
+    for ref in clip.get("images") or []:
+        mid = ref.get("id") if isinstance(ref, dict) else ref
+        row = materials.get(mid, ref)
+        if not isinstance(row, dict) or row.get("kind", "image") != "image" or not mid:
+            continue
+        name = asset_name(row)
+        if name:
+            names.setdefault(name, set()).add(mid)
+    pattern = _mention_pattern(names)
+    frames = {}
+    for marker in _FRAME_MARKER.finditer(text):
+        side = marker[1].lower()
+        mention = pattern.match(text, marker.end())
+        if not mention or mention[1] not in names:
+            raise ValueError(f"<{side}> must precede an @image in this Clip.")
+        ids = names[mention[1]]
+        if len(ids) != 1:
+            raise ValueError(f"Ambiguous frame image @{mention[1]}. Give the images different names.")
+        mid = next(iter(ids))
+        if side in frames and frames[side] != mid:
+            raise ValueError(f"Only one image can be assigned to <{side}>.")
+        frames[side] = mid
+    # A loop can pin the same image at both ends while loading it only once.
+    anchors = list(dict.fromkeys(frames[side] for side in ("ff", "ef") if side in frames))
+    return dict(clip, clip_role="first_last", anchor_image_ids=anchors,
+                first_frame_media_id=frames.get("ff", ""), last_frame_media_id=frames.get("ef", ""))
+
+
+def strip_frame_markers(prompt):
+    return _FRAME_MARKER.sub("", prompt)
 
 
 def append_subject_descriptions(prompt, rows, *, automatic, description_for):

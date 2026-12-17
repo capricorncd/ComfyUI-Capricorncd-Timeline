@@ -21701,7 +21701,8 @@ export class CapTimelineEditorApp {
         if (includes.includes("clip") && text) parts.push(text);
         const append = this._stripPromptComments(this._readSettingPrompt("append_prompt"));
         if (m.useAppendPrompt !== false && append) parts.push(append);
-        const prompt = parts.join("\n\n");
+        const joined = parts.join("\n\n");
+        const prompt = m.clipRole === "first_last" ? joined.replace(/<(?:ff|ef)>[ \t]*(?=@)/gi, "") : joined;
         const automatic = includes.includes("resource");
         // Keep paired H3 dialogue tags intact, matching backend/h3_prompt_mentions.py.
         const placeholder = /<d>(?!(?:(?!<d>).)*<\/d>)/gi;

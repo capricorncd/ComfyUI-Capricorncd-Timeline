@@ -198,13 +198,23 @@ class ParserLastFrameTests(unittest.TestCase):
         tree = ast.parse((Path(__file__).parents[1] / 'backend/cap_data_json_parser.py').read_text(encoding='utf-8'))
         parser = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CAP_DataJsonClipParser')
         execute = next(n for n in parser.body if isinstance(n, ast.FunctionDef) and n.name == 'execute')
-        begin = next(i for i, n in enumerate(execute.body) if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id == 'last_frame_id')
-        code = compile(ast.Module(body=execute.body[begin:begin + 5], type_ignores=[]), '<parser frame assignment>', 'exec')
+        begin = next(i for i, n in enumerate(execute.body) if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Tuple) and n.targets[0].elts[0].id == 'first_refs')
+        code = compile(ast.Module(body=execute.body[begin:begin + 4], type_ignores=[]), '<parser frame assignment>', 'exec')
         node = SimpleNamespace(_ref_id=lambda ref: ref['id'], _first_loadable_image=lambda refs, materials: refs[0]['id'] if refs else None)
         for refs, expected in [([{'id':'tail'}, {'id':'head'}], ('head','tail')), ([{'id':'tail'}], (None,'tail')), ([{'id':'head'}], ('head',None))]:
             scope = dict(self=node, clip={'clip_role':'first_last','last_frame_media_id':'tail'}, refs=refs, materials={})
             exec(code, scope)
             self.assertEqual((scope['first_frame'],scope['last_frame']), expected)
+        scope = dict(self=node, clip=dict(clip_role='first_last', last_frame_media_id='tail', anchor_image_ids=['tail']),
+                     refs=[{'id':'hero'}, {'id':'tail'}], materials={})
+        exec(code, scope)
+        self.assertEqual((scope['first_frame'], scope['last_frame']), (None, 'tail'))
+        scope['clip']['first_frame_media_id'] = 'tail'
+        exec(code, scope)
+        self.assertEqual((scope['first_frame'], scope['last_frame']), ('tail', 'tail'))
+        scope['clip']['last_frame_media_id'] = ''
+        exec(code, scope)
+        self.assertEqual((scope['first_frame'], scope['last_frame']), ('tail', None))
 
 
 if __name__ == '__main__':

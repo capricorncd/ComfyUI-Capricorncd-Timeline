@@ -88,11 +88,13 @@ Connect the **sampling MODEL after external LoRA loading**, CLIP text encoder, v
 
 The generator selects conditioning per Clip from `clip_role`; there is no node-level `strict_keyframes` switch. Roles other than `first_last` use multimodal reference generation, including text-only, images, video and audio. Supplying an FL model does **not** change references into endpoint constraints.
 
-`clip_role=first_last`: native `MiniMaxH3ImageToVideo` handles pure endpoint inputs. One enabled image defaults to the first frame; two default to first/last in order. An explicitly designated last frame also supports last-frame-only generation.
+For `clip_role=first_last`, use `<ff>@Opening` for the first frame and `<ef>@Ending` for the last. The markers are case-insensitive and removed before encoding. Either marker can be used alone. When present, only marked images constrain frame positions. Other images remain references.
+
+Without markers, one enabled Clip image defaults to the first frame and two default to first and last in order. An explicit last-frame assignment also supports a last frame alone. Native `MiniMaxH3ImageToVideo` handles pure endpoint inputs.
 
 ### First/last frames with character and prop references
 
-Put only the frame anchors in the Clip media list and designate the last frame. Keep character/prop images in the media library and select them via `@asset name` in the prompt. Describe their identity/appearance and the desired ending composition. For a last-frame-only shot, keep only the ending image as Clip media; additional prompt references do not become a first frame.
+For a last-frame-only shot, use `<eF>@Ending` in the prompt. Reference character and prop images with unmarked mentions such as `@Hero` and `@Prop`. Describe their appearance and the desired ending composition.
 
 Mixed mode uses `MiniMaxH3ReferenceToVideo` with `MiniMaxH3AddGuide` at frame 0 and/or -1. All images receive `<Picture N>` labels in actual load order; only the anchors receive temporal constraints. Two-pass generation rebuilds these conditions at the final resolution. Pure endpoint mode retains its existing first/last-subject mention labels.
 

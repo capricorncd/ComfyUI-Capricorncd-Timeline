@@ -105,6 +105,9 @@ def _preview_data(
         return resolve_media_path(file, assets_dir="", location="input")
 
     entries = _clip_visual_entries(project, clip)
+    first_last = clip.get("clip_role") == "first_last"
+    anchor_image_ids = [entry["id"] for entry in entries
+                        if entry.get("enabled") and entry["row"].get("kind", "image") == "image"]
     prompt_images = [row for row in prompt_reference_rows(project, clip) if row.get("kind", "image") == "image"]
     _append_prompt_visual_entries(entries, prompt_images)
     image_refs = []
@@ -148,6 +151,9 @@ def _preview_data(
         "h3_motion_context_length": 0,
         "seed": clip.get("seed", -1),
     }
+    if first_last:
+        runtime_clip.update(clip_role="first_last", anchor_image_ids=anchor_image_ids,
+                            last_frame_media_id=clip.get("last_frame_media_id", ""))
     data = {
         "schema_version": project.get("schema_version"),
         "fps": float(settings.get("fps") or H3_FPS),
@@ -241,6 +247,7 @@ class CAP_TimelinePreview:
             ref_image_size,
             json.dumps(data, ensure_ascii=False),
             0,
+            strict_keyframes=clip_row.get("clip_role") == "first_last",
         )
         positive, latent, _length, prompt = prepared[:4]
         patched_model, sampler, sigmas = _node_output(

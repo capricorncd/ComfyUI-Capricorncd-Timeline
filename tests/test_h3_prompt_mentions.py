@@ -24,9 +24,32 @@ class MentionTests(unittest.TestCase):
         parser.body = [n for n in parser.body if isinstance(n, ast.FunctionDef) and n.name in methods]
         scope = dict(os=os, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
                      append_subject_descriptions=h3.append_subject_descriptions,
+                     strip_frame_markers=h3.strip_frame_markers,
                      compile_bernini_mentions=h3.compile_bernini_mentions)
         exec(compile(ast.Module(body=[parser], type_ignores=[]), '<parser>', 'exec'), scope)
         return scope['CAP_DataJsonClipParser']()
+
+    def test_frame_markers_are_case_insensitive_and_local_to_first_last(self):
+        assets = {'start':dict(name='开场', kind='image'), 'end':dict(name='这是尾帧', kind='image'),
+                  'hero':dict(name='人物', kind='image', setting_description='蓝衣。')}
+        parser = self.make_parser()
+        for marker in ('ff', 'FF', 'fF', 'Ff', 'ef', 'Ef', 'eF', 'EF'):
+            tail = marker.lower() == 'ef'
+            image = 'end' if tail else 'start'
+            name = assets[image]['name']
+            text = f'<{marker}>@{name}.\n<Subject 1>: @人物.<d>\n// <ff>@人物'
+            clip = dict(clip_role='first_last', images=list(assets), prompt=text,
+                        anchor_image_ids=['hero'], last_frame_media_id='hero')
+            resolved = h3.resolve_frame_mentions(clip, assets)
+            self.assertEqual(resolved['anchor_image_ids'], [image])
+            self.assertEqual(resolved['last_frame_media_id'], 'end' if tail else '')
+            self.assertEqual(parser._compose_prompt(resolved, '', assets, prepend_prompt=''),
+                             f'@{name}.\n<Subject 1>: @人物.蓝衣。')
+            self.assertEqual(clip['prompt'], text)
+        plain = dict(clip_role='multi_ref', images=list(assets), prompt='<FF>@开场')
+        self.assertEqual(parser._compose_prompt(plain, '', assets, prepend_prompt=''), '<FF>@开场')
+        plain['prompt'] = '<f>@开场 <e>@这是尾帧'
+        self.assertIs(h3.resolve_frame_mentions(plain, assets), plain)
 
     def test_bernini_numbers_images_in_clip_order_across_prompt_parts(self):
         compose = self.make_parser()._compose_prompt

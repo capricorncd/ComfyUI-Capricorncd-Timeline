@@ -11,7 +11,7 @@ from .media_speed import playback_rate
 
 from .cap_te_notify import EVENT_CLIP_RUNNING, notify_timeline
 from .cap_load_image_metadata import read_asset_metadata
-from .h3_prompt_mentions import append_subject_descriptions, compile_bernini_mentions
+from .h3_prompt_mentions import append_subject_descriptions, compile_bernini_mentions, resolve_frame_mentions, strip_frame_markers
 from .prompt_text import strip_comment_lines
 from .timecode import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, resolve_media_path
 
@@ -266,6 +266,8 @@ class CAP_DataJsonClipParser:
         else:
             prompt = self._compose_legacy_prompt(clip, global_prompt, materials, style_prompt,
                                                  non_diegetic_music, negative_prompt, prompt_concat_order)
+        if clip.get("clip_role") == "first_last":
+            prompt = strip_frame_markers(prompt)
         if "@" not in prompt or materials is None:
             return prompt
         if clip.get("agent") == "Bernini":
@@ -695,6 +697,9 @@ class CAP_DataJsonClipParser:
         if not isinstance(clip, dict):
             clip = {}
 
+        if clip.get("clip_role") == "first_last":
+            clip = resolve_frame_mentions(clip, materials, prepend_prompt, append_prompt)
+
         # Prefer source_clip_id (timeline id); runtime rows use id=runtime_XXXX.
         timeline_clip_id = str(
             clip.get("source_clip_id") or clip.get("id") or ""
@@ -747,9 +752,18 @@ class CAP_DataJsonClipParser:
         refs = self._ref_list(clip.get("images"))
         if not refs:
             refs = self._ref_list(clip.get("start_image")) + self._ref_list(clip.get("end_image"))
-        last_frame_id = str(clip.get("last_frame_media_id") or "") if clip.get("clip_role") == "first_last" else ""
-        first_refs = [ref for ref in refs if self._ref_id(ref) != last_frame_id] if last_frame_id else refs
-        last_refs = [ref for ref in refs if self._ref_id(ref) == last_frame_id] if last_frame_id else list(reversed(refs))
+        first_refs, last_refs = refs, list(reversed(refs))
+        if clip.get("clip_role") == "first_last":
+            anchors = clip.get("anchor_image_ids")
+            frame_refs = refs if anchors is None else [ref for ref in refs if self._ref_id(ref) in anchors]
+            last_id = clip.get("last_frame_media_id")
+            if last_id:
+                last_refs = [ref for ref in frame_refs if self._ref_id(ref) == last_id]
+                first_refs = [ref for ref in frame_refs if self._ref_id(ref) != last_id]
+                if clip.get("first_frame_media_id") == last_id:
+                    first_refs = last_refs
+            elif anchors is not None:
+                first_refs, last_refs = frame_refs[:1], frame_refs[1:2]
         first_frame = self._first_loadable_image(first_refs, materials)
         last_frame = self._first_loadable_image(last_refs, materials)
         if first_frame is None:

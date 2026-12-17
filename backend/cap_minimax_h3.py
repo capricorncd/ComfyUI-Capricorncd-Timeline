@@ -17,7 +17,7 @@ from .cap_data_json_parser import CAP_DataJsonClipParser
 from .cap_timeline_project_io import _resolve_output_file
 from .timecode import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS
 from .media_speed import playback_rate
-from .h3_prompt_mentions import compile_h3_mentions, refmod_reference_rows
+from .h3_prompt_mentions import compile_h3_mentions, refmod_reference_rows, resolve_frame_mentions
 from .cap_refmods import load_refmods, RefModPromptClip, refmod_file_state
 from .h3_context_media import previous_context_media
 from .h3_timing import plan_h3_clips
@@ -639,13 +639,16 @@ class CAP_MiniMaxH3ReferenceToVideo:
         timed_videos, timed_audios = set(), set()
         image_frames = []
         first_frame = last_frame = None
-        last_frame_id = str(clip_row.get("last_frame_media_id") or "")
         video_frames = []
         prompt_references = []
 
         visual_refs = self._visual_refs(clip_row, parser)
+        # Keyframe runs can replace the Clip prompt after the timeline was built.
+        if strict_keyframes:
+            clip_row = resolve_frame_mentions(clip_row, materials, data.get("prepend_prompt"), data.get("append_prompt"))
         # Runtime rows distinguish timeline frame anchors from prompt-only assets.
         anchor_ids = clip_row.get("anchor_image_ids")
+        last_frame_id = str(clip_row.get("last_frame_media_id") or "")
         prompt_ids = set(clip_row.get("prompt_media_ids") or [])
         def is_anchor(ref):
             mid = parser._ref_id(ref)
@@ -699,13 +702,18 @@ class CAP_MiniMaxH3ReferenceToVideo:
             ref_images[f"ref_image_{n}"] = img
             if anchor:
                 is_last = parser._ref_id(ref) == last_frame_id if last_frame_id else bool(anchor_mentions)
-                anchor_mentions[len(prompt_references) - 1] = "the subject in the last frame" if is_last else "the subject in the first frame"
-                if is_last:
+                if is_last and last_frame_id and last_frame_id == clip_row.get("first_frame_media_id"):
+                    first_frame = last_frame = img
+                    label = "the subject in the first and last frames"
+                elif is_last:
                     last_frame = img
+                    label = "the subject in the last frame"
                 elif first_frame is None:
                     first_frame = img
+                    label = "the subject in the first frame"
                 else:
                     raise ValueError("Only one first frame is allowed alongside the designated last frame.")
+                anchor_mentions[len(prompt_references) - 1] = label
             prompt_references[-1] = (row, f"<Picture {n}>")
             image_frames.append(img)
 
@@ -810,11 +818,10 @@ class CAP_MiniMaxH3ReferenceToVideo:
                 ref_video_audios=ref_video_audios or None, ref_audios=ref_audios or None,
             ).args
 
-        if strict_keyframes and first_frame is None and last_frame is None:
-            raise ValueError("First/last frames requires an enabled frame anchor, not only prompt references.")
+        if strict_keyframes and (not anchor_mentions or (anchor_ids and len(anchor_mentions) != len(anchor_ids))):
+            clip_id = clip_row.get("source_clip_id") or clip_row.get("id") or index
+            raise ValueError(f"Clip {clip_id} needs an enabled frame anchor. Use <ff>@image or <ef>@image in the prompt, or enable a Clip image.")
         if strict_keyframes and not mixed_keyframes:
-            if not image_frames:
-                raise ValueError("Strict first/last frames needs at least one image. Disable strict_keyframes for text-to-video.")
             positive, latent = MiniMaxH3ImageToVideo.execute(
                 clip, vae, prompt, width, height, length,
                 first_frame=first_frame,

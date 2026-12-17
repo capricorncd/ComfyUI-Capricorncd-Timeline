@@ -46,6 +46,14 @@ Open the editor from the node launcher (fullscreen shell). Edits sync back into 
 - Undo / Redo toolbar buttons (editor-local history)
 - Zoom: `Ctrl+Wheel`; pan: `Alt+Wheel`
 
+### Karaoke subtitles
+
+1. Export the lyric alignment JSON from the music app. Place the matching song on an audio track separately.
+2. On a new subtitle track, choose **Import Karaoke lyrics (JSON)**. Set the song start to zero or place the playhead at the start of the audio and choose the playhead option. Each timed line becomes a Clip. Import disables Auto Arrange to preserve pauses and skips blank lines or lines missing a start or end time.
+3. Select a subtitle Clip and use **Karaoke** in the inspector to change the effect, unit and highlight color for the whole track. The default sweep, bounce and neon effects work in preview and video export. Choose Off for static subtitles.
+
+Word mode follows the original alignment. Character mode divides each word's interval among its characters. Missing timings are estimated within the available interval, including on ordinary subtitles. Moving or resizing a Clip shifts or scales its timing.
+
 ### Inspector (right)
 
 - Selected clip thumbnails (start / end frame where applicable)
@@ -287,7 +295,7 @@ When an imported image contains supported `ImageAssetMetadata`, the editor copie
 | `color` | string | Track color |
 | `clips` | array | Clips |
 
-**Subtitle tracks** (`type: "subtitle"`) are preview overlays only; they are skipped when the node executes and do not appear in `data_json`.
+**Subtitle tracks** (`type: "subtitle"`) appear in preview and video export. Node execution skips them when building `data_json`.
 
 ### `tracks[].clips[]`
 

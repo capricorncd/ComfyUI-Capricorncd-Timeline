@@ -1,0 +1,117 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Karaoke subtitles</title>
+<link rel="stylesheet" href="../js/cap_timeline_editor.css">
+<link rel="stylesheet" href="../js/cap_ui.css">
+<script type="importmap">
+{"imports":{"/scripts/app.js":"data:text/javascript,export const app={extensionManager:{setting:{get:()=>%27zh%27}}}","/scripts/api.js":"data:text/javascript,export const api={apiURL:path=>path}"}}
+</script>
+<style>body{background:#101619;color:white}#timeline{width:800px;height:200px}canvas{background:#182333;display:block}</style>
+<div id="timeline"></div>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import {CapTimelineEditorApp} from '../js/CapTimelineEditorApp.js';
+import {Timeline} from '../js/timeline/Timeline.js';
+const check = (ok, reason) => { if (!ok) throw Error(reason); };
+class Editor extends CapTimelineEditorApp {
+    _buildLauncher() {}
+    _bindExecutionWatch() {}
+    _loadAiOptimizeModels() {}
+    _loadAiAgentPrompt() {}
+    _refreshWorkflowQueue() {}
+    _saveToWidgets() { this.saves++; }
+    _recordUndo() { this.undos++; }
+    _scheduleProgramPreview() {}
+    _decorateClip() {}
+    _refreshTimelineDuration() {}
+}
+try {
+    const app = new Editor({widgets: [{name:'fps', value:24}, {name:'width', value:640}, {name:'height', value:360}]});
+    app._ensureOverlay();
+    app._overlay.classList.add('open');
+    app._overlay.dataset.catTheme = 'dark';
+    app.undos = app.saves = 0;
+    const tl = app._timeline = new Timeline(document.querySelector('#timeline'), {duration:60, fps:24});
+    const track = tl.addTrack({type:'text', name:'Lyrics', autoArrange:true});
+    app._trackInfo.set(track.id, {trackIndex:0, role:'subtitle', subtitleStyle:{fontSize:40}});
+    tl.setCurrentTime(2);
+    const lyrics = {lines:[
+        {text:'晚风 吹过', start_ms:500, end_ms:2500, words:[
+            {text:'晚风', start_ms:500, end_ms:1000}, {text:'吹过', start_ms:1500, end_ms:2500}]},
+        {text:'未对齐', start_ms:null, end_ms:null},
+        {text:'Hello world!', start_ms:4000, end_ms:5000, words:[]},
+    ]};
+    const picker = HTMLInputElement.prototype.click;
+    let reading;
+    try {
+        HTMLInputElement.prototype.click = function() {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([JSON.stringify({result:{karaoke:lyrics}})], 'karaoke.json', {type:'application/json'}));
+            this.files = transfer.files;
+            reading = this.onchange();
+        };
+        app._karaokeImportItem(track).fn();
+    } finally {
+        HTMLInputElement.prototype.click = picker;
+    }
+    await reading;
+    const dialog = app._subtitleBatchDialog;
+    dialog.querySelector('select').value = 'playhead';
+    dialog.querySelector('[data-action=insert]').click();
+    check(!track.autoArrange && track.clips.length === 2 && track.clips[0].startTime === 2.5 && track.clips[1].startTime === 6, 'song offset and gaps');
+    check(app.undos === 1 && app.saves === 1, 'one undo and one save');
+    app._openKaraokeImport(track, lyrics);
+    const duplicate = app._subtitleBatchDialog;
+    duplicate.querySelector('select').value = 'playhead';
+    duplicate.querySelector('[data-action=insert]').click();
+    check(duplicate.querySelector('[role=status]').textContent && track.clips.length === 2
+        && app.undos === 1 && app.saves === 1, 'overlapping import makes no partial edits');
+    duplicate.close();
+    const clip = app._selClip = track.clips[0];
+    const meta = app._meta.get(clip.id);
+    app._fillSubtitlePanel(meta);
+    check(app.subKaraokeEffect.value === 'sweep' && !app.subKaraokeUnit.parentElement.hidden, 'import enables sweep');
+    const paint = t => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 360;
+        const ctx = canvas.getContext('2d');
+        app._paintSubtitle(ctx, 640, 360, app._subtitleLayersAt(track, t)[0].style, 360);
+        return canvas;
+    };
+    const pixels = t => paint(t).toDataURL();
+    check(pixels(2.5) !== pixels(2.8), 'sweep changes during a word');
+    check(pixels(3.1) === pixels(3.4), 'sweep holds during silence');
+    check(!app._subtitleLayersAt(track, 5).length, 'no interlude text');
+    const change = (el, value) => { el.value = value; el.dispatchEvent(new Event('change', {bubbles:true})); };
+    for (const effect of ['sweep','neon','bounce']) {
+        change(app.subKaraokeEffect, effect);
+        const project = JSON.parse(JSON.stringify(app._buildProject()));
+        const overlays = await app._composeSubtitleOverlays(project, 'project');
+        const overlay = overlays[clip.id];
+        check(overlay.frames.length === 48 && overlay.tiles.length === 2, 'project frame rate and aligned words');
+        check(overlay.frames[6][2] > 0 === (effect === 'bounce'), 'jump at beat');
+        check(overlay.frames[18][0] === (effect === 'sweep' ? 1 : -1), 'export preserves silence');
+        document.body.append(paint(2.75));
+    }
+    change(app.subKaraokeUnit, 'char');
+    app.subKaraokeColor.value = '#56e4bd';
+    app.subKaraokeColor.dispatchEvent(new Event('input', {bubbles:true}));
+    const project = JSON.parse(JSON.stringify(app._buildProject()));
+    check(project.tracks[0].subtitle_style.karaoke_unit === 'char', 'unit saved');
+    check(project.tracks[0].subtitle_style.karaoke_color === '#56e4bd', 'highlight color saved');
+    check(project.tracks[0].clips[0].karaoke.words[1].start_ms === 1000, 'clip-relative timing saved');
+    check((await app._composeSubtitleOverlays(project, 'project'))[clip.id].tiles.length === 4, 'character mode');
+    change(app.subKaraokeEffect, 'off');
+    check(app.subKaraokeUnit.parentElement.hidden && pixels(2.5) === pixels(3.75), 'off is static');
+    check(typeof (await app._composeSubtitleOverlays(app._buildProject(), 'project'))[clip.id] === 'string', 'static PNG export');
+    tl.removeClip(track.id, clip.id);
+    await app._addClipFromJson(app._clipsFromProjectTracks(project, 24)[0]);
+    check(app._meta.get(clip.id).karaoke.words[1].start_ms === 1000, 'alignment restored');
+    app._overlay.classList.remove('open');
+    document.querySelector('#result').textContent = 'PASS: import, offsets, word/character playback, export, styles and restore';
+} catch (error) {
+    document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
+    throw error;
+}
+</script>

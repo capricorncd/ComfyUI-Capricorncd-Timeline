@@ -575,16 +575,70 @@ def _render_subtitle_png(text: str, style: dict) -> str:
     return path
 
 
+def _save_karaoke_overlay(sheet, animation, size, path):
+    """Compose cropped RGBA frames from the editor's glyphs and frame clock.
+
+    Keeping one PNG stream per line avoids a full-resolution image per frame
+    in the HTTP request and an FFmpeg input for every individual word.
+    """
+    tiles = animation.get("tiles")
+    frames = animation.get("frames")
+    if not isinstance(tiles, list) or not tiles or not isinstance(frames, list) or not frames:
+        raise ValueError("Missing karaoke tiles or timing")
+    if sheet.mode != "RGBA" or sheet.height % 2:
+        raise ValueError("Expected two rows of RGBA karaoke glyphs")
+    height = sheet.height // 2
+    cursor = 0
+    for tile in tiles:
+        if not isinstance(tile, list) or len(tile) != 4 or not all(type(n) is int for n in tile):
+            raise ValueError("Invalid karaoke tile")
+        sx, width, x, y = tile
+        if sx != cursor or width <= 0 or sx + width > sheet.width:
+            raise ValueError("Karaoke tile outside the image")
+        cursor += width
+    for frame in frames:
+        if not isinstance(frame, list) or len(frame) != 3 or not all(type(n) is int for n in frame):
+            raise ValueError("Invalid karaoke frame")
+        index, cut, lift = frame
+        if not (-1 <= index <= len(tiles) and 0 <= lift <= height
+                and 0 <= cut <= (tiles[index][1] if 0 <= index < len(tiles) else 0)):
+            raise ValueError("Karaoke frame outside the image")
+
+    left = max(0, min(tile[2] for tile in tiles)) // 2 * 2
+    top = max(0, min(tile[3] for tile in tiles) - max(frame[2] for frame in frames)) // 2 * 2
+    right = min(size[0], max(x + w for _, w, x, _ in tiles))
+    bottom = min(size[1], max(tile[3] for tile in tiles) + height)
+    bounds = (max(1, right - left), max(1, bottom - top))
+    sweep = animation.get("sweep") is True
+    with open(path, "wb") as stream:
+        for current, cut, lift in frames:
+            image = Image.new("RGBA", bounds)
+            for i, (sx, width, x, y) in enumerate(tiles):
+                lit = cut if i == current else width if sweep and i < current else 0
+                if lit:
+                    image.alpha_composite(sheet, (x - left, y - top - (lift if i == current else 0)),
+                                          (sx, height, sx + lit, sheet.height))
+                if lit < width:
+                    image.alpha_composite(sheet, (x + lit - left, y - top), (sx + lit, 0, sx + width, height))
+            image.save(stream, "PNG", compress_level=1)
+    return path, left, top
+
+
 def _save_subtitle_overlays(overlays: dict, size: tuple[int, int], directory: str) -> dict:
     if not isinstance(overlays, dict):
         raise ValueError("Expected subtitle overlays keyed by clip ID")
     rendered = {}
     prefix = "data:image/png;base64,"
-    for index, (clip_id, png) in enumerate(overlays.items()):
+    for index, (clip_id, overlay) in enumerate(overlays.items()):
+        png = overlay.get("png") if isinstance(overlay, dict) else overlay
         if not isinstance(png, str) or not png.startswith(prefix):
             raise ValueError("Expected a PNG subtitle overlay")
         data = base64.b64decode(png[len(prefix):], validate=True)
         with Image.open(io.BytesIO(data), formats=("PNG",)) as image:
+            if isinstance(overlay, dict):
+                path = os.path.join(directory, f"{index}.pngs")
+                rendered[clip_id] = _save_karaoke_overlay(image, overlay, size, path)
+                continue
             if image.size != size or image.mode != "RGBA":
                 raise ValueError("Subtitle overlay must match the export size and include alpha")
             left, top, right, bottom = image.getbbox() or (0, 0, 1, 1)
@@ -810,7 +864,10 @@ def compose_timeline_project(
             else:
                 path = _render_subtitle_png(seg["text"], seg["style"])
                 subtitle_paths.append(path)
-            cmd += ["-loop", "1", "-i", _ffmpeg_path(path)]
+            if path.endswith(".pngs"):
+                cmd += ["-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-threads", "1", "-i", _ffmpeg_path(path)]
+            else:
+                cmd += ["-loop", "1", "-i", _ffmpeg_path(path)]
 
         for i, seg in enumerate(video_segs):
             idx = i + 1
@@ -911,8 +968,15 @@ def compose_timeline_project(
         for i, seg in enumerate(subtitle_segs):
             label = f"{subtitle_input_index + i}:v"
             overlay = subtitle_overlays.get(seg["id"])
+            start, end = seg["start_sec"], seg["end_sec"]
             if overlay:
-                _, x, y = overlay
+                path, x, y = overlay
+                if path.endswith(".pngs"):
+                    # The stream is clip-local at project fps. Shift it before
+                    # range trimming so exporting mid-line preserves progress.
+                    filters.append(f"[{label}]setpts=PTS-STARTPTS+{round(start * fps)}[karaoke{i}]")
+                    label = f"karaoke{i}"
+                    start, end = frame_boundary(start), frame_boundary(end)
             else:
                 style = seg["style"]
                 align = str(style.get("align") or "center").lower()
@@ -927,7 +991,7 @@ def compose_timeline_project(
                 y = f"({y_base}){y_sign}main_h*{offset_y:.6f}"
                 filters.append(f"[{label}]scale=iw*{render_scale:.9f}:ih*{render_scale:.9f}[subscaled{i}]")
                 label = f"subscaled{i}"
-            overlay = f"[{label}]overlay=x={x}:y={y}:eof_action=pass:enable='{visible_between(seg['start_sec'], seg['end_sec'])}'"
+            overlay = f"[{label}]overlay=x={x}:y={y}:eof_action=pass:enable='{visible_between(start, end)}'"
             if seg["paint_order"] > top_picture:
                 top_captions.append(overlay)
             else:

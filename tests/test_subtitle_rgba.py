@@ -15,7 +15,8 @@ source = Path(__file__).resolve().parents[1] / 'backend' / 'cap_compose_timeline
 tree = ast.parse(source.read_text(encoding='utf-8-sig'))
 scope = dict(re=re, os=os, tempfile=tempfile, base64=base64, io=io, Image=Image, ImageFilter=ImageFilter, resolve_font_path=lambda _: '')
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef)
-                            and n.name in {'_subtitle_rgba', '_render_subtitle_image', '_render_subtitle_png', '_save_subtitle_overlays'}], type_ignores=[]), str(source), 'exec'), scope)
+                            and n.name in {'_subtitle_rgba', '_render_subtitle_image', '_render_subtitle_png',
+                                           '_save_subtitle_overlays', '_save_karaoke_overlay'}], type_ignores=[]), str(source), 'exec'), scope)
 
 
 class SubtitleRgbaTests(unittest.TestCase):

@@ -23,7 +23,7 @@ function fixture() {
     const app = {
         _meta:new Map(), _trackInfo:new Map([['sub',{subtitleStyle:{fontSize:42,offsetY:5}}]]),
         _trackIndex:()=>2, _recordUndo(){calls.undo++;},
-        _trackHasRoom:method('_trackHasRoom'), _ensureTimelineLength:end=>{calls.end=end;},
+        _trackHasRoom:method('_trackHasRoom'), _insertSubtitleRows:method('_insertSubtitleRows'), _ensureTimelineLength:end=>{calls.end=end;},
         _decorateClip(){}, _refreshTimelineDuration(){}, _saveToWidgets(){calls.save++;},
         _scheduleProgramPreview(){calls.preview++;},
         _timeline:{tracks:[track], currentTime:7.25, addClip(id, data){

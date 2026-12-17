@@ -60,6 +60,7 @@ import { LocalAudioJobs } from "./editor/LocalAudioJobs.js";
 import { ClipExport } from "./editor/ClipExport.js";
 import { DirectorKeyframes } from "./editor/DirectorKeyframes.js";
 import { SubtitleSpeech } from "./editor/SubtitleSpeech.js";
+import { karaokeRows, karaokeSheet, karaokeOverlay, drawKaraoke } from "./editor/Karaoke.js";
 import { punctuationGroups, removeTrailingPunctuation } from "./editor/SubtitlePunctuation.js";
 import { ImageCrop } from "./editor/ImageCrop.js";
 import { CharacterVoice } from "./editor/CharacterVoice.js";
@@ -614,6 +615,9 @@ function defaultSubtitleMeta(trackIndex = 0) {
     return {
         clipType: "subtitle",
         text: "",
+        karaokeEffect: "off",
+        karaokeUnit: "word",
+        karaokeColor: "#ffd54a",
         fontFamily: "",
         fontPath: "",
         fontSize: 48,
@@ -642,6 +646,7 @@ function defaultSubtitleMeta(trackIndex = 0) {
 }
 
 const SUBTITLE_STYLE_KEYS = [
+    "karaokeEffect", "karaokeUnit", "karaokeColor",
     "fontFamily", "fontPath", "fontSize", "letterSpacing", "color", "bold", "italic", "opacity",
     "strokeEnabled", "strokeColor", "strokeWidth",
     "shadowEnabled", "shadowColor", "shadowBlur", "shadowOffsetX", "shadowOffsetY",
@@ -660,6 +665,9 @@ function pickSubtitleStyle(meta) {
 function subtitleStyleFromJson(value) {
     const src = value && typeof value === "object" ? value : {};
     return pickSubtitleStyle({
+        karaokeEffect: src.karaoke_effect,
+        karaokeUnit: src.karaoke_unit,
+        karaokeColor: src.karaoke_color,
         fontFamily: src.font_family ?? src.fontFamily,
         fontPath: src.font_path ?? src.fontPath,
         fontSize: src.font_size ?? src.fontSize,
@@ -687,6 +695,9 @@ function subtitleStyleFromJson(value) {
 function serializeSubtitleStyle(meta) {
     const style = { ...pickSubtitleStyle(defaultSubtitleMeta()), ...pickSubtitleStyle(meta) };
     return {
+        karaoke_effect: style.karaokeEffect,
+        karaoke_unit: style.karaokeUnit,
+        karaoke_color: style.karaokeColor,
         font_family: style.fontFamily,
         font_path: style.fontPath || "",
         font_size: style.fontSize,
@@ -2068,7 +2079,7 @@ export class CapTimelineEditorApp {
                 if (this._timeline._playing) this._startAudioPlayback();
             },
         });
-        if (isSubtitleTrackType(track.type)) items.push({
+        if (isSubtitleTrackType(track.type)) items.push(this._karaokeImportItem(track), {
             label: T("remove_subtitle_trailing_punctuation"), icon: "text", danger: true,
             disabled: !!track.locked || !track.clips.length,
             fn: () => this._openSubtitlePunctuationDialog(track),
@@ -4268,6 +4279,26 @@ export class CapTimelineEditorApp {
                 </label>
                 <div class="cat-te-sub-style-title">${T("subtitle_track_style_title")}</div>
                 <label class="cat-te-clip-setting-row">
+                  <span>Karaoke</span>
+                  <select class="cat-te-sub-karaoke-effect">
+                    <option value="off">${T("karaoke_off")}</option>
+                    <option value="sweep">${T("karaoke_sweep")}</option>
+                    <option value="bounce">${T("karaoke_bounce")}</option>
+                    <option value="neon">${T("karaoke_neon")}</option>
+                  </select>
+                </label>
+                <label class="cat-te-clip-setting-row" hidden>
+                  <span>${T("karaoke_unit")}</span>
+                  <select class="cat-te-sub-karaoke-unit">
+                    <option value="word">${T("karaoke_word")}</option>
+                    <option value="char">${T("karaoke_char")}</option>
+                  </select>
+                </label>
+                <label class="cat-te-clip-setting-row" hidden>
+                  <span>${T("karaoke_color")}</span>
+                  <input class="cat-te-sub-karaoke-color" type="color" />
+                </label>
+                <label class="cat-te-clip-setting-row">
                   <span>${T("subtitle_font_label")}</span>
                   <select class="cat-te-sub-font"></select>
                 </label>
@@ -5316,6 +5347,9 @@ export class CapTimelineEditorApp {
         this.clipSettings = el.querySelector(".cat-te-clip-settings cap-clip-settings");
         this.promptClipSettings = el.querySelector(".cat-te-ai-right-settings cap-clip-settings");
         this.subTextInput = el.querySelector(".cat-te-sub-text");
+        this.subKaraokeEffect = el.querySelector(".cat-te-sub-karaoke-effect");
+        this.subKaraokeUnit = el.querySelector(".cat-te-sub-karaoke-unit");
+        this.subKaraokeColor = el.querySelector(".cat-te-sub-karaoke-color");
         this.subFontSelect = el.querySelector(".cat-te-sub-font");
         this.subSizeInput = el.querySelector(".cat-te-sub-size");
         this.subScaleInput = el.querySelector(".cat-te-sub-scale");
@@ -15237,6 +15271,71 @@ export class CapTimelineEditorApp {
         this._scheduleProgramPreview();
     }
 
+    _karaokeImportItem(track) {
+        return {label: T("karaoke_import"), icon: "import", disabled: !!track.locked, fn: () => {
+            const input = document.createElement("input");
+            input.type = "file";
+            input.accept = ".json,application/json";
+            input.onchange = async () => {
+                const file = input.files[0];
+                if (!file) return;
+                let data;
+                try {
+                    data = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+                } catch {
+                    return showCapAlert(T("karaoke_invalid"));
+                }
+                if (!this._timeline?.tracks.includes(track) || this._destroyed) return;
+                this._openKaraokeImport(track, data?.result?.karaoke ?? data?.karaoke ?? data);
+            };
+            input.click();
+        }};
+    }
+
+    _openKaraokeImport(track, data) {
+        const fps = this.getFps();
+        const rows = karaokeRows(data, 0, fps);
+        if (!rows.length) return showCapAlert(T("karaoke_invalid"));
+        this._subtitleBatchDialog?.close();
+        this._timeline.pause();
+        const at = this._timeline.currentTime;
+        const dialog = this._subtitleBatchDialog = document.createElement("cap-dialog");
+        dialog.className = "cat-te-karaoke-dialog";
+        dialog.setAttribute("aria-label", T("karaoke_import"));
+        dialog.setAttribute("close-label", T("close_title"));
+        dialog.innerHTML = `<span slot="title">${T("karaoke_import")}</span>
+            <div class="cat-te-modal-body cat-te-karaoke-import">
+                <strong></strong>
+                <p>${T("karaoke_summary", {count: rows.length, skipped: data.lines.length - rows.length})}</p>
+                <label class="cat-te-clip-setting-row"><span>${T("karaoke_origin")}</span>
+                    <select><option value="zero">${T("karaoke_zero")}</option>
+                    <option value="playhead">${T("karaoke_playhead", {time: formatTimecode(at * 1000, fps)})}</option></select>
+                </label>
+                <p>${T("karaoke_hint")}</p>
+                ${track.autoArrange ? `<p>${T("karaoke_keep_gaps")}</p>` : ""}
+                <p role="status" aria-live="polite"></p>
+            </div>
+            <div slot="footer" class="cat-te-confirm-actions">
+                <cap-button data-action="cancel">${T("cancel_btn")}</cap-button>
+                <cap-button variant="primary" data-action="insert">${T("confirm_btn")}</cap-button>
+            </div>`;
+        dialog.querySelector("strong").textContent = track.name || track.id;
+        dialog.addEventListener("keydown", event => event.stopPropagation());
+        dialog.addEventListener("close", () => {
+            dialog.remove();
+            if (this._subtitleBatchDialog === dialog) this._subtitleBatchDialog = null;
+        });
+        dialog.querySelector('[data-action="cancel"]').onclick = () => dialog.close();
+        dialog.querySelector('[data-action="insert"]').onclick = () => {
+            const fromPlayhead = dialog.querySelector("select").value === "playhead";
+            const error = this._insertSubtitleRows(track, fromPlayhead ? karaokeRows(data, at, fps) : rows);
+            if (error) dialog.querySelector('[role="status"]').textContent = error;
+            else dialog.close();
+        };
+        this._overlay.append(dialog);
+        dialog.showModal();
+    }
+
     _openSubtitleBatchDialog(track, atSec) {
         if (!isSubtitleTrackType(track?.type) || track.locked) return;
         this._subtitleBatchDialog?.close();
@@ -15317,12 +15416,30 @@ export class CapTimelineEditorApp {
                 cursor += 3;
             }
         }
+        return this._insertSubtitleRows(track, rows);
+    }
+
+    _insertSubtitleRows(track, rows) {
+        const tl = this._timeline;
+        if (!tl?.tracks.includes(track) || !isSubtitleTrackType(track.type) || track.locked) {
+            return T("subtitle_batch_unavailable");
+        }
         if (rows.some((row, index) => !this._trackHasRoom(track, row.startTime, row.duration)
             || (index > 0 && rows[index - 1].startTime + rows[index - 1].duration > row.startTime + 1e-6))) {
             return T("subtitle_batch_overlap");
         }
         this._recordUndo();
-        this._ensureTimelineLength(cursor);
+        const info = this._trackInfo.get(track.id) || {};
+        if (rows[0].karaoke) {
+            // Auto Arrange collapses the intro and instrumental gaps on every save.
+            track.autoArrange = false;
+            info.subtitleStyle ??= pickSubtitleStyle(defaultSubtitleMeta());
+            if (!info.subtitleStyle.karaokeEffect || info.subtitleStyle.karaokeEffect === "off") {
+                info.subtitleStyle.karaokeEffect = "sweep";
+            }
+            this._trackInfo.set(track.id, info);
+        }
+        this._ensureTimelineLength(rows.at(-1).startTime + rows.at(-1).duration);
         let first;
         for (const row of rows) {
             const clip = tl.addClip(track.id, {
@@ -15331,8 +15448,9 @@ export class CapTimelineEditorApp {
             });
             this._meta.set(clip.id, {
                 ...defaultSubtitleMeta(this._trackIndex(track)),
-                ...pickSubtitleStyle(this._trackInfo.get(track.id)?.subtitleStyle),
+                ...pickSubtitleStyle(info?.subtitleStyle),
                 text: row.text,
+                ...(row.karaoke ? {karaoke: row.karaoke} : {}),
             });
             this._decorateClip(clip);
             first ||= clip;
@@ -16529,6 +16647,7 @@ export class CapTimelineEditorApp {
                 ...defaultSubtitleMeta(trackIdx),
                 ...pickSubtitleStyle(trackStyle),
                 text,
+                karaoke: c.karaoke,
                 characterMediaId: c.character_media_id || "",
                 speechPrompt: c.speech_prompt || "",
                 video_shots: c.keyframes ? structuredClone(c.keyframes) : null,
@@ -19533,6 +19652,7 @@ export class CapTimelineEditorApp {
         }
         this._previewVideos.clear();
         this._previewImages.clear();
+        this._karaokeSheet = null;
         this._programHadFrame = false;
         this._programCanvasKey = "";
         this._programOffscreen = null;
@@ -20124,7 +20244,8 @@ export class CapTimelineEditorApp {
             this._pauseUnusedPreviewVideos(usedVideoKeys);
             // During playback, keep the last good frame across tiny gaps / load
             // holes between abutting clips instead of flashing black.
-            if (playing && this._programHadFrame) {
+            // Do not hold the last lyric across an instrumental break.
+            if (playing && this._programHadFrame && !this._programHadKaraoke) {
                 this._scheduleProgramPreview();
                 if (this.programEmpty) this.programEmpty.hidden = true;
                 return;
@@ -20133,6 +20254,7 @@ export class CapTimelineEditorApp {
             ctx.fillStyle = "#000";
             ctx.fillRect(0, 0, cw, ch);
             this._programHadFrame = false;
+            if (playing) this._scheduleProgramPreview();
             if (this.programEmpty) this.programEmpty.hidden = false;
             return;
         }
@@ -20162,6 +20284,7 @@ export class CapTimelineEditorApp {
             ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.drawImage(off, 0, 0);
             this._programHadFrame = true;
+            this._programHadKaraoke = layers.some(layer => layer.kind === "subtitle" && layer.style.karaokePosition != null);
             this._programFrameKey = frameKey;
         } else if (playing && this._programHadFrame) {
             // Next clip still seeking/buffering — hold previous pixels.
@@ -20353,6 +20476,7 @@ export class CapTimelineEditorApp {
                 if (isSubtitleTrackType(track?.type)) {
                     items.push({ label: T("subtitle_batch_insert"), icon: "text", disabled: !!track.locked,
                         fn: () => this._openSubtitleBatchDialog(track, tl.currentTime) });
+                    items.push(this._karaokeImportItem(track));
                 }
                 if (CapTimelineEditorApp._clipClipboard?.length) {
                     items.push({ label: T("menu_paste_shortcut"), icon: "clipboard", fn: () => this._pasteClips() });
@@ -20952,6 +21076,9 @@ export class CapTimelineEditorApp {
         bind(this.subTextInput, "blur", () => { this._subUndoArmed = false; });
         bind(this.subTextInput, "input", () => this._onSubtitleFieldChange({ text: true }));
         for (const [el, key, cast] of [
+            [this.subKaraokeEffect, "karaokeEffect", "str"],
+            [this.subKaraokeUnit, "karaokeUnit", "str"],
+            [this.subKaraokeColor, "karaokeColor", "str"],
             [this.subFontSelect, "fontFamily", "str"],
             [this.subSizeInput, "fontSize", "num"],
             [this.subScaleInput, "subtitleScale", "num"],
@@ -20994,6 +21121,15 @@ export class CapTimelineEditorApp {
         this._subPanelFilling = true;
         try {
             if (this.subTextInput) this.subTextInput.value = m.text ?? "";
+            if (this.subKaraokeEffect) {
+                this.subKaraokeEffect.value = m.karaokeEffect;
+                this.subKaraokeUnit.value = m.karaokeUnit;
+                this.subKaraokeColor.value = m.karaokeColor;
+                for (const field of [this.subKaraokeEffect, this.subKaraokeUnit, this.subKaraokeColor]) {
+                    field.disabled = !!this._selClip?.track?.locked;
+                }
+                this._syncKaraokeFields();
+            }
             if (this.subFontSelect) {
                 const font = String(m.fontFamily || "").trim();
                 this._fontPicker.fill(this.subFontSelect, this._fontCatalog.fonts, font);
@@ -21037,9 +21173,21 @@ export class CapTimelineEditorApp {
         }
     }
 
+    _syncKaraokeFields() {
+        const off = this.subKaraokeEffect.value === "off";
+        this.subKaraokeUnit.parentElement.hidden = off;
+        this.subKaraokeColor.parentElement.hidden = off;
+    }
+
     _readSubtitlePanelInto(meta) {
         if (!meta) return meta;
         meta.text = String(this.subTextInput?.value ?? meta.text ?? "");
+        if (this.subKaraokeEffect) {
+            meta.karaokeEffect = this.subKaraokeEffect.value;
+            meta.karaokeUnit = this.subKaraokeUnit.value;
+            meta.karaokeColor = this.subKaraokeColor.value;
+            this._syncKaraokeFields();
+        }
         meta.fontFamily = String(this.subFontSelect ? this.subFontSelect.value : meta.fontFamily || "");
         meta.fontPath = String(this.subFontSelect
             ? this.subFontSelect.selectedOptions?.[0]?.dataset?.path || ""
@@ -21164,7 +21312,11 @@ export class CapTimelineEditorApp {
             if (!(t >= clip.startTime - 1e-6 && t < clip.endTime - 1e-9)) continue;
             const m = this._meta.get(clip.id) ?? defaultSubtitleMeta();
             if (m.disabled || m.visible === false || !String(m.text || '').trim()) continue;
-            layers.push({kind: 'subtitle', style: {...m, ...pickSubtitleStyle(info.subtitleStyle)}});
+            const style = {...m, ...pickSubtitleStyle(info.subtitleStyle)};
+            if (style.karaokeEffect && style.karaokeEffect !== "off") {
+                style.karaokePosition = Math.max(0, (t - clip.startTime) / clip.duration);
+            }
+            layers.push({kind: 'subtitle', style});
         }
         return layers;
     }
@@ -21187,7 +21339,13 @@ export class CapTimelineEditorApp {
             for (const clip of track.clips) {
                 if (clip.enabled === false || clip.visible === false || !clip.text?.trim()) continue;
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
-                this._paintSubtitle(ctx, canvas.width, canvas.height, { ...style, text: clip.text }, height);
+                const frames = Math.max(1, Math.round(clip.duration_ms * project.settings.fps / 1000));
+                const animated = this._paintSubtitle(ctx, canvas.width, canvas.height,
+                    {...style, text: clip.text, karaoke: clip.karaoke}, height, frames);
+                if (animated) {
+                    overlays[clip.id] = animated;
+                    continue;
+                }
                 const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
                 const reader = new FileReader();
                 overlays[clip.id] = await new Promise((resolve, reject) => {
@@ -21200,7 +21358,7 @@ export class CapTimelineEditorApp {
         return overlays;
     }
 
-    _paintSubtitle(ctx, cw, ch, m, projectHeight = Number(this._w("height")?.value) || ch) {
+    _paintSubtitle(ctx, cw, ch, m, projectHeight = Number(this._w("height")?.value) || ch, exportFrames = 0) {
         const text = String(m.text || "").trim();
         if (!text) return;
         const scale = ch / Math.max(1, projectHeight)
@@ -21244,6 +21402,18 @@ export class CapTimelineEditorApp {
         }
 
         const startY = y - (blockH - lineHeight) / 2;
+        if (m.karaokeEffect && m.karaokeEffect !== "off") {
+            ctx.lineWidth = Math.max(1, (Number(m.strokeWidth) || 1) * scale);
+            const key = JSON.stringify([text, m.karaoke, pickSubtitleStyle(m), x, startY, fontSize, ctx.measureText(text).width]);
+            if (this._karaokeSheet?.key !== key) {
+                this._karaokeSheet = {key, sheet: karaokeSheet(ctx, m, lines, x, startY, fontSize, letterSpacing,
+                    this._measureTextWithLetterSpacing.bind(this), this._drawTextWithLetterSpacing.bind(this))};
+            }
+            const {sheet} = this._karaokeSheet;
+            if (!exportFrames) drawKaraoke(ctx, sheet, m.karaokePosition ?? 0);
+            ctx.restore();
+            return exportFrames ? karaokeOverlay(sheet, exportFrames) : undefined;
+        }
         for (let i = 0; i < lines.length; i++) {
             const ly = startY + i * lineHeight;
             if (m.strokeEnabled !== false && Number(m.strokeWidth) > 0) {

@@ -190,6 +190,16 @@ layers.length = 0;
 await render.call(app);
 assert.deepEqual(commits, ['black'], 'seeking into a genuine empty interval must clear the scene');
 
+commits.length = 0;
+app._timeline._playing = true;
+layers.push({kind:'subtitle', style:{karaokePosition:0.8}});
+await render.call(app);
+layers.length = 0;
+app._timeline.currentTime += 0.1;
+await render.call(app);
+assert.deepEqual(commits, ['frame', 'black'], 'lyrics must not freeze over an instrumental break');
+app._timeline._playing = false;
+
 // The trimming modal uses the same decoder and complete-frame drawing path.
 commits.length = 0;
 layers.push({kind:'generated', file:'clip.mp4', clip:{startTime:0}});

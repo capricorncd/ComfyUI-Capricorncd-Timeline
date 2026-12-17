@@ -2250,7 +2250,8 @@ cap-clip-settings {
 cap-clip-settings > .cat-te-clip-setting-row {
     grid-column: 1 / -1;
 }
-cap-clip-settings > .cat-te-clip-setting-row[hidden] {
+cap-clip-settings > .cat-te-clip-setting-row[hidden],
+.cat-te-subtitle-panel > .cat-te-clip-setting-row[hidden] {
     display: none;
 }
 
@@ -2679,6 +2680,12 @@ cap-clip-settings > .cat-te-clip-setting-row[hidden] {
 .cat-te-export-dialog { --cap-dialog-height: fit-content; --cap-dialog-min-width: 420px; --cap-dialog-min-height: 320px; }
 .cat-te-shortcuts-dialog { --cap-dialog-min-width: 400px; --cap-dialog-min-height: 240px; }
 .cat-te-subtitle-batch-dialog { --cap-dialog-min-width: 460px; --cap-dialog-min-height: 360px; }
+.cat-te-karaoke-dialog { --cap-dialog-width: 460px; --cap-dialog-height: fit-content; --cap-dialog-min-width: 320px; --cap-dialog-min-height: 240px; }
+.cat-te-karaoke-import { gap: 10px; overflow-wrap: anywhere; }
+.cat-te-karaoke-import .cat-te-clip-setting-row select { width: min(70%, 230px); }
+.cat-te-karaoke-import p { margin: 0; line-height: 1.5; }
+.cat-te-karaoke-import [role="status"] { color: var(--cat-danger); }
+.cat-te-karaoke-import [role="status"]:empty { display: none; }
 .cat-te-speech-dialog { --cap-dialog-width: 760px; --cap-dialog-min-width: 560px; --cap-dialog-min-height: 360px; }
 .cat-te-bind-character-dialog {
     --cap-dialog-width: 480px;

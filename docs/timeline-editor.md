@@ -32,7 +32,7 @@ Open the editor from the node launcher (fullscreen shell). Edits sync back into 
 
 - **Program monitor** above the timeline: composites the frame under the playhead at the node `width` × `height` aspect ratio (main + overlay layers; image cover; start/end crossfade centered in the clip, ≤1s; video sampled from trim-in); drag the bottom splitter to resize height
 - Multiple tracks (visual and audio); add tracks from the toolbar menu
-- **More → New Project** resets the current editor to an untitled project with empty default tracks, no media or Clips, blank global prompts, default dimensions/FPS and playhead at zero. Confirmation is required; export first to keep the old project. Undo history is cleared, but disk files and AI service configurations are preserved. Unavailable while generation, preview or export is in progress.
+- **More → New Project** keeps the workflow name and resets the editor to empty default tracks, no media or Clips, blank global prompts, default dimensions/FPS and playhead at zero. Export first to keep the old project. Confirmation clears the undo history and preserves disk files and AI service configurations. Unavailable while generation, preview or export is in progress.
 - Per-track: lock, visibility, mute (audio). Locked-track Clips cannot be selected by clicking, Ctrl/Meta selection, marquee selection or the Clip context menu. Locking clears that track's current Clip selection while preserving selections on other unlocked tracks; unlocking does not reselect Clips automatically.
 - Drag / resize clips; multi-select with `Ctrl+Click`
 - Audio-track clips: double-click the volume line to add a point, drag to adjust gain (default 100%, range 0–500%), and select a point then press Delete to remove it. A horizontal guide snaps to other point levels in the clip. Linear interpolation replaces the old fade handles; legacy fades become points on import. The curve multiplies clip volume for playback, Agent audio, mixing and export. Edits support undo; trimming and splitting preserve source-relative point positions.
@@ -64,13 +64,13 @@ Word mode follows the original alignment. Character mode divides each word's int
 ### Project chrome
 
 - Each video is organized as a separate timeline project with its own name, clips, and media references
-- Editable project name
+- With no asset or Clip selected, Project Settings shows the current workflow name. Enter or leaving the field renames and saves the workflow. Escape or Get workflow name discards the edit. The folder icon reveals the saved workflow and the copy icon copies its full path.
 - **Import** / **Export**:
   - Directory package or ZIP (all media + linked generated videos under `media/generated/` + `project.json` + the current `workflow.json` snapshot). The snapshot contains nodes, connections and settings, not models or plugins. On another machine, load the workflow first, then import the project package in the editor to relocate its media.
   - **Save directory** is optional. Enter an existing absolute local directory to save through the ComfyUI backend (localhost only), creating a dated folder or ZIP and enabling **Open Folder** on success. A nonexistent directory is an error, not created automatically. Leave blank to choose a save folder through the browser for either Files or ZIP; this does not use the download list and keeps the **Export** button. ZIP success is reported after writing and checking its file size. Workflow and generated videos can be excluded. The draggable dialog recenters each time and restores **Export** when options change. The bordered status panel shares Compose Video colors: neutral while working, green on success and red on failure or missing assets.
   - **Compose Video**: modal with `filename_prefix` (default `cap_timeline_compose/`) and leaf name `projectName_resolution_yyyyMMdd_hhmmss.mp4`. Audio inclusion follows timeline mute and enabled states, without a separate export-time audio exclusion switch. ffmpeg writes under ComfyUI `output/`. Requires **ffmpeg** on `PATH`.
-- Header shows `时间轴编辑器 | 项目名称`; click the project name to focus the right-panel name field (clears clip selection). Node width × height and fps are shown on the right (header + project panel).
-- Project-level Prepend and Append prompts can be edited in the editor's right panel or the Prompt Management modal tabs.
+- Click the workflow name in the header to clear Clip selection and focus its name field.
+- Edit project-level Prepend and Append prompts in the right sidebar's Prompt tab or in Prompt Management.
 - Close returns to the ComfyUI graph
 
 ### Clip context menu (visual)

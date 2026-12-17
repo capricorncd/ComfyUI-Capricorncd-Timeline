@@ -19,6 +19,8 @@ import { selectedClipProject } from './editor/SelectedClipProject.js';
  */
 
 import "./components/TabButton.js";
+import "./components/OpenFolderButton.js";
+import "./components/CopyButton.js";
 import { CLIP_AGENTS, CLIP_ROLES } from "./components/ClipSettings.js";
 import {adjustT} from "./components/ClipAdjustments.js";
 import {normalizeClipAdjustments} from "./editor/ClipAdjustments.js";
@@ -137,6 +139,11 @@ const SETTING_PROMPT_KEYS = [
     "prepend_prompt",
     "append_prompt",
 ];
+
+function workflowName(workflow) {
+    return String(workflow?.path || workflow?.filename || "").split(/[\\/]/).pop().replace(/(?:\.app)?\.json$/i, "").trim();
+}
+
 /** Clip prompt and inline image descriptions stored in clip.prompt_includes. */
 const PROMPT_PART_KEYS = ["resource", "clip"];
 const PROMPT_PART_KEY_SET = new Set(PROMPT_PART_KEYS);
@@ -1072,6 +1079,13 @@ export class CapTimelineEditorApp {
             CapTimelineEditorApp._open.close();
         }
         this._ensureOverlay();
+        const workflows = app.extensionManager?.workflow;
+        this._workflowRenameHook = workflows?.onWorkflowRenamed?.(workflow => {
+            if (workflow === workflows.activeWorkflow && !this._renamingWorkflow && this._isNodeOnLiveGraph()) {
+                this._syncProjectNameFromWorkflow();
+            }
+        });
+        this._projectVideosActive = this._projectPromptsActive = false;
         this._overlay.classList.add("open");
         document.body.classList.add("cat-te-noscroll");
         CapTimelineEditorApp._open = this;
@@ -1435,6 +1449,8 @@ export class CapTimelineEditorApp {
         if (this._workflowSaveBusy || !this._timelineReady || !this._historyReady || this._projectExportBusy) return;
         this._workflowSaveBusy = true;
         try {
+            this.projectNameInput?.blur();
+            if (this._renamingWorkflow && !await this._renamingWorkflow) return;
             this._saveToWidgets();
             await Promise.all([
                 this._launcherProject?.session ? this._saveLauncherProject(false) : null,
@@ -1492,6 +1508,8 @@ export class CapTimelineEditorApp {
     }
 
     _closeInternal(save) {
+        this._workflowRenameHook?.off();
+        this._workflowRenameHook = null;
         this.projectVideosPanel?.stop();
         if (save && this._launcherProject?.session) void this._saveLauncherProject(true);
         this._referenceProject?.dialog.close();
@@ -4118,7 +4136,8 @@ export class CapTimelineEditorApp {
               <div class="cat-te-panel-title cat-te-sidebar-tabs" role="tablist">
                 <cap-tab-button variant="tab" class="cat-te-sidebar-title" aria-selected="true">${T("project_settings_title")}</cap-tab-button>
                 <cap-tab-button variant="tab" class="cat-te-clip-adjust-tab" aria-selected="false" hidden>${adjustT("adjust")}</cap-tab-button>
-                <cap-tab-button variant="tab" class="cat-te-project-videos-tab" aria-selected="false">${T("project_videos_title")}</cap-tab-button>
+                <cap-tab-button variant="tab" class="cat-te-project-prompts-tab" aria-selected="false">${T("desc_prompt_label")}</cap-tab-button>
+                <cap-tab-button variant="tab" class="cat-te-project-videos-tab" aria-selected="false" hidden>${T("project_videos_title")}</cap-tab-button>
               </div>
               <cap-project-video-list hidden></cap-project-video-list>
               <cap-clip-adjustments hidden></cap-clip-adjustments>
@@ -4129,13 +4148,14 @@ export class CapTimelineEditorApp {
                       <span>${T("project_name_label")}</span>
                       <div class="cat-te-project-name-actions">
                         <cap-button class="cat-te-project-name-sync" variant="ghost" size="small" title="${T("project_name_sync")}">${T("project_name_sync")}</cap-button>
-                        <cap-button class="cat-te-project-name-update" variant="primary" size="small" title="${T("project_name_update")}">${T("project_name_update")}</cap-button>
+                        <cap-open-folder-button class="cat-te-workflow-folder" aria-label="${T("open_output_directory")}"></cap-open-folder-button>
+                        <cap-copy-button class="cat-te-workflow-copy" aria-label="${T("workflow_copy_path")}" copied-label="${T("workflow_path_copied")}"></cap-copy-button>
                       </div>
                     </div>
                     <input class="cat-te-title" type="text" value="${T("untitled_project")}" aria-label="${T("project_name_label")}" />
                     <cap-status-message class="cat-te-project-name-status" hidden></cap-status-message>
                   </div>
-                  <div class="cat-te-settings-prompts">
+                  <div class="cat-te-settings-prompts" hidden>
                     <div class="cat-te-prompt-wrap cat-te-settings-prompt-wrap" data-setting-prompt="prepend_prompt">
                       <div class="cat-te-prompt-label-row">
                         <div class="cat-te-prompt-label">${T("prepend_prompt_label")}</div>
@@ -5238,6 +5258,9 @@ export class CapTimelineEditorApp {
         this.projectNameInput = el.querySelector(".cat-te-title");
         this.brandProjectBtn = el.querySelector(".cat-te-brand-project");
         this.sidebarTitle = el.querySelector(".cat-te-sidebar-title");
+        this.projectPromptsTab = el.querySelector('.cat-te-project-prompts-tab');
+        this.projectPromptsPanel = el.querySelector('.cat-te-settings-prompts');
+        this.projectNameRow = el.querySelector('.cat-te-project-name-row');
         this.projectVideosTab = el.querySelector('.cat-te-project-videos-tab');
         this.clipAdjustTab = el.querySelector('.cat-te-clip-adjust-tab');
         this.clipAdjustPanel = el.querySelector('cap-clip-adjustments');
@@ -5256,13 +5279,20 @@ export class CapTimelineEditorApp {
             this._saveToWidgets();
         });
         this.projectVideosPanel = el.querySelector('cap-project-video-list');
-        this.sidebarTitle.addEventListener('click', () => this._selectProjectVideos(false));
+        this.sidebarTitle.addEventListener('click', () => {
+            this._projectPromptsActive = false;
+            this._selectProjectVideos(false);
+        });
+        this.projectPromptsTab.addEventListener('click', () => {
+            this._projectPromptsActive = true;
+            this._syncSidebarMode(false);
+        });
         this.projectVideosTab.addEventListener('click', () => this._selectProjectVideos(true));
         el.querySelector('.cat-te-sidebar-tabs').addEventListener('keydown', event => {
             if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
             event.preventDefault();
             event.stopPropagation();
-            const tabs = [this.sidebarTitle, this.clipAdjustTab, this.projectVideosTab].filter(tab => !tab.hidden);
+            const tabs = [this.sidebarTitle, this.clipAdjustTab, this.projectPromptsTab, this.projectVideosTab].filter(tab => !tab.hidden);
             const index = tabs.indexOf(event.target.closest('cap-tab-button'));
             const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
             next.click();
@@ -5742,21 +5772,7 @@ export class CapTimelineEditorApp {
             e.stopPropagation();
             this._stepMediaPreview(-1);
         });
-        el.querySelector(".cat-te-project-name-sync").addEventListener("click", () => this._syncProjectNameFromWorkflow());
-        el.querySelector(".cat-te-project-name-update").addEventListener("click", (e) => { void this._updateWorkflowName(e.currentTarget); });
-        this.projectNameInput.addEventListener("focus", () => { this._projectNameUndoArmed = false; });
-        this.projectNameInput.addEventListener("beforeinput", () => {
-            if (!this._projectNameUndoArmed) {
-                this._recordUndo();
-                this._projectNameUndoArmed = true;
-            }
-        });
-        this.projectNameInput.addEventListener("input", () => this._syncBrandProjectName());
-        this.projectNameInput.addEventListener("blur", () => {
-            this.projectNameInput.value = this.projectNameInput.value.trim() || T("untitled_project");
-            this._projectNameUndoArmed = false;
-            this._syncBrandProjectName();
-        });
+        this._bindWorkflowName();
         this.brandProjectBtn?.addEventListener("click", () => this._focusProjectNameFromBrand());
         for (const key of SETTING_PROMPT_KEYS) {
             const input = this._settingPromptInputs?.[key];
@@ -16264,6 +16280,7 @@ export class CapTimelineEditorApp {
             Object.assign(project, identity);
         }
         this._projectIdentity = projectIdentity(project);
+        project.name = workflowName(app.extensionManager?.workflow?.activeWorkflow) || project.name;
         // Persist the ID before any output filename is calculated.
         this._w('project_json').value = JSON.stringify(project);
         this._projectVideos = (project.composed_videos || []).filter(row => row && normalizeOutputVideoPath(row.file));
@@ -16285,8 +16302,8 @@ export class CapTimelineEditorApp {
         }
         delete project.storyboards;
         this._applyMediaCatalogFromProject(project);
-        this.projectNameInput.value = String(project.name || T("untitled_project")).trim() || T("untitled_project");
-        this._syncBrandProjectName();
+        this._displayWorkflowName(project.name);
+        this.workflowNameStatus.setStatus("");
 
         const settings = project.settings && typeof project.settings === "object" ? project.settings : {};
         this._applyScalarSettings(settings, { applySettingsFromProject });
@@ -21469,6 +21486,14 @@ export class CapTimelineEditorApp {
     _syncSidebarMode(hasClip) {
         const selectedType = this._selClip?.track.type;
         const count = this._timeline?.getSelectedClips().length || 0;
+        const global = !hasClip && !this._mediaPreviewDocked && !this._storyboardMode && !this._projectVideosActive;
+        if (!global) this._projectPromptsActive = false;
+        const showPrompts = global && !!this._projectPromptsActive;
+        this.projectPromptsTab.hidden = !global;
+        this.projectPromptsTab.setAttribute('aria-selected', String(showPrompts));
+        this.projectPromptsPanel.hidden = !showPrompts;
+        this.projectNameRow.hidden = showPrompts;
+        this.projectVideosTab.hidden = global;
         const canAdjust = hasClip && count <= 1 && !this._mediaPreviewDocked && !this._storyboardMode
             && (isDirectorTrackType(selectedType) || isMediaTrackType(selectedType));
         if (!canAdjust) this._clipAdjustActive = false;
@@ -21491,7 +21516,7 @@ export class CapTimelineEditorApp {
             this.projectVideosPanel.hidden = !showVideos;
             if (!showVideos) this.projectVideosPanel.stop();
         }
-        this.sidebarTitle?.setAttribute('aria-selected', String(!showVideos && !showAdjust));
+        this.sidebarTitle?.setAttribute('aria-selected', String(!showPrompts && !showVideos && !showAdjust));
         this.projectVideosTab?.setAttribute('aria-selected', String(showVideos));
         if (showVideos) {
             this.projectPanel.hidden = this.clipPanel.hidden = this.multiSelectionPanel.hidden = true;
@@ -21525,50 +21550,130 @@ export class CapTimelineEditorApp {
         }
     }
 
-    _syncProjectNameFromWorkflow() {
-        const workflow = app.extensionManager?.workflow?.activeWorkflow;
-        const raw = workflow?.filename || workflow?.path || "";
-        const name = String(raw).replaceAll("\\", "/").split("/").pop().replace(/\.json$/i, "").trim();
-        if (!name) { showCapAlert(T("project_name_sync_unavailable")); return; }
-        if (!this.projectNameInput || this.projectNameInput.value === name) return;
-        this._recordUndo();
-        this.projectNameInput.value = name;
-        this._projectNameUndoArmed = false;
-        this._syncBrandProjectName();
-        this._saveToWidgets();
+    _bindWorkflowName() {
+        const input = this.projectNameInput;
+        const sync = this._overlay.querySelector(".cat-te-project-name-sync");
+        this.workflowNameStatus = this._overlay.querySelector(".cat-te-project-name-status");
+        // Fetching the original name should discard an in-progress edit before blur can rename the file.
+        sync.addEventListener("mousedown", event => event.preventDefault());
+        sync.addEventListener("click", () => this._syncProjectNameFromWorkflow());
+        let editing;
+        input.addEventListener("focus", () => { editing = app.extensionManager?.workflow?.activeWorkflow; });
+        input.addEventListener("input", () => this._syncBrandProjectName());
+        input.addEventListener("keydown", event => {
+            if (event.isComposing || event.keyCode === 229 || !["Enter", "Escape"].includes(event.key)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === "Escape") this._displayWorkflowName(input.defaultValue);
+            input.blur();
+        });
+        input.addEventListener("blur", () => {
+            if (input.value === input.defaultValue || this._renamingWorkflow) return;
+            this._renamingWorkflow = this._updateWorkflowName(editing).finally(() => { this._renamingWorkflow = null; });
+        });
+        const folder = this._overlay.querySelector(".cat-te-workflow-folder");
+        const copy = this._overlay.querySelector(".cat-te-workflow-copy");
+        folder.addEventListener("click", () => void this._workflowFileAction(folder, true));
+        copy.addEventListener("click", () => void this._workflowFileAction(copy, false));
     }
 
-    async _updateWorkflowName(button) {
-        if (button.disabled) return;
-        const status = this._overlay.querySelector(".cat-te-project-name-status");
-        const workflows = app.extensionManager?.workflow;
-        const workflow = workflows?.activeWorkflow;
-        if (!workflow) { status.setStatus(T("project_name_sync_unavailable"), "error"); return; }
-        const name = this.projectNameInput.value.trim() || T("untitled_project");
-        if (/[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name)) {
-            status.setStatus(T("project_name_update_invalid"), "error");
+    _displayWorkflowName(name) {
+        const input = this.projectNameInput;
+        // Autosave must never persist a half-typed or rejected filename.
+        input.defaultValue = input.value = String(name || "").trim() || T("untitled_project");
+        this._syncBrandProjectName();
+    }
+
+    _syncProjectNameFromWorkflow() {
+        const name = workflowName(app.extensionManager?.workflow?.activeWorkflow);
+        if (!name) {
+            this.workflowNameStatus.setStatus(T("project_name_sync_unavailable"), "error");
             return;
         }
-        const suffix = workflow.path.endsWith(".app.json") ? ".app.json" : ".json";
-        const filename = name.toLowerCase().endsWith(suffix) ? name : `${name}${suffix}`;
-        const path = `${workflow.directory}/${filename}`;
+        const changed = this.projectNameInput.defaultValue !== name;
+        this._displayWorkflowName(name);
+        this.workflowNameStatus.setStatus("");
+        if (changed) this._saveToWidgets();
+    }
+
+    async _updateWorkflowName(workflow) {
+        const workflows = app.extensionManager?.workflow;
+        const input = this.projectNameInput;
+        const status = this.workflowNameStatus;
+        const current = () => workflow === workflows?.activeWorkflow && this._isNodeOnLiveGraph();
+        const reject = key => {
+            this._displayWorkflowName(input.defaultValue);
+            status.setStatus(T(key), "error");
+            return false;
+        };
+        if (!workflow?.path || !current()) return reject("project_name_sync_unavailable");
+        const name = input.value.trim().replace(/(?:\.app)?\.json$/i, "");
+        if (!name || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name)) {
+            return reject("project_name_update_invalid");
+        }
+        const suffix = workflow.path.match(/(?:\.app)?\.json$/i)?.[0] || ".json";
+        const path = `${workflow.directory}/${name}${suffix}`;
+        if (path === workflow.path) {
+            this._syncProjectNameFromWorkflow();
+            return true;
+        }
         const existing = workflows.getWorkflowByPath(path);
-        if (existing && existing.path !== workflow.path) {
-            status.setStatus(T("project_name_update_exists"), "error");
+        if (existing && existing.path !== workflow.path) return reject("project_name_update_exists");
+        input.disabled = true;
+        status.setStatus("");
+        try {
+            const renamed = await workflows.renameWorkflow(workflow, path);
+            // Preparing the change tracker captures the active canvas. Never capture a newly opened tab.
+            if (!current()) return false;
+            if (renamed === false) return reject("project_name_update_exists");
+            this._displayWorkflowName(name);
+            // Ctrl+S blurs this field and waits for the rename before saving the workflow itself.
+            if (this._workflowSaveBusy) return true;
+            this._saveToWidgets();
+            workflow.changeTracker.prepareForSave();
+            await workflows.saveWorkflow(workflow);
+            if (!current()) return false;
+            status.setStatus(T("project_name_update_saved"), "success");
+            return true;
+        } catch (error) {
+            if (current()) {
+                this._displayWorkflowName(workflowName(workflow));
+                status.setStatus(T("project_name_update_failed", { msg: error.message }), "error");
+            }
+            return false;
+        } finally {
+            input.disabled = false;
+        }
+    }
+
+    async _workflowFileAction(button, reveal) {
+        const workflows = app.extensionManager?.workflow;
+        const workflow = workflows?.activeWorkflow;
+        const status = this.workflowNameStatus;
+        if (this._renamingWorkflow && !await this._renamingWorkflow) return;
+        if (!workflow?.path || workflow.isTemporary) {
+            status.setStatus(T("workflow_path_unsaved"), "error");
+            return;
+        }
+        if (workflow !== workflows.activeWorkflow || !this._isNodeOnLiveGraph()) return;
+        if (!reveal && !navigator.clipboard) {
+            status.setStatus(T("workflow_copy_failed"), "error");
             return;
         }
         button.disabled = true;
         status.setStatus("");
         try {
-            this.projectNameInput.value = name;
-            this._syncBrandProjectName();
-            this._saveToWidgets();
-            if (path !== workflow.path) await workflows.renameWorkflow(workflow, path);
-            workflow.changeTracker.prepareForSave();
-            await workflows.saveWorkflow(workflow);
-            status.setStatus(T("project_name_update_saved"), "success");
+            const response = await api.fetchApi("/audio_keyframe_timeline/workflow_file", {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({workflow_path: workflow.path, reveal}),
+            });
+            const data = await response.json();
+            if (workflow !== workflows.activeWorkflow || !this._isNodeOnLiveGraph()) return;
+            if (!response.ok || !data.path) throw new Error(data.error || T("workflow_path_unsaved"));
+            if (!reveal) await button.copy(data.path);
         } catch (error) {
-            status.setStatus(T("project_name_update_failed", { msg: error instanceof Error ? error.message : String(error) }), "error");
+            status.setStatus(reveal ? T("open_folder_failed", {msg: error.message})
+                : error.name === "NotAllowedError" ? T("workflow_copy_failed") : error.message, "error");
         } finally {
             button.disabled = false;
         }
@@ -21580,6 +21685,9 @@ export class CapTimelineEditorApp {
     }
 
     _focusProjectNameFromBrand() {
+        this._projectPromptsActive = this._projectVideosActive = false;
+        if (this._mediaPreviewDocked) this._closeMediaPreview();
+        if (this._storyboardMode) this._setStoryboardMode(false);
         this._timeline?.clearSelection?.();
         this._selClip = null;
         this._selClips = [];
@@ -23133,7 +23241,7 @@ export class CapTimelineEditorApp {
             ...this._projectIdentity,
             project_version: this._currentVersion(),
             schema_version: this._currentSchemaVersion(),
-            name: String(this.projectNameInput?.value || T("untitled_project")).trim() || T("untitled_project"),
+            name: this.projectNameInput?.defaultValue || this.projectNameInput?.value?.trim() || T("untitled_project"),
             media: this._serializeMediaCatalog(),
             composed_videos: this._projectVideos || [],
             settings: {
@@ -23391,8 +23499,8 @@ export class CapTimelineEditorApp {
         }
         this._loadStoryboards(snapshot.storyboard);
         this._applyMediaCatalogFromProject(project);
-        this.projectNameInput.value = String(project.name || T("untitled_project")).trim() || T("untitled_project");
-        this._syncBrandProjectName();
+        // Undoing timeline edits must not restore an earlier workflow filename.
+        this._displayWorkflowName(workflowName(app.extensionManager?.workflow?.activeWorkflow) || project.name);
         const snapSettings = project.settings ?? {};
         let wroteAnySettingPrompt = false;
         this._settingPromptSyncing = true;

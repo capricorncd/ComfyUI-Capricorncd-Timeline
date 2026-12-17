@@ -263,6 +263,15 @@ def _safe_join(base: str, rel: str) -> str | None:
     return candidate_real
 
 
+def _workflow_file(user_manager, request, workflow_path):
+    """Restrict workflow actions to the requesting user's saved workflows."""
+    relative = str(workflow_path or "").replace("\\", "/").removeprefix("workflows/")
+    if not relative.lower().endswith(".json") or ":" in relative or "\x00" in relative:
+        return None
+    root = user_manager.get_request_user_filepath(request, "workflows", create_dir=False)
+    return _safe_join(root, relative) if root else None
+
+
 def _register_routes():
     try:
         from server import PromptServer
@@ -505,19 +514,34 @@ def _register_routes():
     @routes.post("/audio_keyframe_timeline/project_identity")
     async def api_project_identity(request: web.Request) -> web.Response:
         from .cap_timeline_project_io import ensure_project_identity
-        from server import PromptServer
         body = await request.json()
         project = body.get("project")
         if not isinstance(project, dict):
             return web.json_response({"error": "Invalid project"}, status=400)
-        workflow = str(body.get("workflow_path") or "").replace("\\", "/")
-        source = None
-        if workflow and not workflow.startswith("/") and ".." not in workflow.split("/") and ":" not in workflow:
-            if not workflow.startswith("workflows/"):
-                workflow = "workflows/" + workflow
-            source = PromptServer.instance.user_manager.get_request_user_filepath(request, workflow, create_dir=False)
+        source = _workflow_file(server.user_manager, request, body.get("workflow_path"))
         ensure_project_identity(project, source)
         return web.json_response({key: project[key] for key in ("id", "created_at", "created_at_source") if key in project})
+
+    @routes.post("/audio_keyframe_timeline/workflow_file")
+    async def api_workflow_file(request: web.Request) -> web.Response:
+        origin = request.headers.get("Origin")
+        if request.content_type != "application/json" or (origin and origin != f"{request.scheme}://{request.host}"):
+            return web.json_response({"error": "Same-origin JSON requests only"}, status=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"error": "Invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Invalid payload"}, status=400)
+        path = _workflow_file(server.user_manager, request, body.get("workflow_path"))
+        if not path or not path.lower().endswith(".json") or not os.path.isfile(path):
+            return web.json_response({"error": t("file_not_found", resolve_lang(request))}, status=404)
+        if body.get("reveal") is True:
+            try:
+                await asyncio.to_thread(reveal_file, path)
+            except (OSError, subprocess.SubprocessError) as exc:
+                return web.json_response({"error": str(exc)}, status=500)
+        return web.json_response({"path": path})
 
     @routes.get("/audio_keyframe_timeline/asset_status")
     async def api_asset_status(request: web.Request) -> web.Response:

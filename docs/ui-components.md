@@ -125,6 +125,8 @@ Use `variant="thumbnail" shape="circle" size="small"` for compact icon actions o
 
 `js/components/OpenFolderButton.js` defines `<cap-open-folder-button>` for saved media previews. It extends the shared button and switches from a closed folder to an open folder on hover. Set its localized `aria-label` to name the action and supply the tooltip. The caller positions the button and handles the file reveal.
 
+`js/components/CopyButton.js` defines `<cap-copy-button>`. Set localized `aria-label` and `copied-label` attributes. Call `await button.copy(text)` with the full value. Success displays a check mark for 1.2 seconds. Handle clipboard errors in the caller's status panel.
+
 `<cap-preset-library>` displays text styles and filters in a scrollable thumbnail grid with a fixed toolbar. The filter toolbar combines name search with a Favorites toggle and an import icon button. Search emits `preset-search` so the editor can restore the query when switching tabs. Filter names include active effects and color regions, which are also searchable. Blur and Sharpen can each be inserted as a standalone filter clip. Each card has separate favorite and insert actions. The editor supplies the preview canvas or image, stores favorites by preset ID, and handles insertion into the timeline.
 
 ## Storyboards

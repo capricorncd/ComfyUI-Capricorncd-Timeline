@@ -912,7 +912,7 @@ class GeneratorTests(unittest.TestCase):
             actual = Path(directory, "clip_6_saved.mp4")
             save = self.scope["CAP_SeqToVideo"]().execute
             def save_video(frames_dir, fps, output, **kwargs):
-                if kwargs["clip_id"] == "clip_6":
+                if kwargs["clip_id_or_json"] == "clip_6":
                     actual.touch()
                     output = str(actual)
                 return save(frames_dir, fps, output, **kwargs)

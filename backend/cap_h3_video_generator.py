@@ -840,7 +840,7 @@ class CAP_H3VideoGenerator:
                                                              "first_pass_width": low_width, "first_pass_height": low_height,
                                                              "frame_interpolation": interpolation, "output_fps": output_fps,
                                                              "h3_timing": output_timing, "context_exposure_frames": exposure_frames}),
-                                        save_sidecar=False, prompt=records, extra_pnginfo=extra_pnginfo, seed=seed, clip_id=cid)
+                                        save_sidecar=False, prompt=records, extra_pnginfo=extra_pnginfo, seed=seed, clip_id_or_json=cid)
         if low_path:
             low_path = _rename_context_latent(low_path, saved["result"][0], "_low" if second_sampling else "")
         if high_path:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import datetime
 import glob
+import json
 import logging
 import os
 import re
@@ -25,6 +26,45 @@ from .cap_te_notify import (
 log = logging.getLogger(__name__)
 
 _IMAGE_EXTS = ("jpg", "jpeg", "png", "webp", "bmp")
+
+
+def _resolve_clip(value: str, output_path: str, graph: dict) -> tuple[str, str]:
+    project_id = ""
+    value = str(value or "").strip()
+    if value.startswith(("{", "[")):
+        try:
+            clip = json.loads(value)
+        except json.JSONDecodeError:
+            clip = None
+        value = ""
+        if isinstance(clip, dict):
+            project_id = str(clip.get("project_id") or "").strip()
+            segment = clip.get("keyframe_segment")
+            parent_id = segment.get("clip_id") if isinstance(segment, dict) else None
+            for candidate in (parent_id, clip.get("source_clip_id"), clip.get("id")):
+                if isinstance(candidate, str) and candidate.strip():
+                    value = candidate.strip()
+                    break
+    clip_id = value or clip_id_from_output_video(output_path)
+    if clip_id and not project_id:
+        projects = set()
+        for node in graph.values():
+            if node.get("class_type") != "CAP_TimelineEditor":
+                continue
+            raw = node.get("inputs", {}).get("project_json")
+            if not isinstance(raw, str):
+                continue
+            try:
+                project = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(project, dict) and project.get("id") and any(
+                str(c.get("id")) == clip_id for track in project.get("tracks", []) for c in track.get("clips", [])
+            ):
+                projects.add(str(project["id"]))
+        if len(projects) == 1:
+            project_id = projects.pop()
+    return clip_id, project_id
 
 
 def _ffmpeg_path(path: str) -> str:
@@ -207,9 +247,10 @@ class CAP_SeqToVideo:
                 }),
                 "seed": ("INT", {"default": -1, "min": -1, "max": 0xffffffffffffffff,
                                  "tooltip": "Connect the actual sampling seed (e.g. MiniMaxH3 seed output). -1 means unknown; never generates a seed."}),
-                "clip_id": ("STRING", {"default": "", "tooltip": "Optional Clip ID; otherwise inferred from the timeline filename."}),
+                "clip_id_or_json": ("STRING", {"default": "", "tooltip": "Enter a Clip ID or connect clip_json. Leave blank to infer the ID from the timeline filename."}),
             },
             "hidden": {
+                "clip_id": ("STRING",),  # Older API workflows
                 "prompt": "PROMPT",
                 "extra_pnginfo": "EXTRA_PNGINFO",
                 "unique_id": "UNIQUE_ID",
@@ -311,9 +352,10 @@ class CAP_SeqToVideo:
         prompt=None,
         extra_pnginfo=None,
         seed=-1,
-        clip_id="",
+        clip_id_or_json="",
         unique_id=None,
         dynprompt=None,
+        clip_id="",
     ):
         output_filename, subfolder, output_path = self._build_output_path(filename_prefix)
         fps = float(fps)
@@ -391,9 +433,11 @@ class CAP_SeqToVideo:
                 shutil.rmtree(frames_tmp_dir, ignore_errors=True)
 
         log.info("[CAP_SeqToVideo] 输出: %s", output_path)
-        clip_id = str(clip_id or "").strip() or clip_id_from_output_video(output_path)
         graph = execution_graph(prompt, dynprompt, unique_id)
+        clip_id, project_id = _resolve_clip(clip_id_or_json or clip_id, output_path, graph)
         generation = generation_record(graph, clip_id, seed)
+        if project_id:
+            generation["project_id"] = project_id
         generation.update(fps=fps, frames=frame_count, duration=round(video_duration, 6))
         if metadata:
             generation["note"] = str(metadata)
@@ -417,20 +461,19 @@ class CAP_SeqToVideo:
         rel_name = str(rel_name).replace("\\", "/")
         notify_timeline(
             EVENT_VIDEO_SAVED,
+            project_id=project_id or None,
             clip_id=clip_id or None,
             file=rel_name,
             filename=output_filename,
             subfolder=subfolder or "",
         )
 
+        video = dict(filename=output_filename, subfolder=subfolder, type="output")
+        ui = {"video": [video]}
+        if clip_id:
+            ui["clip_videos"] = [dict(video, clip_id=clip_id, project_id=project_id)]
         return {
-            "ui": {
-                "video": [{
-                    "filename": output_filename,
-                    "subfolder": subfolder,
-                    "type": "output",
-                }]
-            },
+            "ui": ui,
             "result": (rel_name,),
         }
 

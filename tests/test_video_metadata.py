@@ -34,10 +34,24 @@ class GenerationMetadataTests(unittest.TestCase):
             self.assertFalse(node.INPUT_TYPES()['optional']['save_sidecar'][1]['default'])
             frame = str(Path(temp) / 'frame_0001.png')
             metadata._run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x48', '-frames:v', '1', frame])
-            with patch.object(seq, 'notify_timeline'):
-                for options in ({}, {'save_sidecar': True}):
-                    node.execute('', 24, 'clip.mp4', image_paths=frame, prompt=graph, unique_id='5',
-                                 clip_id='clip_opt_06', metadata=note, **options)
+            self.assertIn('clip_id_or_json', node.INPUT_TYPES()['optional'])
+            path = 'CapTimelineEditor/project/20261213-210000_clip_opt_06_kf0.mp4'
+            for value in ('', '{}', '{broken', '[]'):
+                self.assertEqual(seq._resolve_clip(value, path, {}), ('clip_opt_06', ''))
+            self.assertEqual(seq._resolve_clip('{"id":"a"}', '', {}), ('a', ''))
+            clip = dict(id='runtime_0001', source_clip_id='clip_opt_06', project_id='project')
+            segment = dict(clip, keyframe_segment=dict(clip_id='parent'))
+            self.assertEqual(seq._resolve_clip(json.dumps(segment), '', {}), ('parent', 'project'))
+            project = dict(id='p', tracks=[dict(clips=[dict(id='a')])])
+            upstream = {'1': dict(class_type='CAP_TimelineEditor', inputs=dict(project_json=json.dumps(project)))}
+            self.assertEqual(seq._resolve_clip('a', '', upstream), ('a', 'p'))
+            with patch.object(seq, 'notify_timeline') as notify:
+                for options in ({'clip_id': 'clip_opt_06'}, {'clip_id_or_json': 'clip_opt_06'},
+                                {'clip_id_or_json': json.dumps(clip), 'save_sidecar': True}):
+                    result = node.execute('', 24, 'clip.mp4', image_paths=frame, prompt=graph, unique_id='5',
+                                 metadata=note, **options)
+                    self.assertEqual(notify.call_args.kwargs['clip_id'], 'clip_opt_06')
+                    self.assertEqual(result['ui']['clip_videos'][0]['clip_id'], 'clip_opt_06')
                     record = metadata.read_video_generation(str(Path(temp) / 'clip.mp4'))
                     self.assertEqual(record['models'][0]['file'], 'model.safetensors')
                     self.assertEqual(record['seed'], '123')
@@ -46,10 +60,11 @@ class GenerationMetadataTests(unittest.TestCase):
                     self.assertEqual(record['note'], note)
                     self.assertEqual((record['clip_id'], record['fps'], record['frames']), ('clip_opt_06', 24, 1))
                     sidecar = Path(temp) / 'clip.json'
-                    if options:
+                    if options.get('save_sidecar'):
                         self.assertEqual(json.loads(sidecar.read_text(encoding='utf-8'))['generation'], record)
                     else:
                         self.assertFalse(sidecar.exists())
+            self.assertEqual(record['project_id'], 'project')
 
     def test_scope_and_unknown_linked_seed(self):
         graph = {

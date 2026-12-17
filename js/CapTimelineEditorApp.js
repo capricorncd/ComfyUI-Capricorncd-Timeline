@@ -8295,6 +8295,7 @@ export class CapTimelineEditorApp {
         this._onTimelineVideoSaved({ detail: {
             ...e.detail,
             clip_id: video.clip_id,
+            project_id: video.project_id,
             filename: video.filename,
             subfolder: video.subfolder,
         } });
@@ -8413,7 +8414,12 @@ export class CapTimelineEditorApp {
             );
             clipId = job?.clipId ? String(job.clipId) : "";
         }
-        if (!clipId || !this._teNotifyBelongsHere(clipId, file)) return;
+        if (!clipId) return;
+        if (d.project_id) {
+            const project = this._parseProjectWidgetValue().project;
+            if (project?.id !== d.project_id || !project.tracks?.some(track =>
+                track.clips?.some(clip => String(clip.id) === clipId))) return;
+        } else if (!this._teNotifyBelongsHere(clipId, file)) return;
         const marker = stripH3Timing(file).match(/__kf(\d+)_(\d+)\.mp4$/i)
             || stripH3Timing(file).match(/_kf(\d+)(?:_part(\d+))?\.mp4$/i);
         const pending = this._pendingGeneratedJobs.find(job => String(job.clipId) === clipId);
@@ -9624,7 +9630,7 @@ export class CapTimelineEditorApp {
             if (this._timeline && this._timelineReady) {
                 const st = this._genEditState;
                 const editingClip = st && this._findClipById(st.clipId);
-                if (changed && editingClip && editingClip.track === clip.track) {
+                if (editingClip === clip || (changed && editingClip && editingClip.track === clip.track)) {
                     const time = st.timeline?.currentTime || 0;
                     const playing = st.timeline?._playing;
                     const editedMeta = this._ensureClipMeta(editingClip);

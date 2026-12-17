@@ -827,6 +827,7 @@ class CAP_TimelineEditor:
             prompt_includes = _timeline_prompt_includes(clip)
             runtime_row = {
                 "id": f"runtime_{len(runtime_clips) + 1:04d}",
+                "project_id": project.get("id"),
                 "source_clip_id": source_clip_id,
                 "h3_drafts": clip.get("h3_drafts") or [],
                 "clip_type": str(clip.get("type") or "image"),

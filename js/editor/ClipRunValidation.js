@@ -1,4 +1,4 @@
-import { stripPromptComments } from "../prompt_text.js";
+import { assetMentionRanges, stripPromptComments } from "../prompt_text.js";
 
 const start = clip => Number(clip.start_ms || 0);
 const duration = clip => Number(clip.duration_ms ?? (clip.end_ms - start(clip)));
@@ -30,21 +30,26 @@ export function relatedH3ClipIds(project, clipId) {
 // H3 frame padding is handled by source spans, never by moving storyboard boundaries.
 export function planClipRunLayout(project, clipIds = null) {
     const selected = clipIds && new Set(clipIds.map(String));
-    const images = new Set((project.media || []).filter(row => row.kind === 'image').map(row => row.id));
+    const assets = (project.media || []).map(row => ({
+        id: row.id, kind: row.kind, name: row.name || String(row.file || '').split(/[\\/]/).pop(),
+    }));
     for (const track of project.tracks || []) {
         if (track.visible === false || !['director', 'visual', 'image', 'video'].includes(track.type || 'visual')) continue;
         for (const clip of track.clips || []) {
             if (clip.clip_role !== 'first_last' || !h3(clip) || !active(clip)) continue;
             if (selected && !selected.has(String(clip.id))) continue;
-            if (clip.start_image || clip.end_image
-                || (clip.media_ids || []).some((id, i) => images.has(id) && clip.media_enabled?.[i] !== false)) continue;
-            const prompts = [clip.prompt, ...(clip.keyframes?.points || []).map(point => point.description)];
+            const prompts = !clip.prompt_includes || clip.prompt_includes.includes('clip')
+                ? [clip.prompt, ...(clip.keyframes?.points || []).map(point => point.description)] : [];
             for (const key of ['prepend_prompt', 'append_prompt']) {
                 if (clip['use_' + key] !== false) prompts.push(project.settings?.[key]);
             }
-            if (!/<(?:ff|ef)>[ \t]*@\S/i.test(stripPromptComments(prompts.join('\n')))) {
-                return {error: 'frame_required', clip: clip.id};
-            }
+            const text = stripPromptComments(prompts.join('\n'));
+            const hasAnchor = assetMentionRanges(text, assets).some(({start, assets}) => assets.some(asset => {
+                const index = (clip.media_ids || []).indexOf(asset.id);
+                return asset.kind === 'image' && clip.media_enabled?.[index] !== false
+                    && (index >= 0 || /<(?:ff|ef)>[ \t]*$/i.test(text.slice(0, start)));
+            }));
+            if (!hasAnchor) return {error: 'frame_required', clip: clip.id};
         }
     }
     return { changes: [] };

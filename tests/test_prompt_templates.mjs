@@ -20,9 +20,7 @@ assert.equal(merged.items.length, 4); assert.equal(merged.items[0].text, 'update
 assert.equal(data.items[0].text, 'first', 'Import does not modify the current document before save');
 assert.throws(() => validatePromptTemplates({schema_version:1, items:[{name:'bad',text:12}]}));
 assert.throws(() => validatePromptTemplates({schema_version:2, items:[]}));
-const inline = readFileSync(new URL('../js/components/InlinePromptEditor.js', import.meta.url), 'utf8');
-const rangeStart = inline.indexOf('export function assetMentionRanges');
-const ranges = new Function(inline.slice(rangeStart, inline.indexOf('\nexport class', rangeStart)).replace('export ', '') + ';return assetMentionRanges;')();
+import {assetMentionRanges as ranges} from '../js/prompt_text.js';
 const source = readFileSync(new URL('../js/components/PromptTemplateActions.js', import.meta.url), 'utf8');
 const mentionStart = source.indexOf('export function mentionedPromptAssets');
 const mentioned = new Function('assetMentionRanges', 'stripPromptComments', source.slice(mentionStart, source.indexOf('\nexport class', mentionStart)).replace('export ', '') + ';return mentionedPromptAssets;')(ranges, text => text.split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n'));

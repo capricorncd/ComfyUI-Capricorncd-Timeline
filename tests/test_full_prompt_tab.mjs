@@ -1,11 +1,8 @@
-import { NEXT_MENTION, SUBJECT_LINE, stripPromptComments } from "../js/prompt_text.js";
+import { assetMentionRanges as ranges, NEXT_MENTION, SUBJECT_LINE, stripPromptComments } from "../js/prompt_text.js";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
-const inline = readFileSync(new URL('../js/components/InlinePromptEditor.js', import.meta.url), 'utf8');
-const rangeStart = inline.indexOf('export function assetMentionRanges');
-const ranges = new Function(inline.slice(rangeStart, inline.indexOf('\nexport class', rangeStart)).replace('export ', '') + ';return assetMentionRanges;')();
 const method = name => {
     const start = source.indexOf(`    ${name}(`);
     assert(start >= 0, name);

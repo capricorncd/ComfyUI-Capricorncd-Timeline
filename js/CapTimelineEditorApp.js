@@ -6,7 +6,7 @@ import './components/RefModBrowser.js';
 import { refModT } from './components/RefModBrowser.js';
 import { refModAssets, refModPlaybackRate, REFMOD_PREVIEW_RATE_KEY } from './editor/RefMods.js';
 import { renameAssetMentions } from './prompt_asset_rename.js';
-import { cleanRunPrompts } from './editor/RunPromptCleanup.js';
+import { cleanRunPrompts, syncPromptMediaIds } from './editor/RunPromptCleanup.js';
 import { copyPromptSkills, enabledPromptSkills } from './components/PromptSkills.js';
 import { H3DraftVersions, draftT, draftCountLabel } from "./editor/H3DraftVersions.js";
 import { openInsertClip } from './editor/InsertClip.js';
@@ -4861,7 +4861,6 @@ export class CapTimelineEditorApp {
                     </cap-media-carousel>
                     <div class="cat-te-ai-resource-name" aria-live="polite"></div>
                     <textarea class="cat-te-ai-resource-description" readonly aria-label="${T("media_asset_description")}"></textarea>
-                    <cap-button class="cat-te-ai-resource-insert" title="${T("resource_insert_clip_hint")}" disabled>${T("resource_insert_clip_prompt")}</cap-button>
                   </div>
                 </div>
                 <div class="cat-te-ai-optimize-right">
@@ -5573,7 +5572,6 @@ export class CapTimelineEditorApp {
         this.aiResourceStage = el.querySelector(".cat-te-ai-resource-stage");
         this.aiResourceName = el.querySelector(".cat-te-ai-resource-name");
         this.aiResourceDescription = el.querySelector(".cat-te-ai-resource-description");
-        this.aiResourceInsertBtn = el.querySelector(".cat-te-ai-resource-insert");
         this.aiResourceCarousel = el.querySelector(".cat-te-ai-resource-preview");
         this.aiSourceTabs = el.querySelectorAll(".cat-te-ai-source-tab");
         this.aiRightTabs = el.querySelectorAll(".cat-te-ai-right-tab");
@@ -6081,7 +6079,8 @@ export class CapTimelineEditorApp {
         this.aiSrcText?.addEventListener("blur", () => { this._promptManagerUndoArmed = false; });
         this.aiSrcText?.addEventListener("input", () => this._onPromptManagerSourceInput());
         this._bindClipResourceCarousel(this.aiResourceCarousel, () => this._findClipById(this._aiOptimizeClipId));
-        this.aiResourceInsertBtn.addEventListener("click", () => this._insertAiResourceDescription());
+        this.aiResourceDescription.addEventListener("input", () => this._saveAiResourceDescription());
+        this.aiResourceDescription.addEventListener("blur", () => { this._editingAiDescription = false; });
         this.aiSourceTabs?.forEach((tab) => {
             tab.addEventListener("click", () => {
                 this._onPromptManagerSourceInput();
@@ -7360,7 +7359,7 @@ export class CapTimelineEditorApp {
 
     _writeMediaMeta(kind, file, meta) {
         const next = this._parseMediaMeta(meta);
-        const row = this._ensureMedia(kind, file);
+        const row = this._findMedia(kind, file) || this._ensureMedia(kind, file);
         if (row) {
             row.name = next.name || this._defaultMediaName(file);
             row.prompt = next.prompt || "";
@@ -7432,8 +7431,9 @@ export class CapTimelineEditorApp {
         }).filter(Boolean);
     }
 
-    _enabledClipItems(meta) {
-        return this._clipItems(meta).filter((item) => item.enabled !== false);
+    _enabledClipItems(meta, clip) {
+        const items = isDirectorTrackType(clip?.track?.type) ? this._clipPreviewMediaEntries(clip) : this._clipItems(meta);
+        return items.filter(item => item.enabled !== false && item.kind !== "audio");
     }
 
     _clipGeneratedVideos(meta) {
@@ -11473,7 +11473,7 @@ export class CapTimelineEditorApp {
             atSec = Math.max(0, (Number(clip.startTime) || 0) + editStart);
         } else {
             const items = typeof this._enabledClipItems === "function"
-                ? (this._enabledClipItems(m) || [])
+                ? (this._enabledClipItems(m, clip) || [])
                 : [];
             const videoItem = items.find((it) => it?.kind === "video" && it.file) || null;
             file = videoItem?.file || (m.mediaKind === "video" ? clip.src : "") || "";
@@ -12049,8 +12049,10 @@ export class CapTimelineEditorApp {
         return this._audioUrl(rel) || this._outputVideoUrl(rel);
     }
 
-    _promptMentionAssets() {
-        return [...this._projectResources.map(row => ({
+    _promptMentionAssets(text = null) {
+        const resources = text === null ? this._projectResources
+            : this._projectResources.filter(row => text.includes("@" + (row.name || row.file.split(/[\\/]/).pop())));
+        return [...resources.map(row => ({
             id: row.id, name: row.name || row.file.split(/[\\/]/).pop(), file: row.file,
             kind: row.kind, category: MEDIA_ASSET_TYPES.some(type => type.id === row.media_type) ? row.media_type : "other",
             description: row.setting_description || row.prompt || row.generation_prompt || '',
@@ -13706,22 +13708,18 @@ export class CapTimelineEditorApp {
         return this._clipItems(meta).length === 0;
     }
 
-    _clipPreviewItemIndex(clip, meta) {
-        const items = this._clipItems(meta);
-        if (!items.length) return 0;
-        const raw = Number(this._clipPreviewIndex.get(clip.id));
-        if (!Number.isFinite(raw)) return 0;
-        return Math.max(0, Math.min(items.length - 1, raw));
+    _clipPreviewItemIndex(clip, meta, items = this._clipItems(meta)) {
+        const id = this._clipPreviewIndex.get(clip.id);
+        return Math.max(0, items.findIndex(item => item.id === id));
     }
 
-    _setClipPreviewItemIndex(clip, index) {
-        const items = this._clipItems(this._meta.get(clip.id));
+    _setClipPreviewItemIndex(clip, index, items = this._clipItems(this._meta.get(clip.id))) {
         if (!items.length) {
             this._clipPreviewIndex.delete(clip.id);
             return 0;
         }
         const next = ((index % items.length) + items.length) % items.length;
-        this._clipPreviewIndex.set(clip.id, next);
+        this._clipPreviewIndex.set(clip.id, items[next].id);
         return next;
     }
 
@@ -13868,6 +13866,21 @@ export class CapTimelineEditorApp {
         clip._refreshWaveRow();
     }
 
+    /** A drop must update the prompt in the same undo step as the Clip strip. */
+    _mentionDroppedMedia(meta, media, point = null) {
+        const name = media.name || media.file.split(/[\\/]/).pop();
+        const prompt = String((point ? point.description : meta.prompt) || "");
+        const text = this._stripPromptComments(prompt);
+        const mentioned = text.includes("@" + name) && assetMentionRanges(text, this._promptMentionAssets(text))
+            .some(range => range.assets.some(asset => asset.id === media.id));
+        if (!mentioned) {
+            const next = prompt + (prompt && !prompt.endsWith("\n") ? "\n" : "") + "@" + name;
+            if (point) point.description = next;
+            else meta.prompt = next;
+        }
+        if (!meta.promptMediaIds?.includes(media.id)) meta.promptMediaIds = [...(meta.promptMediaIds || []), media.id];
+    }
+
     _insertItemIntoClip(clip, file, kind, recordUndo = true) {
         if (!clip || !file || clip.track?.locked || clip.track?.type === "audio") return;
         if (recordUndo) this._recordUndo();
@@ -13878,7 +13891,10 @@ export class CapTimelineEditorApp {
             ? { id: media.id, kind: media.kind, file: media.file, useMediaPrompt: true, enabled: true }
             : normalizeClipItem({ kind, file });
         if (!item) return;
-        m.items.push(item);
+        const director = isDirectorTrackType(clip.track.type);
+        if (!director || !m.items.some(row => row.id === item.id)) m.items.push(item);
+        const keyframe = this._aiOptimizeKeyframe?.target.clip === clip ? this._aiOptimizeKeyframe : null;
+        if (media && director) this._mentionDroppedMedia(m, media, keyframe?.point);
         if (m.referenceTimeline && item.kind === "video"
             && !m.referenceTimeline.videos.some(row => row.media_id === item.id)) {
             m.referenceTimeline.videos.push({id: `ref_${item.id}`, media_id: item.id,
@@ -13887,11 +13903,13 @@ export class CapTimelineEditorApp {
                 trim_in_sec: 0, trim_out_sec: null, playback_rate: 1});
         }
         this._meta.set(clip.id, m);
-        this._setClipPreviewItemIndex(clip, m.items.length - 1);
+        this._setClipPreviewItemIndex(clip, director ? m.items.findIndex(row => row.id === item.id) : m.items.length - 1);
         this._syncClipPrimaryAppearance(clip);
         this._renderMediaGrid();
-        this._saveToWidgets();
+        if (keyframe) this._directorKeyframes.save(keyframe.target);
+        else this._saveToWidgets();
         this._refreshClipResourceViews(clip);
+        if (this._aiOptimizeClipId === clip.id && this._aiOptimizeSrc === "clip") this._fillAiOptimizeSrc();
     }
 
     _applyClipItemOrder(clip, orderedItems) {
@@ -15521,6 +15539,7 @@ export class CapTimelineEditorApp {
             items: [item],
             mediaIds: item.id ? [item.id] : [],
         });
+        if (media && isDirectorTrackType(track.type)) this._mentionDroppedMedia(this._meta.get(clip.id), media);
         this._timeline.selectClip(clip);
         this._timeline.setCurrentTime(atSec);
         this._decorateClip(clip);
@@ -15634,6 +15653,7 @@ export class CapTimelineEditorApp {
             items: [item],
             mediaIds: item.id ? [item.id] : [],
         });
+        if (media && isDirectorTrackType(track.type)) this._mentionDroppedMedia(this._meta.get(clip.id), media);
         this._timeline.selectClip(clip);
         this._timeline.setCurrentTime(atSec);
         this._decorateClip(clip);
@@ -17503,12 +17523,15 @@ export class CapTimelineEditorApp {
         if (state?.source !== "clip" || !state.clipId) return;
         const clip = this._findClipById(state.clipId);
         if (!clip) return;
-        this._setClipPreviewItemIndex(clip, state.items[index]?.clipItemIndex ?? index);
+        this._setClipPreviewItemIndex(clip, index, state.items);
         if (this._selClip?.id === clip.id) this._updateClipInfoPanel(clip);
     }
 
     _clipPreviewMediaEntries(clip) {
         if (!clip) return [];
+        if (isDirectorTrackType(clip.track?.type)) {
+            return this._promptReferenceAssets(clip, true).filter(asset => !asset.refmod);
+        }
         const m = this._ensureClipMeta(clip);
         if (clip.track?.type === "audio" || m?.clipType === "audio") {
             const file = String(clip.src || "").trim();
@@ -17539,19 +17562,20 @@ export class CapTimelineEditorApp {
     _clipMediaKind(clip) {
         const m = this._meta.get(clip.id);
         if (clip.track?.type === "audio" || m?.clipType === "audio") return "audio";
-        const items = this._clipItems(m);
-        const idx = this._clipPreviewItemIndex(clip, m);
+        const items = this._clipPreviewMediaEntries(clip);
+        const idx = this._clipPreviewItemIndex(clip, m, items);
         return items[idx]?.kind || items[0]?.kind || null;
     }
 
     _openClipMediaPreview(clip) {
         this._setMediaPreviewDocked(false);
-        const items = this._clipPreviewMediaEntries(clip)
+        const entries = this._clipPreviewMediaEntries(clip);
+        const items = entries
             .map((item, clipItemIndex) => ({ ...item, clipItemIndex }))
             .filter(item => item.enabled !== false);
         if (!items.length) return;
         const m = this._ensureClipMeta(clip);
-        const selected = this._selClip?.id === clip.id ? this.clipSwiper.index : this._clipPreviewItemIndex(clip, m);
+        const selected = this._selClip?.id === clip.id ? this.clipSwiper.index : this._clipPreviewItemIndex(clip, m, entries);
         let index = items.findIndex(item => item.clipItemIndex >= selected);
         if (index < 0) index = 0;
         const current = items[index];
@@ -18382,11 +18406,14 @@ export class CapTimelineEditorApp {
         const fileKey = (kind, file) => `${kind}:${String(file || "").replace(/\\/g, "/")}`;
         for (const track of project.tracks || []) {
             for (const clip of track.clips || []) {
-                for (const id of [...(clip.media_ids || []), ...(clip.prompt_media_ids || []), clip.character_media_id]) {
+                // Unmentioned manual rows still own trim/settings data. Protect them from library cleanup.
+                const linked = track.type === "director" ? referenceIds : used;
+                for (const id of clip.media_ids || []) if (id) linked.add(String(id));
+                for (const id of [...(clip.prompt_media_ids || []), clip.character_media_id]) {
                     if (id) used.add(String(id));
                 }
                 for (const row of [...(clip.reference_timeline?.videos || []), ...(clip.reference_timeline?.audios || [])]) {
-                    if (row.media_id) used.add(String(row.media_id));
+                    if (row.media_id) linked.add(String(row.media_id));
                 }
                 for (const row of clip.generated_videos || []) if (row.file) files.add(fileKey("video", row.file));
                 for (const row of [...(clip.generated_audios || []), ...(clip.gen_edit_audios || [])]) {
@@ -18402,7 +18429,7 @@ export class CapTimelineEditorApp {
         }
         for (const media of project.media || []) {
             if (used.has(String(media.id))) files.add(fileKey(media.kind, media.file));
-            if (referenceIds.has(String(media.id))) referenced.add(fileKey(media.kind, media.file));
+            else if (referenceIds.has(String(media.id))) referenced.add(fileKey(media.kind, media.file));
         }
         return { media: project.media || [], used: files, referenced };
     }
@@ -19242,16 +19269,6 @@ export class CapTimelineEditorApp {
             expectedFile = this._clipSpecifiedVideoPath(clips[0].id, stamp);
         }
         const cleaned = cleanRunPrompts(this._buildProject(), h3Generation);
-        const runIds = new Set(clips.map(clip => String(clip.id)));
-        let cleanedBindings = false;
-        for (const track of cleaned.project.tracks || []) for (const row of track.clips || []) {
-            if (!runIds.has(String(row.id))) continue;
-            const meta = this._meta.get(row.id);
-            if (!meta?.promptMediaIds || JSON.stringify(meta.promptMediaIds) === JSON.stringify(row.prompt_media_ids)) continue;
-            if (!cleanedBindings) this._recordUndo();
-            meta.promptMediaIds = [...row.prompt_media_ids];
-            cleanedBindings = true;
-        }
         const job = {
             clipId: String(clips[0].id),
             clipIds: clips.map(c => String(c.id)),
@@ -19432,15 +19449,16 @@ export class CapTimelineEditorApp {
         this._saveToWidgets();
     }
 
-    _setClipItemEnabled(clip, index, enabled) {
+    _setClipItemEnabled(clip, item, enabled) {
         if (!clip || clip.track?.locked || clip.track?.type === "audio") return;
         const m = this._ensureClipMeta(clip);
         this._normalizeVisualMeta(clip, m, { seedFromClip: false });
-        if (!m.items[index]) return;
+        const index = m.items.findIndex(row => row.id === item.id);
         const next = !!enabled;
-        if ((m.items[index].enabled !== false) === next) return;
+        if ((m.items[index]?.enabled !== false) === next) return;
         this._recordUndo();
-        m.items[index].enabled = next;
+        if (index < 0) m.items.push({id: item.id, kind: item.kind, file: item.file, enabled: next});
+        else m.items[index].enabled = next;
         this._meta.set(clip.id, m);
         this._syncClipPrimaryAppearance(clip);
         this._scheduleProgramPreview();
@@ -19999,13 +20017,16 @@ export class CapTimelineEditorApp {
                 const m = this._meta.get(clip.id) ?? defaultImageMeta();
                 if (m.disabled || m.visible === false) continue;
                 const drafts = this._draftPreviewMode && !onlyClip && isDirectorTrackType(track.type);
-                const refs = !drafts && !onlyClip && m.referenceTimeline?.videos?.some(row => row.enabled !== false) && !this._clipUsesGeneratedPreview(m)
-                    ? referenceTimeline(this, clip) : null;
-                if (isDirectorTrackType(track.type) && (refs || drafts || onlyClip || this._clipUsesGeneratedPreview(m))) {
-                    const gens = refs ? refs.videos.filter(g => g.enabled !== false)
+                const generated = isDirectorTrackType(track.type) && (drafts || onlyClip || this._clipUsesGeneratedPreview(m));
+                const items = generated ? [] : this._enabledClipItems(m, clip);
+                const refs = !generated && m.referenceTimeline?.videos?.length
+                    ? referenceTimeline(this, clip).videos.filter(row => row.enabled !== false
+                        && items.some(item => item.kind === "video" && item.id === row.media_id)) : [];
+                if (generated || refs.length) {
+                    const gens = refs.length ? refs
                         : drafts ? this._draftPreviewVideos(m, clip) : this._clipGeneratedVideos(m).filter((g) => g.enabled !== false);
                     if (!gens.length) {
-                        if (!refs) layers.push({ kind: "package", clip, meta: m, mediaTrack: false });
+                        layers.push({ kind: "package", clip, meta: m, mediaTrack: false });
                         continue;
                     }
                     const localT = Math.max(0, t - clip.startTime);
@@ -20027,7 +20048,7 @@ export class CapTimelineEditorApp {
                             transform: gen,
                             playbackRate: normalizePlaybackRate(gen.playback_rate),
                             file: gen.file,
-                            location: refs ? gen.location || "input" : "output",
+                            location: refs.length ? gen.location || "input" : "output",
                             muted: gen.muted === true || !!track.muted || !!m.muted,
                             trimInSec: Math.max(0, Number(gen.trim_in_sec) || 0),
                             editStartSec: start,
@@ -20036,7 +20057,6 @@ export class CapTimelineEditorApp {
                     }
                     continue;
                 }
-                const items = this._enabledClipItems(m);
                 if (!items.length) {
                     layers.push({ kind: "package", clip, meta: m, mediaTrack: isMediaTrackType(track.type) });
                     continue;
@@ -20771,8 +20791,8 @@ export class CapTimelineEditorApp {
         }
 
         const m = this._ensureClipMeta(clip);
-        const items = (isAudio || isVoiceover || isSubtitle) ? [] : this._clipItems(m);
-        const idx = this._configureClipResourceCarousel(this.clipSwiper, clip, items, this._clipPreviewItemIndex(clip, m));
+        const items = (isAudio || isVoiceover || isSubtitle) ? [] : this._clipPreviewMediaEntries(clip);
+        const idx = this._configureClipResourceCarousel(this.clipSwiper, clip, items, this._clipPreviewItemIndex(clip, m, items));
         const current = items[idx] || null;
         this.clipSwiper.hidden = isAudio ? !clip.src : isVoiceover ? !this._firstEnabledGeneratedAudio(m) : items.length === 0;
         if (this.clipInfoDetail) this.clipInfoDetail.hidden = false;
@@ -21610,7 +21630,7 @@ export class CapTimelineEditorApp {
         this._recordUndo();
         const shots = normalizeStoryboards(pending.map(clip => {
             const meta = this._meta.get(clip.id);
-            const image = this._enabledClipItems(meta).find(item => item.kind === "image");
+            const image = this._enabledClipItems(meta, clip).find(item => item.kind === "image");
             return {
                 id: crypto.randomUUID(), title: clip.name || "", duration: clip.duration,
                 description: meta?.prompt || "", image_id: image?.id || "",
@@ -21817,6 +21837,10 @@ export class CapTimelineEditorApp {
             this._promptManagerUndoArmed = false;
         }
         this._writePromptManagerValue(this._aiOptimizeSrc, this.aiSrcText.value, { recordUndo: false });
+        if (this._selClip === clip && isDirectorTrackType(clip.track.type)) {
+            this._updateClipInfoPanel(clip);
+            this._scheduleProgramPreview();
+        }
     }
 
     _clipAiOptimizeFiles(clip, context = DEFAULT_AI_PROMPT_CONTEXT) {
@@ -21836,12 +21860,8 @@ export class CapTimelineEditorApp {
                 });
             }
         }
-        const visibleItems = this._clipItems(m).filter(item => item.enabled !== false);
-        const references = (m.promptMediaIds || []).map(id => this._findMediaById(id))
-            .filter(row => row && !visibleItems.some(item => item.id === row.id));
-        rows.push(...[...visibleItems, ...references]
-            .filter((item) => item.kind !== "audio")
-            .map((item) => {
+        const references = this._promptReferenceAssets(clip).filter(asset => !asset.refmod && asset.enabled);
+        rows.push(...references.map(item => {
             const media = (item.id && this._findMediaById(item.id)) || this._findMedia(item.kind, item.file);
             const status = this._mediaStatus.get(`${item.kind}:${item.file}`);
             return {
@@ -21855,18 +21875,13 @@ export class CapTimelineEditorApp {
                 grid_panels: Number(media?.grid_panels) || 0,
                 tags: Array.isArray(media?.tags) ? media.tags : [],
                 include_description: context.resource_description !== false && item.useMediaPrompt !== false,
-                include_data: item.kind === "video"
-                    ? context.video_data !== false
-                    : context.image_data !== false,
+                include_data: item.kind === "video" ? context.video_data !== false
+                    : item.kind === "audio" ? context.audio_data !== false : context.image_data !== false,
             };
         }));
         const start = Number(clip.startTime) || 0;
         const end = start + Math.max(0, Number(clip.duration) || 0);
-        const audioRows = references.filter(row => row.kind === "audio").map(row => ({
-            kind: "audio", file: row.file, name: row.name, location: row.location || "input",
-            include_description: context.resource_description !== false,
-            include_data: context.audio_data !== false,
-        }));
+        const audioRows = [];
         for (const track of this._timeline?.tracks || []) {
             if (track.type !== "audio" || track.muted) continue;
             for (const audioClip of track.clips || []) {
@@ -21914,15 +21929,17 @@ export class CapTimelineEditorApp {
         return rows.filter((row) => row.include_data || row.include_description);
     }
 
-    _toggleClipLastFrame(clip, index) {
+    _toggleClipLastFrame(clip, visibleIndex, visibleItems = this._clipItems(this._ensureClipMeta(clip))) {
         if (!clip || clip.track?.locked) return;
         const meta = this._ensureClipMeta(clip);
         const items = this._clipItems(meta);
-        const item = items[index];
+        const item = visibleItems[visibleIndex];
         if (meta.clipRole !== "first_last" || item?.kind !== "image" || !item.id || item.enabled === false) return;
         this._recordUndo();
+        const index = items.findIndex(row => row.id === item.id);
+        if (index < 0) meta.items.push({id: item.id, kind: item.kind, file: item.file, enabled: true});
         meta.lastFrameMediaId = meta.lastFrameMediaId === item.id ? "" : item.id;
-        if (meta.lastFrameMediaId && index < items.length - 1
+        if (meta.lastFrameMediaId && index >= 0 && index < items.length - 1
             && items.some(other => other.id !== item.id && other.kind === "image" && other.enabled !== false)) {
             meta.items = [...items.slice(0, index), ...items.slice(index + 1), item];
             this._setClipPreviewItemIndex(clip, meta.items.length - 1);
@@ -21938,15 +21955,20 @@ export class CapTimelineEditorApp {
             && !isVoiceoverTrackType(clip.track?.type) && !isSubtitleTrackType(clip.track?.type);
         const meta = clip ? this._ensureClipMeta(clip) : {};
         carousel.setItems(items.map(item => {
+            if (item.refmod) return {id: item.id, name: "@" + item.name, kind: item.kind, enabled: item.enabled,
+                url: item.preview, readOnly: true};
             const media = (item.id && this._findMediaById(item.id)) || this._findMedia(item.kind, item.file);
             const location = this._mediaStatus.get(`${item.kind}:${item.file}`)?.location || media?.location || "input";
             return {
-                name: media?.name || item.file, kind: item.kind, enabled: item.enabled !== false,
+                id: item.id, name: item.name ? (item.commented ? "// @" : "@") + item.name : media?.name || item.file,
+                kind: item.kind, enabled: item.enabled !== false,
+                toggleDisabled: item.commented,
                 lastFrame: !!item.id && item.id === meta.lastFrameMediaId,
                 url: this._assetFileUrl(item.file, item.kind, location),
             };
         }), {
             index, allowList, editable: allowList && !clip.track?.locked,
+            allowRemove: carousel !== this.aiResourceCarousel && !isDirectorTrackType(clip?.track?.type),
             allowLastFrame: allowList && meta.clipRole === "first_last",
             labels: {
                 list: T("resource_list"), preview: T("resource_full_preview"),
@@ -21967,31 +21989,33 @@ export class CapTimelineEditorApp {
         carousel.addEventListener("media-change", event => {
             const clip = getClip();
             if (!clip) return;
-            this._setClipPreviewItemIndex(clip, event.detail.index);
+            this._setClipPreviewItemIndex(clip, event.detail.index, carousel.items);
             this._refreshClipResourceViews(clip);
         });
         carousel.addEventListener("media-view-change", () => {
-            if (carousel === this.aiResourceCarousel) this._renderAiResource();
-            else {
-                const clip = getClip();
-                if (clip) this._updateClipInfoPanel(clip);
-            }
+            const clip = getClip();
+            if (clip) this._refreshClipResourceViews(clip);
         });
         carousel.addEventListener("media-edit", event => {
             const clip = getClip();
             if (!clip || clip.track?.locked || clip.track?.type === "audio") return;
-            const items = this._clipItems(this._ensureClipMeta(clip));
+            const descriptions = carousel === this.aiResourceCarousel;
+            const items = descriptions ? this._promptReferenceAssets(clip, true) : this._clipPreviewMediaEntries(clip);
             const { action, index, from, to } = event.detail;
-            if (action === "last-frame") this._toggleClipLastFrame(clip, index);
-            if (action === "toggle" && items[index]) this._setClipItemEnabled(clip, index, items[index].enabled === false);
-            if (action === "delete" && items[index]) this._removeClipItem(clip, index);
+            const item = items[index];
+            if (item?.refmod || items[from]?.refmod || items[to]?.refmod) return;
+            if (action === "last-frame") this._toggleClipLastFrame(clip, index, items);
+            if (action === "toggle" && item && !item.commented) this._setClipItemEnabled(clip, item, item.enabled === false);
+            if (action === "delete" && item && !descriptions && !isDirectorTrackType(clip.track.type)) this._removeClipItem(clip, index);
             if (action === "reorder" && Number.isInteger(from) && Number.isInteger(to)
                 && from >= 0 && from < items.length && to >= 0 && to < items.length && from !== to) {
-                const selected = this._clipPreviewItemIndex(clip, this._ensureClipMeta(clip));
-                const order = items.map((_, i) => i);
+                const selected = items[carousel.index];
+                const saved = this._clipItems(this._ensureClipMeta(clip));
+                const order = items.map(row => saved.find(original => original.id === row.id) || {...row, enabled: true});
                 order.splice(to, 0, order.splice(from, 1)[0]);
-                if (this._applyClipItemOrder(clip, order.map(i => items[i]))) {
-                    this._setClipPreviewItemIndex(clip, order.indexOf(selected));
+                const unused = saved.filter(row => !items.some(visible => visible.id === row.id));
+                if (this._applyClipItemOrder(clip, [...order.filter(row => !row.refmod), ...unused])) {
+                    if (selected) this._clipPreviewIndex.set(clip.id, selected.id);
                     this._refreshClipResourceViews(clip);
                 }
             }
@@ -21999,6 +22023,8 @@ export class CapTimelineEditorApp {
     }
 
     _clearAiResourcePreview() {
+        this._aiResourceMedia = null;
+        this._editingAiDescription = false;
         for (const media of this.aiResourceStage?.querySelectorAll("video, audio") || []) {
             media.pause();
             media.removeAttribute("src");
@@ -22007,75 +22033,101 @@ export class CapTimelineEditorApp {
         this.aiResourceStage?.replaceChildren();
     }
 
-    _aiResourceSubjectEntry(clip, selectedIndex, currentPrompt = this._promptManagerValue("clip", clip)) {
-        if (!clip || clip.track?.locked) return "";
+    /** Resolve actual mentions, including pasted text, independently of saved Clip strip positions. */
+    _promptReferenceAssets(clip, includeKeyframes = false) {
+        if (!clip) return [];
         const meta = this._ensureClipMeta(clip);
-        const items = this._clipItems(meta);
-        const index = selectedIndex ?? this._clipPreviewItemIndex(clip, meta);
-        const item = items[index];
-        if (!item || item.kind !== "image" || item.enabled === false) return "";
-        const media = (item.id && this._findMediaById(item.id)) || this._findMedia(item.kind, item.file);
-        const description = String(media?.setting_description || "").trim();
-        if (!description) return "";
-        const picture = items.slice(0, index + 1).filter(it => it.kind === "image" && it.enabled !== false).length;
-        const prompt = this._stripPromptComments(currentPrompt);
-        const used = [...prompt.matchAll(/<Subject\s+(\d+)>/gi)].map(match => Number(match[1]));
-        const subject = used.reduce((max, n) => Math.max(max, n), 0) + 1;
-        if (meta.promptIncludes?.includes("resource")) {
-            const name = media.name || media.file.split(/[\\/]/).pop();
-            return `- <Subject ${subject}>: @${name}.`;
+        const texts = includeKeyframes ? [meta.prompt] : normalizePromptIncludes(meta.promptIncludes).includes("clip")
+            ? [this._promptManagerValue("clip", clip)] : [];
+        if (meta.usePrependPrompt !== false) texts.unshift(this._readSettingPrompt("prepend_prompt"));
+        if (includeKeyframes) {
+            const target = this._aiOptimizeKeyframe?.target.clip === clip
+                ? this._aiOptimizeKeyframe.target : this._directorKeyframes.target(clip);
+            if (target) {
+                for (const point of this._directorKeyframes.points(target)) {
+                    if (point.time >= target.start && point.time < target.start + target.duration) texts.push(point.description);
+                }
+            }
         }
-        return `- <Subject ${subject}> 来自 <Picture ${picture}>。${description}${/[。！？.!?]$/.test(description) ? "" : "。"}`;
+        if (meta.useAppendPrompt !== false) texts.push(this._readSettingPrompt("append_prompt"));
+        const text = texts.join("\n");
+        if (!text.includes("@")) return [];
+        const assets = this._promptMentionAssets(text);
+        const saved = new Map(this._clipItems(meta).map((item, index) => [item.id, {item, index}]));
+        const mentions = new Map();
+        // Comments temporarily disable a mention. Never write that state to the manual eye toggle.
+        for (const line of text.split(/\r\n?|\n/)) {
+            if (!line.includes("@")) continue;
+            const commented = !this._stripPromptComments(line);
+            for (const range of assetMentionRanges(line, assets)) {
+                for (const asset of range.assets) {
+                    if (commented && mentions.has(asset.id)) continue;
+                    const stored = asset.refmod ? meta.refMods?.find(row => row.path === asset.path) : saved.get(asset.id)?.item;
+                    mentions.set(asset.id, {...asset, commented, enabled: !commented && stored?.enabled !== false,
+                        useMediaPrompt: stored?.useMediaPrompt !== false});
+                }
+            }
+        }
+        return [...mentions.values()].sort((a, b) => (saved.get(a.id)?.index ?? saved.size) - (saved.get(b.id)?.index ?? saved.size));
     }
 
-    _insertAiResourceDescription() {
+    _saveAiResourceDescription() {
         const clip = this._findClipById(this._aiOptimizeClipId);
-        if (!clip || clip.track?.locked) return;
-        if (this._aiOptimizeSrc === "clip") this._onPromptManagerSourceInput();
-        const prompt = this._promptManagerValue("clip", clip);
-        const entry = this._aiResourceSubjectEntry(clip, this.aiResourceCarousel?.index, prompt);
-        if (!entry) return;
-        const newline = prompt.includes("\r\n") ? "\r\n" : "\n";
-        const header = /^[\t ]*subject_definitions[\t ]*[:：][^\r\n]*/im.exec(prompt);
-        const at = header ? header.index + header[0].length : 0;
-        const next = header
-            ? prompt.slice(0, at) + newline + entry + prompt.slice(at)
-            : entry + (prompt ? newline + prompt : "");
-        if (this._writePromptManagerValue("clip", next)) this._setAiOptimizeSrcTab("clip");
+        const selected = this._aiResourceMedia;
+        if (!clip || clip.track.locked || selected?.clip !== clip || this.aiResourceDescription.readOnly) return;
+        const {item, media} = selected;
+        const value = this.aiResourceDescription.value;
+        if (value === ((item.refmod ? media.description : media.setting_description) || "")) return;
+        if (!this._editingAiDescription) {
+            this._recordUndo();
+            this._editingAiDescription = true;
+        }
+        if (item.refmod) {
+            media.description = value;
+        } else {
+            this._writeMediaMeta(media.kind, media.file, {
+                ...this._getMediaMeta(media.kind, media.file), settingDescription: value,
+            });
+        }
+        this._refreshFinalPromptDisplay();
+        this._saveToWidgets();
     }
 
     _renderAiResource() {
         if (!this.aiResourceStage) return;
         this._clearAiResourcePreview();
         const clip = this._findClipById(this._aiOptimizeClipId);
-        const items = this._clipPreviewMediaEntries(clip);
-        const selected = clip ? this._clipPreviewItemIndex(clip, this._ensureClipMeta(clip)) : 0;
-        this._aiResourceIndex = this._configureClipResourceCarousel(this.aiResourceCarousel, clip, items, selected);
-        this.aiResourceInsertBtn.disabled = !this._aiResourceSubjectEntry(clip, this._aiResourceIndex);
-        const item = items[this._aiResourceIndex];
+        const items = this._promptReferenceAssets(clip, true);
+        const carousel = this.aiResourceCarousel;
+        const selected = clip ? this._clipPreviewItemIndex(clip, this._ensureClipMeta(clip), items) : 0;
+        this._configureClipResourceCarousel(carousel, clip, items, selected);
+        const item = items[carousel.index];
+        this.aiResourceDescription.placeholder = T("prompt_resource_no_description");
+        this.aiResourceDescription.readOnly = true;
         if (!item) {
             this.aiResourceName.textContent = T(items.length ? "resource_no_enabled" : "prompt_resource_empty");
             this.aiResourceDescription.value = "";
-            this.aiResourceDescription.placeholder = T("prompt_resource_no_description");
             return;
         }
-        const media = (item.id && this._findMediaById(item.id)) || this._findMedia(item.kind, item.file);
-        if (this.aiResourceCarousel.mode === "preview") {
-            const location = this._mediaStatus.get(`${item.kind}:${item.file}`)?.location || media?.location || "input";
+        const media = item.refmod ? this._ensureClipMeta(clip).refMods?.find(row => row.path === item.path)
+            : (item.id && this._findMediaById(item.id)) || this._findMedia(item.kind, item.file);
+        const current = carousel.items[carousel.index];
+        if (carousel.mode === "preview" && current.url) {
             const preview = document.createElement(item.kind === "video" ? "video" : item.kind === "audio" ? "audio" : "img");
             if (item.kind === "video" || item.kind === "audio") {
                 preview.controls = true;
                 preview.preload = "metadata";
                 if (item.kind === "video") preview.playsInline = true;
             } else {
-                preview.alt = String(media?.name || item.file);
+                preview.alt = current.name;
             }
-            preview.src = this._assetFileUrl(item.file, item.kind, location);
+            preview.src = current.url;
             this.aiResourceStage.appendChild(preview);
         }
-        this.aiResourceName.textContent = String(media?.name || item.file);
-        this.aiResourceDescription.value = String(media?.setting_description || "");
-        this.aiResourceDescription.placeholder = T("prompt_resource_no_description");
+        this._aiResourceMedia = {clip, item, media};
+        this.aiResourceName.textContent = current.name;
+        this.aiResourceDescription.readOnly = !media || !!clip.track.locked;
+        this.aiResourceDescription.value = item.refmod ? media?.description ?? item.description : media?.setting_description || "";
         this.aiResourceDescription.scrollTop = 0;
     }
 
@@ -23077,7 +23129,7 @@ export class CapTimelineEditorApp {
             };
         });
         applyContinuationSettings(tracks);
-        return {
+        const project = {
             ...this._projectIdentity,
             project_version: this._currentVersion(),
             schema_version: this._currentSchemaVersion(),
@@ -23107,6 +23159,8 @@ export class CapTimelineEditorApp {
             },
             tracks,
         };
+        syncPromptMediaIds(project);
+        return project;
     }
 
     /** True when this editor's node still belongs to the live root graph. */

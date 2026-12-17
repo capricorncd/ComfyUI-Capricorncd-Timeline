@@ -1,4 +1,5 @@
 import { applyContinuationSettings, migrateContinuationSettings } from '../js/editor/ClipContinuation.js';
+import { syncPromptMediaIds } from '../js/editor/RunPromptCleanup.js';
 import { normalizeClipAdjustments } from '../js/editor/ClipAdjustments.js';
 const copyPromptSkills = value => structuredClone(value || []);
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ const { normalizeVolumePoints, migrateAudioFades, volumeAt } = await import('../
 
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
 const globals = {
-    applyContinuationSettings, migrateContinuationSettings, copyPromptSkills, normalizeClipAdjustments,
+    applyContinuationSettings, migrateContinuationSettings, copyPromptSkills, normalizeClipAdjustments, syncPromptMediaIds,
     isDirectorTrackType: type => type === 'image',
     isSubtitleTrackType: () => false, isVoiceoverTrackType: () => false, isMediaTrackType: () => false,
     encodeClipTimingMs: (start, duration) => ({ startMs: start * 1000, durationMs: duration * 1000 }),

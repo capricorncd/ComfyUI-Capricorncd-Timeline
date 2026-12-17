@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const src=readFileSync(new URL('../js/components/PromptMentions.js',import.meta.url),'utf8');
-const inlineSource=readFileSync(new URL('../js/components/InlinePromptEditor.js',import.meta.url),'utf8');
-const assetMentionRanges=new Function('HTMLElement','customElements','makeT',inlineSource.replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+';return assetMentionRanges;')(class {},{define(){}},dict=>key=>dict.en[key]);
+import {assetMentionRanges} from '../js/prompt_text.js';
 const h3Source = readFileSync(new URL('../js/components/H3PromptCompletion.js',import.meta.url),'utf8');
 let uiLocale = 'en';
 const {h3Query} = new Function('getLocale', 'makeT',h3Source.replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+';return {h3Query};')(() => uiLocale, dict=>key=>dict.en[key]);

@@ -2,7 +2,7 @@ import './Button.js';
 import { iconHtml } from '../cap_icons.js';
 import { makeT } from '../cap_i18n.js';
 import { replaceRichPromptRange, undoRichPrompt, toggleComment } from './RichPrompt.js';
-import { isPromptComment } from '../prompt_text.js';
+import { assetMentionRanges, isPromptComment } from '../prompt_text.js';
 import { refModPlaybackRate } from '../editor/RefMods.js';
 
 const T = makeT({
@@ -11,14 +11,7 @@ const T = makeT({
     ja: {title: 'プロンプト', remove: '素材参照を削除', unavailable: '素材プレビューがありません'},
 });
 
-export function assetMentionRanges(value, assets) {
-    const names = [...new Set(assets.map(asset => asset.name).filter(Boolean))].sort((a, b) => b.length - a.length);
-    if (!names.length) return [];
-    const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = new RegExp('(?<![A-Za-z0-9_@])@(' + names.map(escape).join('|') + ')(?![\\p{L}\\p{N}_])', 'gu');
-    return [...value.matchAll(pattern)].map(match => ({start: match.index, end: match.index + match[0].length,
-        assets: assets.filter(asset => asset.name === match[1])}));
-}
+export { assetMentionRanges };
 
 export class InlinePromptEditor extends HTMLElement {
     constructor() {

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../js/components/InlinePromptEditor.js',import.meta.url),'utf8');
-const {assetMentionRanges,InlinePromptEditor}=new Function('HTMLElement','customElements','makeT',source.replace(/^import .*;\r?\n/gm,'').replaceAll('export ','')+';return {assetMentionRanges,InlinePromptEditor};')(class {},{define(){}},dict=>key=>dict.en[key]);
+import {assetMentionRanges} from '../js/prompt_text.js';
+const InlinePromptEditor=new Function('HTMLElement','customElements','makeT','assetMentionRanges',source.replace(/^(?:import .*|export \{.*\});\r?\n/gm,'').replaceAll('export ','')+';return InlinePromptEditor;')(class {},{define(){}},dict=>key=>dict.en[key],assetMentionRanges);
 const assets=[{id:'hero',name:'角色 A'},{id:'short',name:'角色'},{id:'punct',name:'A[1].png'}];
 assert.deepEqual(assetMentionRanges('Hi @角色 A and @A[1].png!',assets).map(r=>[r.start,r.end,r.assets[0].id]),[[3,8,'hero'],[13,22,'punct']]);
 assert.equal(assetMentionRanges('email@角色 @角色ABC',assets).length,0);

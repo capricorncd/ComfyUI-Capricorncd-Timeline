@@ -8,19 +8,23 @@ const makeProject = () => ({ settings: { fps: 24 }, tracks: [{ type: 'director',
 const project = makeProject();
 const before = JSON.stringify(project);
 const frames = makeProject();
-frames.media = [{id:'hero', kind:'image'}, {id:'video', kind:'video'}];
+frames.media = [{id:'hero', name:'Hero', kind:'image'}, {id:'video', kind:'video'}, {id:'end', name:'End', kind:'image'}];
 const shot = frames.tracks[0].clips[0];
 Object.assign(shot, {clip_role:'first_last', prompt:'@Hero', media_ids:['hero','video'], media_enabled:[false,true]});
 assert.deepEqual(planClipRunLayout(frames), {error:'frame_required', clip:'0'});
 assert.deepEqual(planClipRunLayout(frames, ['1']), {changes:[]});
 for (const marker of ['ff', 'FF', 'Ef', 'eF', 'fF', 'ef']) {
-    shot.prompt = '<' + marker + '>@Hero';
+    shot.prompt = '<' + marker + '>@End';
     assert.deepEqual(planClipRunLayout(frames), {changes:[]});
 }
 shot.prompt = '// <FF>@Hero\n<f>@Hero <e>@Hero';
 assert.equal(planClipRunLayout(frames).error, 'frame_required');
 shot.media_enabled[0] = true;
 assert.deepEqual(planClipRunLayout(frames), {changes:[]});
+for (const prompt of ['text only', '// <FF>@Hero\ntext', '@Hero2', '<EF>@video']) {
+    shot.prompt = prompt;
+    assert.equal(planClipRunLayout(frames).error, 'frame_required');
+}
 for (const id of ['0', '1', '2']) assert.deepEqual(relatedH3ClipIds(project, id), ['0', '1', '2']);
 assert.deepEqual(relatedH3ClipIds(project, 'missing'), []);
 const broken = makeProject(); broken.tracks[0].clips[1].enabled = false;

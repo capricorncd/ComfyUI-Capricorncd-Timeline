@@ -105,10 +105,11 @@ export class MediaCarousel extends HTMLElement {
         this._previous.hidden = this._next.hidden = this.mode === 'list' || indices.length < 2;
         this._counter.hidden = this.mode === 'list' || !indices.length;
         this._counter.textContent = indices.length ? `${indices.indexOf(this.index) + 1}/${indices.length}` : '';
-        this._remove.hidden = this._toggle.hidden = this.mode === 'list' || !indices.length || this._view.hidden;
-        this._remove.disabled = this._toggle.disabled = !this.editable;
         const item = this.items[this.index];
-        this._lastFrame.hidden = this.mode === 'list' || !this.allowLastFrame || item?.kind !== 'image' || item.enabled === false;
+        this._remove.hidden = this._toggle.hidden = !!item?.readOnly || this.mode === 'list' || !indices.length || this._view.hidden;
+        if (!this.allowRemove) this._remove.hidden = true;
+        this._remove.disabled = this._toggle.disabled = !this.editable;
+        this._lastFrame.hidden = this.mode === 'list' || !this.allowLastFrame || item?.kind !== 'image' || item.readOnly || item.enabled === false;
         this._lastFrame.disabled = !this.editable;
         this._lastFrame.setAttribute('aria-pressed', String(!!item?.lastFrame));
         this._lastFrame.title = item?.lastFrame ? this.labels.clearLastFrame : this.labels.setLastFrame;
@@ -118,9 +119,10 @@ export class MediaCarousel extends HTMLElement {
         }
     }
 
-    setItems(items, { index = 0, editable = false, labels = {}, allowList = true, allowLastFrame = false } = {}) {
+    setItems(items, { index = 0, editable = false, labels = {}, allowList = true, allowLastFrame = false, allowRemove = true } = {}) {
         const appended = items.length > this.count && index === items.length - 1;
         this.items = items;
+        this.allowRemove = allowRemove;
         this.allowLastFrame = allowLastFrame;
         this.editable = editable;
         this.labels = labels;
@@ -156,7 +158,9 @@ export class MediaCarousel extends HTMLElement {
     }
 
     _request(action, detail) {
-        if (!this.editable) return;
+        if (!this.editable || this.items[detail.index ?? detail.from]?.readOnly || this.items[detail.to]?.readOnly) return;
+        if (action === 'delete' && !this.allowRemove) return;
+        if (action === 'toggle' && this.items[detail.index]?.toggleDisabled) return;
         this.dispatchEvent(new CustomEvent('media-edit', { detail: { action, ...detail }, bubbles: true, composed: true }));
     }
 
@@ -180,12 +184,12 @@ export class MediaCarousel extends HTMLElement {
             row.setAttribute('role', 'option');
             row.setAttribute('aria-selected', String(index === this.index));
             row.tabIndex = 0;
-            row.draggable = this.editable;
+            row.draggable = this.editable && !item.readOnly;
             const thumb = document.createElement(item.kind === 'video' ? 'video' : item.kind === 'audio' ? 'span' : 'img');
             thumb.className = 'thumb';
             thumb.draggable = false;
             if (item.kind === 'audio') thumb.innerHTML = iconHtml('audio', 24);
-            else thumb.src = item.url;
+            else if (item.url) thumb.src = item.url;
             if (item.kind === 'video') { thumb.muted = true; thumb.preload = 'metadata'; thumb.playsInline = true; }
             const name = document.createElement('span');
             name.className = 'name';
@@ -210,17 +214,22 @@ export class MediaCarousel extends HTMLElement {
                     if (to >= 0 && to < this.count) this._request('reorder', { from: index, to });
                 }
             });
+            if (item.readOnly) {
+                this._list.append(row);
+                return;
+            }
             for (const [action, icon, label] of [
                 ['toggle', item.enabled === false ? 'eyeOff' : 'eye', item.enabled === false ? this.labels.enable : this.labels.disable],
                 ['delete', 'trash', this.labels.remove],
             ]) {
+                if (action === 'delete' && !this.allowRemove) continue;
                 const button = document.createElement('cap-button');
                 button.setAttribute('shape', 'square'); button.setAttribute('size', 'small');
                 if (action === 'delete') button.setAttribute('variant', 'danger');
                 button.title = label || action;
                 button.setAttribute('aria-label', button.title);
                 button.dataset.action = action;
-                button.disabled = !this.editable;
+                button.disabled = !this.editable || (action === 'toggle' && !!item.toggleDisabled);
                 button.innerHTML = iconHtml(icon, 16);
                 button.addEventListener('click', event => { event.stopPropagation(); this._request(action, { index }); });
                 row.append(button);

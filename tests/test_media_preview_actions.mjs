@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { TimelineHistory } from '../js/editor/TimelineHistory.js';
+import {stripPromptComments} from '../js/prompt_text.js';
 
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
 let confirmed = true;
@@ -27,6 +28,7 @@ function fixture() {
         _recordUndo() { this.history.record(); },
         _ensureClipMeta(clip) { return this._meta.get(clip.id); },
         _normalizeVisualMeta() {}, _ensureMedia: (kind, file) => ({ id: 'asset', kind, file }),
+        _stripPromptComments: stripPromptComments, _mentionDroppedMedia: method('_mentionDroppedMedia'),
         _setClipPreviewItemIndex() {}, _syncClipPrimaryAppearance() {}, _renderMediaGrid() {},
         _saveToWidgets() {}, _refreshClipResourceViews() {}, _scheduleProgramPreview() {},
         _chooseMaterialFile(item) { this.calls.push(item); },

@@ -1,0 +1,153 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Timeline project settings</title>
+<link rel="stylesheet" href="../js/cap_timeline_editor.css">
+<link rel="stylesheet" href="../js/cap_ui.css">
+<script type="importmap">
+{"imports":{"../../scripts/app.js":"data:text/javascript,export const app={extensionManager:{setting:{get:()=>%27zh%27}}}","../../scripts/api.js":"data:text/javascript,export const api={apiURL:path=>path}"}}
+</script>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import { app } from '../../scripts/app.js';
+import { api } from '../../scripts/api.js';
+import { CapTimelineEditorApp } from '../js/CapTimelineEditorApp.js';
+const assert = (value, msg) => { if (!value) throw Error(msg); };
+class Editor extends CapTimelineEditorApp {
+    _buildLauncher() {}
+    _bindExecutionWatch() {}
+    _loadAiOptimizeModels() {}
+    _loadAiAgentPrompt() {}
+    _refreshWorkflowQueue() {}
+    _isNodeOnLiveGraph() { return true; }
+    _saveToWidgets() {}
+    _syncPendingVideos() {}
+    _scheduleProgramPreview() {}
+}
+try {
+    let saves = 0, renames = 0, copied, resolveRename;
+    const requests = [];
+    const wf = {path:'workflows/MV/旧名.json', directory:'workflows/MV', changeTracker:{prepareForSave(){}}};
+    app.extensionManager.workflow = {
+        activeWorkflow: wf, getWorkflowByPath() {},
+        async renameWorkflow(workflow, path) {
+            renames++;
+            await new Promise(resolve => {resolveRename = resolve;});
+            workflow.path = path;
+            return true;
+        },
+        async saveWorkflow() { saves++; },
+    };
+    api.fetchApi = async (url, options) => {
+        assert(url.endsWith('/workflow_file'), 'workflow route only');
+        const data = JSON.parse(options.body);
+        requests.push(data);
+        return Response.json({path: 'D:/ComfyUI/user/default/' + data.workflow_path});
+    };
+    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText(value) { copied = value; }}});
+    const e = new Editor({widgets: [{name:'schema_version', value:4}, {name:'project_json', value:''}]});
+    e._ensureOverlay();
+    e._overlay.classList.add('open');
+    e._timeline = {tracks:[], getSelectedClips: () => e._selClip ? [e._selClip] : []};
+    e._syncSidebarMode(false);
+    e._syncProjectNameFromWorkflow();
+    const input = e.projectNameInput;
+    const sidebar = input.closest('.cat-te-sidebar');
+    const grid = sidebar.querySelector('.cat-te-global-action-grid');
+    assert(input.value === '旧名' && e.projectVideosTab.hidden && !e.projectPromptsTab.hidden, 'global tabs and workflow');
+    for (const [width, columns] of [[260,1],[520,2]]) {
+        sidebar.style.width = width + 'px';
+        assert(getComputedStyle(grid).gridTemplateColumns.split(' ').length === columns, 'columns at ' + width);
+        assert(sidebar.scrollWidth <= sidebar.clientWidth, 'no horizontal overflow');
+    }
+    e.sidebarTitle.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
+    assert(!input.offsetWidth && e.globalActions.hidden && !e.projectPromptsPanel.hidden, 'prompt-only tab');
+    for (const key of ['prepend_prompt','append_prompt']) {
+        assert(e.projectPromptsPanel.querySelector('[data-setting-prompt="'+key+'"]').offsetHeight > 0, key);
+    }
+    e.sidebarTitle.click();
+    assert(input.offsetWidth && !e.globalActions.hidden && e.projectPromptsPanel.hidden, 'project tab');
+    e._selClip = {id:'1',track:{type:'image'}};
+    e._syncSidebarMode(true);
+    assert(!e.projectVideosTab.hidden && e.projectPromptsTab.hidden && e.projectPanel.hidden, 'Clip tabs');
+    e._selClip = null;
+    e._syncSidebarMode(false);
+    const sync = sidebar.querySelector('.cat-te-project-name-sync');
+    input.focus();
+    input.value = '放弃';
+    sync.click();
+    assert(input.value === '旧名' && renames === 0, 'get workflow name discards edit');
+    input.value = '新名';
+    const key = (key, isComposing = false) => input.dispatchEvent(new KeyboardEvent('keydown', {key, isComposing, bubbles:true}));
+    key('Enter', true);
+    assert(!renames, 'IME composition');
+    key('Enter');
+    assert(input.disabled && renames === 1, 'submit on Enter');
+    const copy = sidebar.querySelector('cap-copy-button');
+    const copying = e._workflowFileAction(copy, false);
+    assert(!requests.length, 'copy waits for rename');
+    resolveRename();
+    await copying;
+    assert(copied === 'D:/ComfyUI/user/default/workflows/MV/新名.json' && !requests[0].reveal, 'copy renamed path');
+    assert(saves === 1 && e.brandProjectBtn.textContent === '新名' && copy.getAttribute('variant') === 'success', 'saved and copied');
+    sidebar.querySelector('cap-open-folder-button').click();
+    assert(requests[1].reveal, 'folder action');
+    input.focus();
+    input.value = '取消';
+    key('Escape');
+    assert(input.value === '新名' && renames === 1, 'escape cancels');
+    input.focus();
+    input.value = '再次修改';
+    input.blur();
+    resolveRename();
+    await e._renamingWorkflow;
+    assert(saves === 2 && input.defaultValue === '再次修改', 'blur saves');
+    wf.isTemporary = true;
+    await e._workflowFileAction(copy, false);
+    assert(requests.length === 2 && !e.workflowNameStatus.hidden, 'unsaved guard');
+    grid.querySelector('cap-button').click();
+    assert(!e.globalActionsStatus.hidden, 'empty project feedback');
+    const project = {
+        id:'test', created_at:'2026-12-17T10:00:00Z', schema_version:4, name:'旧工程名',
+        settings:{prepend_prompt:'before', append_prompt:'after'},
+        media:[{id:'copy',kind:'video',location:'input',file:'capricorncd-timeline/videos/saved.mp4'}],
+        tracks:[{type:'image',role:'main',clips:[{id:'test-clip',name:'Test',start_ms:0,duration_ms:4000}]}],
+    };
+    await e._initTimelineFromWidgets(project);
+    const meta = e._meta.get('test-clip');
+    meta.generatedVideos = [{id:'final', file:'out/saved.mp4'}];
+    meta.h3Drafts = [{id:'draft',file:'out/preview.mp4'}];
+    e._historyReady = true;
+    assert(input.value === '再次修改', 'workflow name takes precedence');
+    grid.querySelector('cap-button').click();
+    const confirm = document.querySelector('body > cap-dialog');
+    assert(confirm && confirm.textContent.includes('磁盘'), 'disk retention in confirmation');
+    confirm.querySelector('[slot="footer"] cap-button:last-child').click();
+    await new Promise(resolve => confirm.addEventListener('close', resolve, {once:true}));
+    const saved = JSON.parse(JSON.stringify(e._buildProject()));
+    assert(saved.settings.prepend_prompt === 'before' && saved.settings.append_prompt === 'after', 'both prompts saved');
+    assert(saved.media[0].file === project.media[0].file, 'imported video kept');
+    assert(!JSON.stringify(saved).includes('out/'), 'no generated paths in saved project');
+    await e.undo();
+    const undone = e._meta.get('test-clip');
+    assert(undone.generatedVideos[0].file === 'out/saved.mp4' && undone.h3Drafts[0].id === 'draft', 'undo restores both kinds');
+    await e.redo();
+    assert(!JSON.stringify(e._buildProject()).includes('out/'), 'redo clears both kinds');
+    e._discardTimeline();
+    await e._initTimelineFromWidgets(saved);
+    const restored = e._meta.get('test-clip');
+    assert(!restored.generatedVideos.length && !restored.h3Drafts.length && restored.h3DraftRemoved.includes('draft'), 'links stay cleared after reload');
+    e._historyReady = true;
+    wf.isTemporary = false;
+    let shortcuts = 0;
+    app.extensionManager.command = {execute() { shortcuts++; }};
+    input.focus();
+    input.value = '保存工作流';
+    const saving = e._saveTimelineAndWorkflow();
+    resolveRename();
+    await saving;
+    assert(shortcuts === 1 && saves === 2 && wf.path.endsWith('/保存工作流.json'), 'Ctrl+S saves once after rename');
+    document.querySelector('#result').textContent = 'PASS: global tabs, responsive actions, workflow controls, output cleanup and reload';
+} catch (error) {
+    document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
+}
+</script>

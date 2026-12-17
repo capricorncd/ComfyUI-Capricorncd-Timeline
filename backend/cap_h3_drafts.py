@@ -128,12 +128,14 @@ def latest_draft(data, row):
 
 
 def latest_draft_for_clip(clip_id, row=None):
-    disabled = {str(version.get("id")) for version in (row or {}).get("h3_drafts", [])
-                if version.get("enabled") is False}
+    # Unlinking keeps the files on disk. Continuation must skip those previews even when scanning by Clip ID.
+    row = row or {}
+    excluded = set(row.get("h3_draft_removed") or [])
+    excluded.update(str(version.get("id")) for version in row.get("h3_drafts", []) if version.get("enabled") is False)
     root = Path(folder_paths.get_output_directory()) / DRAFT_ROOT
     try:
         candidates = sorted((path for path in root.iterdir()
-                             if path.is_dir() and path.name not in disabled and (path / "version.json").is_file()),
+                             if path.is_dir() and path.name not in excluded and (path / "version.json").is_file()),
                             key=lambda path: (path / "version.json").stat().st_mtime_ns, reverse=True)
     except (FileNotFoundError, OSError):
         return None

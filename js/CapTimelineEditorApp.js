@@ -1844,28 +1844,35 @@ export class CapTimelineEditorApp {
         this._applyTrackTypeOrder({ recordUndo: true, save: true, resetFilters: true });
     }
 
-    _clipsWithGeneratedVideoLinks() {
+    _clipsWithGeneratedVideoLinks({ includeDrafts = false } = {}) {
         return this._allImageTracks().flatMap(track => track.clips)
             .map(clip => ({ clip, meta: this._meta.get(clip.id) }))
-            .filter(({ meta }) => Array.isArray(meta?.generatedVideos) && meta.generatedVideos.length);
+            .filter(({ meta }) => meta?.generatedVideos?.length || (includeDrafts && meta?.h3Drafts?.length));
     }
 
-    async _clearAllGeneratedVideoLinks() {
-        let targets = this._clipsWithGeneratedVideoLinks();
-        if (!targets.length) return;
+    async _clearAllGeneratedVideoLinks({ includeDrafts = false } = {}) {
+        let targets = this._clipsWithGeneratedVideoLinks({ includeDrafts });
+        if (!targets.length) {
+            if (includeDrafts) this.globalActionsStatus.setStatus(T("no_generated_outputs"));
+            return;
+        }
         const loadSeq = this._loadSeq;
-        const confirmed = await showCapConfirm(T("confirm_clear_generated_video_links", {
+        const openGen = this._openGen;
+        const action = includeDrafts ? "clear_generated_outputs" : "clear_generated_video_links";
+        const confirmed = await showCapConfirm(T("confirm_" + action, {
             clips: targets.length,
-            videos: targets.reduce((count, { meta }) => count + meta.generatedVideos.length, 0),
+            videos: targets.reduce((count, { meta }) => count + (meta.generatedVideos?.length || 0), 0),
+            ...(includeDrafts && { drafts: targets.reduce((count, { meta }) => count + (meta.h3Drafts?.length || 0), 0) }),
         }), {
-            title: T("clear_generated_video_links"),
+            title: T(action),
             confirmLabel: T("clear_links_btn"),
             cancelLabel: T("cancel_btn"),
         });
-        if (!confirmed || this._destroyed || loadSeq !== this._loadSeq) return;
-        targets = this._clipsWithGeneratedVideoLinks();
+        if (!confirmed || this._destroyed || loadSeq !== this._loadSeq || openGen !== this._openGen) return;
+        targets = this._clipsWithGeneratedVideoLinks({ includeDrafts });
         if (!targets.length) return;
-        this._clearGeneratedVideoLinks(targets);
+        this._clearGeneratedVideoLinks(targets, { includeDrafts });
+        if (includeDrafts) this.globalActionsStatus.setStatus(T("generated_outputs_cleared"), "success");
     }
 
     async _clearUnusedGeneratedVideoLinks() {
@@ -1905,7 +1912,7 @@ export class CapTimelineEditorApp {
         if (target) this._clearGeneratedVideoLinks([target]);
     }
 
-    _clearGeneratedVideoLinks(targets, { disabledOnly = false } = {}) {
+    _clearGeneratedVideoLinks(targets, { disabledOnly = false, includeDrafts = false } = {}) {
         this._recordUndo();
         const ids = new Set(targets.map(({ clip }) => clip.id));
         if (ids.has(this._genEditState?.clipId)) this._closeGenEditModal();
@@ -1913,6 +1920,10 @@ export class CapTimelineEditorApp {
         if (ids.has(this._resourceGenPreview?.clipId)) this._stopResourceGenProgramPreview();
         this._hideOutputVideoHoverPreview();
         for (const { meta } of targets) {
+            // Latents follow their video or draft. Unlink both in one undo step, leaving imported media and files intact.
+            if (includeDrafts && meta.h3Drafts?.length) {
+                this._h3DraftVersions.unlinkFromMeta(meta, new Set(meta.h3Drafts.map(row => row.id)));
+            }
             meta.generatedVideos = disabledOnly ? meta.generatedVideos.filter(video => video.enabled !== false) : [];
             if (!meta.generatedVideos.length && meta.previewMode === "generated") meta.previewMode = "media";
         }
@@ -1921,6 +1932,10 @@ export class CapTimelineEditorApp {
             this._syncClipPrimaryAppearance(clip, { refreshVideo: true });
         }
         if (ids.has(this._selClip?.id)) this._updateClipInfoPanel(this._selClip);
+        if (includeDrafts) {
+            this._refreshKeyframeDrafts();
+            if (this._h3DraftVersions.dialog.open) this._h3DraftVersions.render();
+        }
         if (ids.has(this._outputVideosClipId) && this._outputPickerKind === "video") this._renderOutputVideosPicker();
         this._updateEditModeToolbar();
         this._saveToWidgets();
@@ -4155,6 +4170,13 @@ export class CapTimelineEditorApp {
                     <input class="cat-te-title" type="text" value="${T("untitled_project")}" aria-label="${T("project_name_label")}" />
                     <cap-status-message class="cat-te-project-name-status" hidden></cap-status-message>
                   </div>
+                  <section class="cat-te-global-actions" aria-label="${T("global_actions")}">
+                    <span>${T("global_actions")}</span>
+                    <div class="cat-te-global-action-grid">
+                      <cap-button class="cat-te-clear-generated-outputs" variant="danger">${T("clear_generated_outputs")}</cap-button>
+                    </div>
+                    <cap-status-message hidden></cap-status-message>
+                  </section>
                   <div class="cat-te-settings-prompts" hidden>
                     <div class="cat-te-prompt-wrap cat-te-settings-prompt-wrap" data-setting-prompt="prepend_prompt">
                       <div class="cat-te-prompt-label-row">
@@ -5261,6 +5283,10 @@ export class CapTimelineEditorApp {
         this.projectPromptsTab = el.querySelector('.cat-te-project-prompts-tab');
         this.projectPromptsPanel = el.querySelector('.cat-te-settings-prompts');
         this.projectNameRow = el.querySelector('.cat-te-project-name-row');
+        this.globalActions = el.querySelector('.cat-te-global-actions');
+        this.globalActionsStatus = this.globalActions.querySelector('cap-status-message');
+        this.globalActions.querySelector('.cat-te-clear-generated-outputs').addEventListener('click', () =>
+            void this._clearAllGeneratedVideoLinks({ includeDrafts: true }));
         this.projectVideosTab = el.querySelector('.cat-te-project-videos-tab');
         this.clipAdjustTab = el.querySelector('.cat-te-clip-adjust-tab');
         this.clipAdjustPanel = el.querySelector('cap-clip-adjustments');
@@ -16304,6 +16330,7 @@ export class CapTimelineEditorApp {
         this._applyMediaCatalogFromProject(project);
         this._displayWorkflowName(project.name);
         this.workflowNameStatus.setStatus("");
+        this.globalActionsStatus.setStatus("");
 
         const settings = project.settings && typeof project.settings === "object" ? project.settings : {};
         this._applyScalarSettings(settings, { applySettingsFromProject });
@@ -21493,6 +21520,7 @@ export class CapTimelineEditorApp {
         this.projectPromptsTab.setAttribute('aria-selected', String(showPrompts));
         this.projectPromptsPanel.hidden = !showPrompts;
         this.projectNameRow.hidden = showPrompts;
+        this.globalActions.hidden = showPrompts;
         this.projectVideosTab.hidden = global;
         const canAdjust = hasClip && count <= 1 && !this._mediaPreviewDocked && !this._storyboardMode
             && (isDirectorTrackType(selectedType) || isMediaTrackType(selectedType));
@@ -23501,6 +23529,7 @@ export class CapTimelineEditorApp {
         this._applyMediaCatalogFromProject(project);
         // Undoing timeline edits must not restore an earlier workflow filename.
         this._displayWorkflowName(workflowName(app.extensionManager?.workflow?.activeWorkflow) || project.name);
+        this.globalActionsStatus.setStatus("");
         const snapSettings = project.settings ?? {};
         let wroteAnySettingPrompt = false;
         this._settingPromptSyncing = true;

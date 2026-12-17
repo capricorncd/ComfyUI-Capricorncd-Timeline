@@ -843,6 +843,7 @@ class CAP_TimelineEditor:
                 "project_id": project.get("id"),
                 "source_clip_id": source_clip_id,
                 "h3_drafts": clip.get("h3_drafts") or [],
+                "h3_draft_removed": clip.get("h3_draft_removed") or [],
                 "clip_type": str(clip.get("type") or "image"),
                 "clip_role": clip_role,
                 "last_frame_media_id": inputs[0]["last_frame_media_id"],

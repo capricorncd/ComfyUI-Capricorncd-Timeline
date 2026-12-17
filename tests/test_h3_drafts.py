@@ -105,6 +105,16 @@ class DraftStorageTests(unittest.TestCase):
         restored, _ = self.scope['restore_draft'](self.data, manifest['id'])
         self.assertEqual(restored['clips'][0]['previous_output_video'], 'draft/previous.mp4')
 
+    def test_unlinked_preview_stays_on_disk_but_cannot_supply_continuation(self):
+        manifest = self.scope['save_draft']({'samples': torch.zeros(1, 2, 3)}, self.data, 0, 608, 352, 124, 'test', 8)
+        self.scope['finish_draft'](manifest, 'preview.mp4')
+        latest = self.scope['latest_draft_for_clip']
+        self.assertEqual(latest('clip-1', self.row)['id'], manifest['id'])
+        self.row['h3_draft_removed'] = [manifest['id']]
+        self.assertIsNone(latest('clip-1', self.row))
+        self.assertTrue((self.scope['draft_directory'](manifest['id']) / 'latent.safetensors').is_file())
+        self.assertEqual(latest('clip-1', {})['id'], manifest['id'])
+
     def test_latest_preview_skips_disabled_missing_and_incompatible_versions(self):
         latent = {"samples": torch.zeros(1, 2, 3)}
         older = self.scope['save_draft'](latent, self.data, 0, 608, 352, 124, 'older', 8)

@@ -2181,6 +2181,7 @@ body.cat-te-media-dnd-over-tl {
 
 .cat-te-project-panel[hidden],
 .cat-te-project-name-row[hidden],
+.cat-te-global-actions[hidden],
 .cat-te-settings-prompts[hidden],
 .cat-te-clip-panel[hidden] {
     display: none !important;
@@ -2216,7 +2217,8 @@ body.cat-te-media-dnd-over-tl {
     border-bottom: none;
 }
 
-.cat-te-project-name-row {
+.cat-te-project-name-row,
+.cat-te-global-actions {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -2227,7 +2229,20 @@ body.cat-te-media-dnd-over-tl {
     border-bottom: 1px solid var(--cat-raised);
 }
 
+.cat-te-global-actions {
+    container-type: inline-size;
+    padding-top: 10px;
+}
 
+.cat-te-global-action-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+
+@container (min-width: 420px) {
+    .cat-te-global-action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 .cat-te-clip-info {
     flex-shrink: 0;

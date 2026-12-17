@@ -185,3 +185,51 @@ for (const reply of [false, app => {app._loadSeq++; return true;}, app => {app._
 assert.match(source, /fn: \(\) => void this\._clearUnusedGeneratedVideoLinks\(\)/);
 assert.equal((translations.match(/confirm_clear_unused_video_links:/g) || []).length, 3);
 console.log('Unused links: disabled-only cleanup, enabled/default links retained, locked directors, undo/redo, cancellation and stale state passed');
+
+{
+    const drafts = readFileSync(new URL('../js/editor/H3DraftVersions.js', import.meta.url), 'utf8');
+    const Manager = new Function(drafts.slice(drafts.indexOf('export class ')).replace('export class ', 'return class '))();
+    const app = fixture();
+    app._h3DraftVersions = Object.assign(Object.create(Manager.prototype), {dialog: {open:false}});
+    app._refreshKeyframeDrafts = () => {};
+    app.globalActionsStatus = {setStatus(message) { this.message = message; }};
+    app._projectResources = [{kind:'video', location:'input', file:'capricorncd-timeline/videos/same.mp4'}];
+    app._projectVideos = [{file:'composition.mp4'}];
+    app._meta.get('0').h3Drafts = [{id:'preview1', file:'sample.mp4'}];
+    Object.assign(app._meta.get('1'), {generatedVideos:[], h3DraftRemoved:['older'],
+        h3Drafts:[{id:'preview2', enabled:false, file:'sample2.mp4'}]});
+    const before = structuredClone([...app._meta]);
+    const clear = () => app._clearAllGeneratedVideoLinks({includeDrafts:true});
+    answer = false;
+    await clear();
+    assert.deepEqual(asks[0].message, {key:'confirm_clear_generated_outputs', clips:3, videos:4, drafts:2});
+    assert.deepEqual([...app._meta], before);
+    answer = () => { app._openGen++; return true; };
+    app._openGen = 1;
+    await clear();
+    assert.deepEqual([...app._meta], before);
+    answer = () => { app._meta.get('2').h3Drafts = [{id:'just-finished'}]; return true; };
+    await clear();
+    assert.deepEqual([app.undos, app.saves], [1,1]);
+    assert.deepEqual(app._meta.get('0').h3DraftRemoved, ['preview1']);
+    assert.deepEqual(app._meta.get('1').h3DraftRemoved, ['older','preview2']);
+    assert.deepEqual(app._meta.get('2').h3DraftRemoved, ['just-finished']);
+    for (const [id, meta] of before) {
+        const actual = app._meta.get(id);
+        if (Number(id) >= 3) assert.deepEqual(actual, meta);
+        else {
+            assert.deepEqual(actual.h3Drafts, []);
+            assert.deepEqual(actual.generatedVideos, []);
+            assert.deepEqual(actual.genEditAudios, meta.genEditAudios);
+            assert.deepEqual(actual.items, meta.items);
+        }
+    }
+    assert.equal(app._projectResources[0].file, 'capricorncd-timeline/videos/same.mp4');
+    assert.equal(app._projectVideos[0].file, 'composition.mp4');
+    await clear();
+    assert.equal(asks.length, 3);
+    assert.equal(app.globalActionsStatus.message.key, 'no_generated_outputs');
+    await app.history.undo();
+    before[2][1].h3Drafts = [{id:'just-finished'}];
+    assert.deepEqual([...app._meta], before);
+}

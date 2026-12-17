@@ -3,12 +3,34 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from .h3_timing import H3_SUFFIX
 
 log = logging.getLogger(__name__)
 
 EVENT_CLIP_RUNNING = "cat_te_clip_running"
 EVENT_VIDEO_SAVED = "cat_te_video_saved"
+
+
+def pending_videos(user_dir, project_id, *, save=None, acknowledged=()):
+    path = Path(user_dir) / "cap-timeline-pending.sqlite3"
+    if not save and not path.exists():
+        return []
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS pending (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, clip TEXT, file TEXT,
+            UNIQUE(project, clip, file))""")
+        if save:
+            return db.execute("INSERT OR REPLACE INTO pending(project, clip, file) VALUES (?, ?, ?)",
+                              (project_id, *save)).lastrowid
+        if acknowledged:
+            db.executemany("DELETE FROM pending WHERE project = ? AND id = ?",
+                           ((project_id, key) for key in acknowledged))
+            return []
+        return [dict(pending_id=key, project_id=project_id, clip_id=clip, file=file)
+                for key, clip, file in db.execute("SELECT id, clip, file FROM pending WHERE project = ? ORDER BY id", (project_id,))]
 
 # CapTimelineEditor/{project}/{YYYYMMDD-HHMMSS}_{clipId}.mp4
 _SPECIFIED_VIDEO_RE = re.compile(

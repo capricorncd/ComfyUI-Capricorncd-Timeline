@@ -45,6 +45,30 @@ function files(e, index = 0) {
 }
 
 const e = editor();
+const recovered = editor(false);
+recovered.project.id = 'project-one';
+const acknowledgements = [];
+const pending = {project_id: 'project-one', clip_id: 'b', file: 'custom/loop.mp4', pending_id: 7};
+const syncStart = source.indexOf('    async _syncPendingVideos(');
+recovered._syncPendingVideos = new Function('api',
+    `return ({${source.slice(syncStart, source.indexOf('\n    }', syncStart) + 6)}})._syncPendingVideos`)({
+    async fetchApi(path, options) {
+        assert.equal(path, '/audio_keyframe_timeline/pending_videos');
+        const {project_id, acknowledged} = JSON.parse(options.body);
+        if (acknowledged.length) acknowledgements.push([project_id, acknowledged]);
+        return {ok: true, json: async () => [pending]};
+    },
+});
+recovered._onTimelineVideoSaved({detail: {...pending, project_id: 'project-two'}});
+assert.deepEqual(files(recovered, 1), []);
+assert.deepEqual(acknowledgements, []);
+await recovered._syncPendingVideos('project-one');
+assert.deepEqual(acknowledgements, [['project-one', [7]]]);
+recovered._onPromptExecuted({detail: {output: {clip_videos: [
+    {...event('b', 'loop.mp4').detail.video, subfolder: 'custom', project_id: 'project-one'},
+]}}});
+assert.deepEqual(files(recovered, 1), ['custom/loop.mp4']);
+assert.deepEqual(files(recovered), []);
 e._pendingGeneratedJobs = ['a', 'b'].map(clipId => ({clipId, promptId: 'run'}));
 e._onH3ClipVideoReady(event('a'));
 assert.deepEqual(files(e), ['custom/project/a.mp4']);

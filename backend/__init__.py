@@ -27,6 +27,7 @@ from .cap_h3_draft_files import register_h3_draft_file_routes
 from .cap_image_crop import crop_image_file
 from .cap_i18n import resolve_lang, t
 from .cap_video_metadata import read_video_generation
+from .cap_te_notify import pending_videos
 from .cap_local_audio import register_local_audio_routes, prepare_clip_mix
 from .cap_timeline_project_io import save_project_export, parse_storyboard_document, read_storyboard_from_zip
 from .cap_load_image_metadata import (
@@ -420,6 +421,17 @@ def _register_routes():
         if not os.path.isfile(path):
             return web.Response(status=404, text=t("not_found", lang))
         return web.FileResponse(path)
+
+    @routes.post("/audio_keyframe_timeline/pending_videos")
+    async def api_pending_videos(request: web.Request) -> web.Response:
+        data = await request.json()
+        project = data.get("project_id")
+        ids = data.get("acknowledged", [])
+        if not isinstance(project, str) or not project or not isinstance(ids, list) or not all(type(i) is int for i in ids):
+            raise web.HTTPBadRequest()
+        rows = await asyncio.to_thread(pending_videos, folder_paths.get_user_directory(), project, acknowledged=ids)
+        root = folder_paths.get_output_directory()
+        return web.json_response([row for row in rows if os.path.isfile(_safe_join(root, row["file"]) or "")])
 
     @routes.get("/audio_keyframe_timeline/videos")
     async def api_list_videos(request: web.Request) -> web.Response:

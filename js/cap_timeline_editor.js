@@ -566,6 +566,10 @@ app.registerExtension({
             markNoSerialize(this, named);
             hookScalarWidgets(this);
             this._teApp?._syncScalarsToProjectJson?.();
+            queueMicrotask(() => {
+                const te = this._teApp;
+                if (te) void te._syncPendingVideos(te._parseProjectWidgetValue().project?.id);
+            });
         };
 
         const onSerialize = nodeType.prototype.onSerialize;

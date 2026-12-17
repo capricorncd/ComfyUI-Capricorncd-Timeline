@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from .cap_te_notify import (
     EVENT_VIDEO_SAVED,
     clip_id_from_output_video,
     notify_timeline,
+    pending_videos,
 )
 
 log = logging.getLogger(__name__)
@@ -459,9 +461,16 @@ class CAP_SeqToVideo:
             )
         rel_name = f"{subfolder}/{output_filename}" if subfolder else output_filename
         rel_name = str(rel_name).replace("\\", "/")
+        pending_id = None
+        if project_id and clip_id and not rel_name.startswith("capricorncd-timeline/h3_drafts/"):
+            try:
+                pending_id = pending_videos(folder_paths.get_user_directory(), project_id, save=(clip_id, rel_name))
+            except sqlite3.Error as exc:
+                log.warning("Could not queue timeline video %s: %s", rel_name, exc)
         notify_timeline(
             EVENT_VIDEO_SAVED,
             project_id=project_id or None,
+            pending_id=pending_id,
             clip_id=clip_id or None,
             file=rel_name,
             filename=output_filename,

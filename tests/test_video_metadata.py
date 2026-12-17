@@ -27,7 +27,7 @@ class GenerationMetadataTests(unittest.TestCase):
             '5': {'class_type': 'CAP_SeqToVideo', 'inputs': {'images': ['4', 0]}},
         }
         with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {
-            'folder_paths': types.SimpleNamespace(get_output_directory=lambda: temp),
+            'folder_paths': types.SimpleNamespace(get_output_directory=lambda: temp, get_user_directory=lambda: temp),
         }):
             seq = importlib.import_module('cap_metadata_test.cap_seq_to_video')
             node = seq.CAP_SeqToVideo()
@@ -65,6 +65,12 @@ class GenerationMetadataTests(unittest.TestCase):
                     else:
                         self.assertFalse(sidecar.exists())
             self.assertEqual(record['project_id'], 'project')
+            key = notify.call_args.kwargs['pending_id']
+            seq.pending_videos(temp, 'other', acknowledged=[key])
+            self.assertEqual(seq.pending_videos(temp, 'project'), [
+                dict(pending_id=key, project_id='project', clip_id='clip_opt_06', file='clip.mp4')])
+            seq.pending_videos(temp, 'project', acknowledged=[key])
+            self.assertEqual(seq.pending_videos(temp, 'project'), [])
 
     def test_scope_and_unknown_linked_seed(self):
         graph = {

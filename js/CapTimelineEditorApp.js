@@ -8389,6 +8389,21 @@ export class CapTimelineEditorApp {
         }
     }
 
+    async _syncPendingVideos(projectId, acknowledged = []) {
+        if (!projectId || this._destroyed || !this._isNodeOnLiveGraph()) return;
+        try {
+            const response = await api.fetchApi("/audio_keyframe_timeline/pending_videos", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({project_id: projectId, acknowledged}),
+            });
+            if (!response.ok || acknowledged.length) return;
+            for (const detail of await response.json()) this._onTimelineVideoSaved({detail});
+        } catch (error) {
+            console.warn("Timeline video sync failed", error);
+        }
+    }
+
     /** Attach each saved Clip immediately, before the next Clip or final composition. */
     _onTimelineVideoSaved(e) {
         if (this._destroyed || !this._isNodeOnLiveGraph()) return;
@@ -8463,6 +8478,12 @@ export class CapTimelineEditorApp {
         this._clearRunPreview(clipId);
         this._syncClipRunDecorations();
         this._persistGeneratedVideosToProjectJson(clipId, [file]);
+        if (d.pending_id && d.project_id) {
+            const project = this._parseProjectWidgetValue().project;
+            const saved = project?.tracks?.some(track => track.clips?.some(clip =>
+                String(clip.id) === clipId && clip.generated_videos?.some(row => row.file === file)));
+            if (saved) void this._syncPendingVideos(d.project_id, [d.pending_id]);
+        }
         if (!this._timeline || !this._timelineReady) {
             this._deferredGeneratedJobs.push({ clipId, files: [file] });
         } else {
@@ -16211,6 +16232,7 @@ export class CapTimelineEditorApp {
         this._configureTimelineUi();
         if (loadSeq !== this._loadSeq) return;
         this._timelineReady = true;
+        void this._syncPendingVideos(this._projectIdentity?.id);
         if (this._legacyTimelineEditMode === "generated") {
             for (const { clip, meta } of this._clipsWithEnabledGeneratedVideo()) {
                 if (meta.previewMode !== "generated") {

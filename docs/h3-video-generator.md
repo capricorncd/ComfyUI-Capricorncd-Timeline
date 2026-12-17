@@ -90,7 +90,7 @@ The generator selects conditioning per Clip from `clip_role`; there is no node-l
 
 For `clip_role=first_last`, use `<ff>@Opening` for the first frame and `<ef>@Ending` for the last. The markers are case-insensitive and removed before encoding. Either marker can be used alone. When present, only marked images constrain frame positions. Other images remain references.
 
-Without markers, one enabled Clip image defaults to the first frame and two default to first and last in order. An explicit last-frame assignment also supports a last frame alone. Native `MiniMaxH3ImageToVideo` handles pure endpoint inputs.
+Without markers, only enabled Clip images mentioned in the prompt can be anchors. One such image defaults to the first frame and two default to first and last in order. An explicit last-frame assignment also supports a last frame alone. Native `MiniMaxH3ImageToVideo` handles pure endpoint inputs.
 
 ### First/last frames with character and prop references
 

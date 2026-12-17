@@ -820,7 +820,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
 
         if strict_keyframes and (not anchor_mentions or (anchor_ids and len(anchor_mentions) != len(anchor_ids))):
             clip_id = clip_row.get("source_clip_id") or clip_row.get("id") or index
-            raise ValueError(f"Clip {clip_id} needs an enabled frame anchor. Use <ff>@image or <ef>@image in the prompt, or enable a Clip image.")
+            raise ValueError(f"Clip {clip_id} needs an enabled frame anchor. Use <ff>@image or <ef>@image in the prompt.")
         if strict_keyframes and not mixed_keyframes:
             positive, latent = MiniMaxH3ImageToVideo.execute(
                 clip, vae, prompt, width, height, length,

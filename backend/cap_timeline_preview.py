@@ -15,11 +15,10 @@ from .cap_minimax_h3 import CAP_MiniMaxH3ReferenceToVideo
 from .cap_timeline_editor import (
     CAP_TimelineEditor,
     _add_material,
-    _append_prompt_visual_entries,
-    _clip_visual_entries,
+    _generation_media,
     _timeline_prompt_includes,
 )
-from .h3_prompt_mentions import prompt_reference_rows
+from .reference_timeline import compose_reference_timeline
 from .timecode import resolve_media_path
 
 
@@ -104,12 +103,18 @@ def _preview_data(
     def resolve_media(file: str) -> str:
         return resolve_media_path(file, assets_dir="", location="input")
 
-    entries = _clip_visual_entries(project, clip)
+    includes = _timeline_prompt_includes(clip)
+    prompt = clip.get("prompt") or ""
+    entries, audio_refs, timeline = _generation_media(project, clip, prompt if "clip" in includes else "")
+    if timeline:
+        for ref in compose_reference_timeline(project, dict(clip, reference_timeline=timeline), resolve_media):
+            if ref["kind"] == "audio":
+                audio_refs.append(ref)
+            else:
+                entries.append(dict(row=ref, id=ref["id"], enabled=True, use_prompt=False))
     first_last = clip.get("clip_role") == "first_last"
     anchor_image_ids = [entry["id"] for entry in entries
-                        if entry.get("enabled") and entry["row"].get("kind", "image") == "image"]
-    prompt_images = [row for row in prompt_reference_rows(project, clip) if row.get("kind", "image") == "image"]
-    _append_prompt_visual_entries(entries, prompt_images)
+                        if not entry.get("prompt_only") and entry["row"].get("kind", "image") == "image"]
     image_refs = []
     video_refs = []
     for entry in entries:
@@ -121,6 +126,8 @@ def _preview_data(
             continue
         ref = {"id": mid, "use_prompt": entry["use_prompt"]}
         if str(row.get("kind") or "image").lower() == "video":
+            if entry.get("prompt_only"):
+                ref["prompt_only"] = True
             video_refs.append(ref)
         else:
             image_refs.append(ref)
@@ -145,15 +152,23 @@ def _preview_data(
         "videos": video_refs,
         "audios": editor._audio_slices(start_ms, end_ms, audio_clips, resolve_media, project, materials, seen),
         "prompt": str(clip.get("prompt") or ""),
-        "prompt_includes": _timeline_prompt_includes(clip),
+        "prompt_includes": includes,
         "use_prepend_prompt": clip.get("use_prepend_prompt", True) is not False,
         "use_append_prompt": clip.get("use_append_prompt", True) is not False,
         "h3_motion_context_length": 0,
         "seed": clip.get("seed", -1),
     }
+    audio_ids = {row.get("id") for row in runtime_clip["audios"]}
+    for row in audio_refs:
+        if row["id"] in audio_ids:
+            continue
+        mid = _add_material(materials, seen, row, resolve_media)
+        runtime_clip["audios"].append(dict(id=mid, source_start_ms=0, source_end_ms=end_ms - start_ms,
+                                          clip_offset_ms=0, prompt_only=True))
     if first_last:
+        tail = clip.get("last_frame_media_id")
         runtime_clip.update(clip_role="first_last", anchor_image_ids=anchor_image_ids,
-                            last_frame_media_id=clip.get("last_frame_media_id", ""))
+                            last_frame_media_id=tail if tail in anchor_image_ids else "")
     data = {
         "schema_version": project.get("schema_version"),
         "fps": float(settings.get("fps") or H3_FPS),

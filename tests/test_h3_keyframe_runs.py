@@ -23,6 +23,26 @@ class KeyframeRunTests(unittest.TestCase):
                     clips=[dict(id='a', source_clip_id='a', clip_role='video_ref', start_ms=1000, end_ms=26000, output_video='run.mp4',
                                 prompt='base', images=[dict(id='ref')], audios=[])])
 
+    def test_each_interval_uses_its_own_mentioned_images_and_audio(self):
+        data = self.data()
+        data['clips'][0].update(keyframe_track_audios=[], keyframe_inputs=[
+            dict(images=[dict(id='first')], audios=[], anchor_image_ids=['first'], last_frame_media_id=''),
+            dict(images=[dict(id='last')], audios=[dict(id='music', source_start_ms=0, source_end_ms=25000, clip_offset_ms=0)],
+                 anchor_image_ids=['last'], last_frame_media_id='last'),
+        ])
+        data['h3_generation'] = dict(keyframe_runs=[dict(clip_id='a', clip_start_ms=1000, fps=24,
+            reference=dict(id='ref', start=0, rate=1), intervals=[
+                dict(start_frame=0, end_frame=120, prompt='<ff>@first'),
+                dict(start_frame=120, end_frame=240, prompt='<ef>@last @music')])])
+        module.expand_keyframe_runs(data)
+        first, last = data['clips']
+        self.assertEqual(first['images'], [dict(id='first')])
+        self.assertEqual(last['images'], [dict(id='last')])
+        self.assertEqual(last['last_frame_media_id'], 'last')
+        self.assertEqual(first['audios'], [])
+        self.assertEqual(last['audios'][0]['id'], 'music')
+        self.assertNotIn('keyframe_inputs', last)
+
     def test_long_clip_continues_and_keeps_tail_trim(self):
         data = self.data()
         data['clips'][0]['h3_drafts'] = [{'id': 'saved-preview'}]

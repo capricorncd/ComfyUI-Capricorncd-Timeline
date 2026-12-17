@@ -152,31 +152,30 @@ def refmod_reference_rows(rows, prompt):
     return result
 
 
-def prompt_reference_rows(project, clip):
-    catalog = [row for row in project.get('media', []) if isinstance(row, dict)]
-    selected = set(clip.get('prompt_media_ids') or [])
-    texts = [clip.get('prompt', '')]
+def prompt_reference_rows(project, clip, *, prompt=None):
+    """Resolve active @names from text. Saved IDs can outlive a deleted or commented mention."""
     settings = project.get('settings') or {}
-    for run in (settings.get('h3_generation') or {}).get('keyframe_runs', []):
-        if str(run.get('clip_id')) == str(clip.get('id')):
-            texts.extend(interval.get('prompt', '') for interval in run.get('intervals', []))
+    if prompt is None:
+        prompt = clip.get('prompt') or ''
+        for run in (settings.get('h3_generation') or {}).get('keyframe_runs', []):
+            if str(run.get('clip_id')) == str(clip.get('id')):
+                prompt = '\n'.join((part.get('prompt') or '').strip() or prompt for part in run['intervals'])
+                break
+    texts = [prompt]
     for key in ('prepend_prompt', 'append_prompt'):
         if clip.get('use_' + key, True):
-            texts.append(settings.get(key, ''))
-    for row in catalog:
-        if row.get('id') in (clip.get('media_ids') or []):
-            texts.extend(point.get('description', '') for point in (row.get('video_shots') or {}).get('points', []))
-    raw_text = '\n'.join(str(value or '') for value in texts)
-    text = strip_comment_lines(raw_text)
-    result = []
-    for row in catalog:
-        name = asset_name(row)
-        pattern = r'(?<![A-Za-z0-9_@])@' + re.escape(name) + r'(?![\w])'
-        mentioned = bool(name and re.search(pattern, text))
-        comment_only = bool(name and re.search(pattern, raw_text) and not mentioned)
-        if mentioned or (row.get('id') in selected and not comment_only):
-            result.append(row)
-    return result
+            texts.append(settings.get(key) or '')
+    text = strip_comment_lines('\n'.join(texts))
+    if '@' not in text:
+        return []
+    catalog = [row for row in project.get('media', []) if row.get('id') and '@' + asset_name(row) in text]
+    names = {asset_name(row) for row in catalog if asset_name(row)}
+    if not names:
+        return []
+    mentioned = {match[1] for match in _mention_pattern(names).finditer(text)}
+    disabled = {mid for mid, enabled in zip(clip.get('media_ids') or [], clip.get('media_enabled') or [])
+                if enabled is False}
+    return [row for row in catalog if row['id'] not in disabled and asset_name(row) in mentioned]
 
 
 def h3_prompt_skill(payload):

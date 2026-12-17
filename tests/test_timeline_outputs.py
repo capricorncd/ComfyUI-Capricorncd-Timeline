@@ -14,22 +14,39 @@ node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'C
 contract = {n.targets[0].id: ast.literal_eval(n.value) for n in node.body
             if isinstance(n, ast.Assign) and n.targets[0].id in ('RETURN_NAMES', 'RETURN_TYPES')}
 execute = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == 'execute')
-append_refs = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_append_prompt_visual_entries')
-timeline_execute = compile(ast.Module(body=[append_refs, execute], type_ignores=[]), '<timeline execute>', 'exec')
+helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+           and n.name in ('_generation_media', '_media_enabled', '_clip_image_refs')]
+timeline_execute = compile(ast.Module(body=[*helpers, execute], type_ignores=[]), '<timeline execute>', 'exec')
 
 
 class TimelineOutputsTests(unittest.TestCase):
+    def test_generation_uses_active_mentions_without_changing_saved_bindings(self):
+        namespace = dict(prompt_reference_rows=mentions.prompt_reference_rows)
+        exec(timeline_execute, namespace)
+        project = dict(media=[dict(id=name, name=name, kind=kind) for name, kind in (
+            ('hero', 'image'), ('tail', 'image'), ('old', 'image'), ('music', 'audio'), ('motion', 'video'))])
+        clip = dict(media_ids=['old', 'tail', 'hero', 'motion'], media_enabled=[True, True, False, True],
+                    prompt_media_ids=['old'], reference_timeline=dict(videos=[dict(media_id='motion')]))
+        saved = json.dumps(clip)
+        entries, audio, timeline = namespace['_generation_media'](project, clip, '@tail @hero @music\n  // @motion @old')
+        self.assertEqual([row['id'] for row in entries], ['tail'])
+        self.assertEqual([row['id'] for row in audio], ['music'])
+        self.assertIsNone(timeline)
+        entries, audio, timeline = namespace['_generation_media'](project, clip, '// @motion\n@motion')
+        self.assertEqual(timeline['videos'], [{'media_id': 'motion'}])
+        self.assertEqual((entries, audio), ([], []))
+        self.assertEqual(json.dumps(clip), saved)
+
     def test_single_clip_keeps_existing_predecessor_video_before_filtering(self):
         from test_h3_timing import h3
         namespace = dict(prompt_reference_rows=mentions.prompt_reference_rows, json=json, datetime=datetime, PROJECT_VERSION='test', SCHEMA_VERSION=4,
                          clear_clip_prompt_vl=lambda: None, _setting_prompt=lambda s, k: s.get(k, ''),
                          _safe_filename_part=lambda name, default: name or default,
                          plan_h3_clips=h3.plan_h3_clips, previous_context_media=media.previous_context_media, _is_subtitle_clip=lambda c: False,
-                         _clip_visual_entries=lambda *a: [], _strip_comment_lines=lambda s: s,
+                         _strip_comment_lines=lambda s: s,
                          _clip_role_fields=lambda c: (c.get('clip_role', 'multi_ref'), ''), _clip_agent_fields=lambda c: ('MiniMaxH3', ''),
                          _timeline_prompt_includes=lambda c: ['clip'], _clip_seed=lambda c: 1,
-                         _h3_motion_context_length=lambda c: c.get('h3_motion_context_length', 0),
-                         _clip_image_refs=lambda e: [])
+                         _h3_motion_context_length=lambda c: c.get('h3_motion_context_length', 0))
         exec(timeline_execute, namespace)
         first = dict(id='a', prompt='First', save_latent=True, generated_videos=[
             dict(file='b_previous_run.mp4', enabled=True, h3_context_from='b-video'),
@@ -53,7 +70,7 @@ class TimelineOutputsTests(unittest.TestCase):
         project['name'] = 'Renamed'
         renamed = json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])
         self.assertEqual(renamed['clips'][0]['output_video'], rows[0]['output_video'])
-        self.assertEqual(rows[0]['last_frame_media_id'], 'tail-image')
+        self.assertEqual(rows[0]['last_frame_media_id'], '')
         self.assertEqual(rows[0]['h3_drafts'], second['h3_drafts'])
         self.assertEqual(rows[0]['previous_output_video'], 'existing.mp4')
         self.assertEqual(rows[0]['h3_timing']['context_frames'], 22)
@@ -82,12 +99,17 @@ class TimelineOutputsTests(unittest.TestCase):
         project['settings']['runtime_only_clip_ids'] = ['b']
         current = json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])['clips'][0]
         self.assertEqual(current['h3_timing']['context_frames'], 22)
-        namespace['_clip_visual_entries'] = lambda project, clip: [dict(id='ref', enabled=True, row=dict(id='ref', file='reference.mp4', kind='video', location='input'))] if clip['id']=='a' else []
+        project['media'] = [dict(id='ref', name='motion', file='reference.mp4', kind='video', location='input')]
+        first.update(prompt='First @motion', media_ids=['ref'])
         namespace['_add_material'] = lambda *args: 'ref'
         namespace['resolve_media_path'] = lambda name, **kwargs: 'input/' + name
         current = json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])['clips'][0]
         self.assertEqual(current['previous_reference_video'], 'input/reference.mp4')
-        namespace['_clip_visual_entries'] = lambda *args: []
+        first['prompt'] = 'First\n// @motion'
+        first['prompt_media_ids'] = ['ref']
+        current = json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])['clips'][0]
+        self.assertFalse(current.get('previous_reference_video'))
+        self.assertEqual(first['media_ids'], ['ref'])
         original_videos = first['generated_videos']
         first['generated_videos'] = original_videos[:1]
         result = namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))
@@ -118,27 +140,28 @@ class TimelineOutputsTests(unittest.TestCase):
             if clip['id'] == 'unrelated':
                 raise FileNotFoundError('unrelated missing reference.mp4')
             return [dict(id='ref_' + clip['id'], kind='video', file=clip['id'] + '.mp4')]
-        namespace = dict(prompt_reference_rows=lambda *a: [], json=json, datetime=datetime,
+        namespace = dict(prompt_reference_rows=mentions.prompt_reference_rows, json=json, datetime=datetime,
             PROJECT_VERSION='test', SCHEMA_VERSION=4, clear_clip_prompt_vl=lambda: None,
             _setting_prompt=lambda s, k: s.get(k, ''), _safe_filename_part=lambda n, d: n or d,
             plan_h3_clips=h3.plan_h3_clips, previous_context_media=media.previous_context_media, _is_subtitle_clip=lambda c: False,
-            _clip_visual_entries=lambda *a: [], _strip_comment_lines=lambda s: s,
+            _strip_comment_lines=lambda s: s,
             _clip_role_fields=lambda c: ('multi_ref', ''), _clip_agent_fields=lambda c: ('MiniMaxH3', ''),
             _timeline_prompt_includes=lambda c: ['clip'], _clip_seed=lambda c: 1,
             _h3_motion_context_length=lambda c: c.get('h3_motion_context_length', 0),
-            _clip_image_refs=lambda e: [], compose_reference_timeline=compose,
+            compose_reference_timeline=compose,
             _add_material=lambda materials, seen, row, resolve: row['id'],
             resolve_media_path=lambda name, **kw: name)
         exec(timeline_execute, namespace)
-        unrelated = dict(id='unrelated', prompt='Old clip', reference_timeline={'videos': [{}]})
-        previous = dict(id='previous', prompt='Previous', reference_timeline={'videos': [{}]},
+        unrelated = dict(id='unrelated', prompt='Old clip @motion', reference_timeline={'videos': [{'media_id': 'motion'}]})
+        previous = dict(id='previous', prompt='Previous @motion', reference_timeline={'videos': [{'media_id': 'motion'}]},
                         generated_videos=[dict(file='existing.mp4')])
-        selected = dict(id='selected', prompt='Run', reference_timeline={'videos': [{}]}, reference_previous=False)
+        selected = dict(id='selected', prompt='Run @motion', reference_timeline={'videos': [{'media_id': 'motion'}]}, reference_previous=False)
         instance = SimpleNamespace(_project=json.loads,
             _visual_segments=lambda clips: [(unrelated, 0, 5000, 0), (previous, 5000, 10000, 0), (selected, 10000, 15000, 0)],
             _audio_slices=lambda *a: [], _concat_runtime_clips_audio=lambda *a, **kw: None,
             _prepare_frame_seq_dir=lambda: 'frame-dir')
-        project = dict(settings=dict(runtime_only_clip_ids=['selected']), tracks=[])
+        project = dict(settings=dict(runtime_only_clip_ids=['selected']), tracks=[],
+                       media=[dict(id='motion', name='motion', kind='video', file='motion.mp4')])
         def run():
             return json.loads(namespace['execute'](instance, 24, 864, 480, 'test', json.dumps(project))[3])
         data = run()

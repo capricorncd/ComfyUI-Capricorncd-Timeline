@@ -47,7 +47,7 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                 raise ValueError("Keyframe interval is outside the Clip. Confirm the intervals again.")
             count = 1 if max_segment_seconds is None else math.ceil((last - first) / max(1, math.floor(max_segment_seconds * fps)))
             keyframe_prompt = interval.get("prompt") or ""
-            prompt = keyframe_prompt if keyframe_prompt.strip() else clip.get("prompt", "")
+            prompt = keyframe_prompt if keyframe_prompt.strip() or not interval.get("use_clip_prompt", True) else clip.get("prompt", "")
             generation = interval.get("generation") or {}
             reference_previous = bool(generation.get("referencePrevious")) if explicit else bool(clip.get("reference_previous"))
             previous_parent = interval.get("previous_clip_id", parent) if explicit else (clip.get("h3_timing") or {}).get("previous_source_clip_id")
@@ -115,6 +115,9 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                 suffix = f"_part{part + 1}" if count > 1 else ""
                 row["output_video"] = f"{stem}_kf{number}{suffix}.{extension}"
                 row["prompt"] = prompt
+                inputs = row.pop("keyframe_inputs", None)
+                if inputs:
+                    row.update(inputs[interval_index])
                 row.pop("h3_generated_prompt", None)
                 row["keyframe_segment"] = dict(clip_id=parent, start_frame=begin, end_frame=end, fps=fps,
                     interval_start_frame=first, interval=interval_number, part=part + 1, parts=count, prompt=prompt)
@@ -123,7 +126,8 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                 row["audios"] = []
                 audios = clip.get("audios", [])
                 if explicit and "keyframe_track_audios" in clip:
-                    audios = clip.get("keyframe_reference_audios", []) + (clip["keyframe_track_audios"] if generation.get("useAudioTrackAudio") else [])
+                    refs = inputs[interval_index]["audios"] if inputs else clip.get("keyframe_reference_audios", [])
+                    audios = refs + (clip["keyframe_track_audios"] if generation.get("useAudioTrackAudio") else [])
                 row.pop("keyframe_track_audios", None)
                 row.pop("keyframe_reference_audios", None)
                 for audio in audios:
@@ -151,7 +155,7 @@ def expand_keyframe_runs(data, max_segment_seconds=15):
                             duration=frames / fps * rate, rate=rate)
                         data["materials"].append(sliced)
                         ref["id"] = sliced["id"]
-                if reference:
+                if reference and any(str(ref["id"]) == str(reference["id"]) for ref in row.get("images", [])):
                     material = copy.deepcopy(materials[str(reference["id"])])
                     source = material.get("video_trim") or {}
                     material_id = f"{material['id']}__{cid}"

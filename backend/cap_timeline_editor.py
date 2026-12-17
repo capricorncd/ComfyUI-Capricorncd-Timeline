@@ -98,33 +98,33 @@ def _media_enabled(flags, index: int) -> bool:
     return flags[index] is not False
 
 
-def _clip_visual_entries(project: dict, clip: dict) -> list[dict]:
-    rows = resolve_clip_media(project, clip)
-    visual = [
-        row for row in (rows or [])
-        if isinstance(row, dict) and str(row.get("kind") or "image").lower() != "audio"
-    ]
-    enabled_flags = clip.get("media_enabled") if isinstance(clip, dict) else None
-    prompt_flags = clip.get("use_media_prompts") if isinstance(clip, dict) else None
-    out = []
-    for index, row in enumerate(visual):
-        out.append({
-            "row": row,
-            "id": str(row.get("id") or ""),
-            "enabled": _media_enabled(enabled_flags, index),
-            "use_prompt": _media_enabled(prompt_flags, index),
-        })
-    return out
-
-
-def _append_prompt_visual_entries(entries: list, prompt_refs: list) -> None:
-    """Include @mentions outside the Clip strip without re-enabling a disabled image's description."""
-    visible_ids = {entry["id"] for entry in entries if entry.get("enabled")}
-    disabled_ids = {entry["id"] for entry in entries if not entry.get("enabled")}
-    for ref in prompt_refs:
-        if ref.get("kind") != "audio" and ref.get("id") not in visible_ids:
-            entries.append({"row": ref, "id": ref["id"], "enabled": True,
-                            "use_prompt": ref["id"] not in disabled_ids, "prompt_only": True})
+def _generation_media(project, clip, prompt):
+    """Keep saved order and trim settings, but never promote an unmentioned file to a model input."""
+    refs = prompt_reference_rows(project, clip, prompt=prompt)
+    positions = {mid: i for i, mid in enumerate(clip.get("media_ids") or [])}
+    refs.sort(key=lambda row: positions.get(row["id"], len(positions)))
+    timeline = clip.get("reference_timeline")
+    composed = set()
+    if timeline:
+        timeline = dict(timeline)
+        ids = {row["id"] for row in refs}
+        for key in ("videos", "audios"):
+            timeline[key] = [row for row in timeline.get(key, []) if row.get("media_id") in ids]
+            composed.update(row["media_id"] for row in timeline[key])
+        if not composed:
+            timeline = None
+    entries, audios = [], []
+    for row in refs:
+        mid = row["id"]
+        if mid in composed:
+            continue
+        if row.get("kind") == "audio":
+            audios.append(row)
+            continue
+        index = positions.get(mid)
+        entries.append(dict(row=row, id=mid, enabled=True, prompt_only=index is None,
+                            use_prompt=index is None or _media_enabled(clip.get("use_media_prompts"), index)))
+    return entries, audios, timeline
 
 
 def _clip_image_refs(entries: list) -> list[dict]:
@@ -777,35 +777,49 @@ class CAP_TimelineEditor:
         for clip, start, end, z_index in segments:
             if _is_subtitle_clip(clip):
                 continue
-            entries = _clip_visual_entries(project, clip)
-            reference_audios = []
             cid = str(clip["id"])
-            if clip.get("reference_timeline") and only_ids is not None and cid not in only_ids:
-                deferred_references[cid] = clip
-            if clip.get("reference_timeline") and (only_ids is None or cid in only_ids or cid in keyframe_previous_ids):
-                if cid not in reference_materials:
-                    reference_materials[cid] = compose_reference_timeline(project, clip, resolve_media)
-                entries = [entry for entry in entries if entry["row"].get("kind") not in ("video", "audio")]
-                for ref in reference_materials[cid]:
-                    if ref["kind"] == "audio":
-                        reference_audios.append(ref)
-                    else:
-                        entries.append(dict(row=ref, id=ref["id"], enabled=True, use_prompt=False))
-            anchor_image_ids = [entry["id"] for entry in entries
-                                if entry.get("enabled") and entry["row"].get("kind", "image") == "image"]
-            prompt_refs = prompt_reference_rows(project, clip)
-            if clip.get("reference_timeline"):
-                prompt_refs = [ref for ref in prompt_refs if ref.get("kind") not in ("video", "audio")]
-            _append_prompt_visual_entries(entries, prompt_refs)
-            has_media = any(e.get("enabled") and e.get("id") for e in entries)
-            has_prompt = bool(_strip_comment_lines(clip.get("prompt") or "").strip())
-            # Empty package clips are timeline placeholders (preview only).
-            if not has_media and not has_prompt and not reference_audios:
+            keyframe_run = next((run for run in (settings.get("h3_generation") or {}).get("keyframe_runs", [])
+                                 if str(run.get("clip_id")) == cid), None)
+            intervals = keyframe_run.get("intervals") if keyframe_run else None
+            # Each selected interval replaces the Clip prompt, so it must also replace its references.
+            inputs = []
+            prompt_includes = _timeline_prompt_includes(clip)
+            for part in intervals or [{}]:
+                text = (part.get("prompt") or "").strip()
+                if not text and part.get("use_clip_prompt", True):
+                    text = clip.get("prompt") or ""
+                entries, audio_refs, timeline = _generation_media(project, clip, text if "clip" in prompt_includes else "")
+                prompt_audio_count = len(audio_refs)
+                if timeline:
+                    scoped = dict(clip, id=f"{cid}__kf{len(inputs) + 1}" if intervals and len(intervals) > 1 else cid,
+                                  reference_timeline=timeline)
+                    if only_ids is not None and cid not in only_ids:
+                        deferred_references[cid] = scoped
+                    if only_ids is None or cid in only_ids or cid in keyframe_previous_ids:
+                        key = scoped["id"]
+                        if key not in reference_materials:
+                            reference_materials[key] = compose_reference_timeline(project, scoped, resolve_media)
+                        for ref in reference_materials[key]:
+                            if ref["kind"] == "audio":
+                                audio_refs.append(ref)
+                            else:
+                                entries.append(dict(row=ref, id=ref["id"], enabled=True, use_prompt=False))
+                for entry in entries:
+                    _add_material(materials, seen_materials, entry["row"], resolve_media)
+                references = []
+                for i, ref in enumerate(audio_refs):
+                    mid = _add_material(materials, seen_materials, ref, resolve_media)
+                    audio = dict(id=mid, source_start_ms=0, source_end_ms=end - start, clip_offset_ms=0)
+                    if i < prompt_audio_count:
+                        audio["prompt_only"] = True
+                    references.append(audio)
+                anchors = [entry["id"] for entry in entries if not entry.get("prompt_only")
+                           and entry["row"].get("kind", "image") == "image"]
+                tail = clip.get("last_frame_media_id")
+                inputs.append(dict(images=_clip_image_refs(entries), anchor_image_ids=anchors,
+                                   last_frame_media_id=tail if tail in anchors else "", audios=references))
+            if not intervals and not entries and not references and not _strip_comment_lines(clip.get("prompt") or "").strip():
                 continue
-            for entry in entries:
-                if not entry.get("enabled"):
-                    continue
-                _add_material(materials, seen_materials, entry.get("row") or {}, resolve_media)
             ext_start, ext_end = int(start), int(end)
             clip_role, clip_role_custom = _clip_role_fields(clip)
             use_audio_track_audio = bool(clip.get("use_audio_track_audio", clip_role == "digital_human"))
@@ -824,7 +838,6 @@ class CAP_TimelineEditor:
             reference_outputs[source_clip_id] = next((resolve_media_path(
                 entry["row"].get("file", ""), assets_dir="", location=entry["row"].get("location", "input"))
                 for entry in entries if entry.get("enabled") and entry["row"].get("kind") == "video"), "")
-            prompt_includes = _timeline_prompt_includes(clip)
             runtime_row = {
                 "id": f"runtime_{len(runtime_clips) + 1:04d}",
                 "project_id": project.get("id"),
@@ -832,8 +845,8 @@ class CAP_TimelineEditor:
                 "h3_drafts": clip.get("h3_drafts") or [],
                 "clip_type": str(clip.get("type") or "image"),
                 "clip_role": clip_role,
-                "last_frame_media_id": str(clip.get("last_frame_media_id") or ""),
-                "anchor_image_ids": anchor_image_ids,
+                "last_frame_media_id": inputs[0]["last_frame_media_id"],
+                "anchor_image_ids": inputs[0]["anchor_image_ids"],
                 "clip_role_custom": clip_role_custom,
                 "use_audio_track_audio": use_audio_track_audio,
                 "agent": agent,
@@ -850,7 +863,7 @@ class CAP_TimelineEditor:
                 "save_latent": bool(clip.get("save_latent", False)),
                 "save_latent_manual": bool(clip.get("save_latent_manual", clip.get("save_latent", False))),
                 "seed": _clip_seed(clip),
-                "images": _clip_image_refs(entries),
+                "images": inputs[0]["images"],
                 "prompt": _strip_comment_lines(clip.get("prompt") or "").strip(),
                 "prompt_includes": prompt_includes,
                 "use_prepend_prompt": clip.get("use_prepend_prompt", True) is not False,
@@ -863,23 +876,12 @@ class CAP_TimelineEditor:
             if agent == "Bernini" and "@" in runtime_row["prompt"]:
                 rows = (entry["row"] for entry in entries if entry["enabled"] and entry["id"])
                 runtime_row["prompt"] = compile_bernini_mentions(runtime_row["prompt"], rows)
-            keyframe_request = any(str(run.get("clip_id")) == source_clip_id for run in
-                (settings.get("h3_generation") or {}).get("keyframe_runs", []))
-            track_audio_count = len(runtime_row["audios"])
-            if keyframe_request:
+            if intervals:
+                runtime_row["keyframe_inputs"] = inputs
                 runtime_row["keyframe_track_audios"] = runtime_row["audios"][:] if use_audio_track_audio else self._audio_slices(
                     ext_start, ext_end, audio_clips, resolve_media, project, materials, seen_materials)
             audio_ids = {row.get("id") for row in runtime_row["audios"]}
-            for ref in reference_audios:
-                mid = _add_material(materials, seen_materials, ref, resolve_media)
-                runtime_row["audios"].append(dict(id=mid, source_start_ms=0, source_end_ms=ext_end - ext_start, clip_offset_ms=0))
-            for ref in prompt_refs:
-                if ref.get("kind") == "audio" and ref.get("id") not in audio_ids:
-                    mid = _add_material(materials, seen_materials, ref, resolve_media)
-                    runtime_row["audios"].append({"id": mid, "source_start_ms": 0,
-                        "source_end_ms": ext_end - ext_start, "clip_offset_ms": 0, "prompt_only": True})
-            if keyframe_request:
-                runtime_row["keyframe_reference_audios"] = runtime_row["audios"][track_audio_count:]
+            runtime_row["audios"].extend(ref for ref in inputs[0]["audios"] if ref["id"] not in audio_ids)
             if use_clip_video_name:
                 clip_id_safe = _safe_filename_part(source_clip_id, "clip")
                 runtime_row["output_video"] = (

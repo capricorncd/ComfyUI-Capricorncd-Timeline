@@ -1,4 +1,4 @@
-"""Resolve editor asset names against the references actually loaded for H3."""
+"""Resolve editor asset names against a clip's ordered references."""
 import re
 from pathlib import Path
 from .prompt_text import strip_comment_lines
@@ -67,6 +67,11 @@ def append_subject_descriptions(prompt, rows, *, automatic, description_for):
             cursor = stop
         lines[index] = ''.join(parts) + line[cursor:]
     return '\n'.join(lines)
+
+
+def compile_bernini_mentions(prompt, rows):
+    images = (row for row in rows if isinstance(row, dict) and row.get('kind', 'image') == 'image')
+    return compile_h3_mentions(prompt, ((row, f'image{i}') for i, row in enumerate(images)))
 
 
 def compile_h3_mentions(prompt, references):

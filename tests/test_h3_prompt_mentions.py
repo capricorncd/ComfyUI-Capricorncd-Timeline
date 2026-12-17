@@ -23,9 +23,25 @@ class MentionTests(unittest.TestCase):
                    '_ref_list', '_ref_id', '_resolved_material_path'}
         parser.body = [n for n in parser.body if isinstance(n, ast.FunctionDef) and n.name in methods]
         scope = dict(os=os, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
-                     append_subject_descriptions=h3.append_subject_descriptions)
+                     append_subject_descriptions=h3.append_subject_descriptions,
+                     compile_bernini_mentions=h3.compile_bernini_mentions)
         exec(compile(ast.Module(body=[parser], type_ignores=[]), '<parser>', 'exec'), scope)
         return scope['CAP_DataJsonClipParser']()
+
+    def test_bernini_numbers_images_in_clip_order_across_prompt_parts(self):
+        compose = self.make_parser()._compose_prompt
+        assets = {'a': dict(name='柳云舒'), 'b': dict(file='refs/纸灯(2).png'),
+                  'v': dict(name='动作', kind='video')}
+        raw = '跟随@柳云舒，望向@纸灯(2).png。@柳云舒 回头。@未知 image3'
+        clip = dict(agent='Bernini', prompt=raw, images=[dict(id='b', use_prompt=False), 'v', 'a'])
+        full = compose(clip, '', assets, prepend_prompt='开场@柳云舒。', append_prompt='结尾@纸灯(2).png。')
+        self.assertEqual(full, '开场image1。\n\n跟随image1，望向image0。image1 回头。@未知 image3\n\n结尾image0。')
+        self.assertEqual(clip['prompt'], raw)
+        clip['images'] = ['a', 'b']
+        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), '跟随image0，望向image1。image0 回头。@未知 image3')
+        for agent in ('MiniMaxH3', 'LTX', 'Wan', 'other'):
+            clip['agent'] = agent
+            self.assertEqual(compose(clip, '', assets, prepend_prompt=''), raw)
 
     def test_timeline_expands_subject_images_before_compiling_picture_tags(self):
         compose = self.make_parser()._compose_prompt

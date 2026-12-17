@@ -11,7 +11,7 @@ from .media_speed import playback_rate
 
 from .cap_te_notify import EVENT_CLIP_RUNNING, notify_timeline
 from .cap_load_image_metadata import read_asset_metadata
-from .h3_prompt_mentions import append_subject_descriptions
+from .h3_prompt_mentions import append_subject_descriptions, compile_bernini_mentions
 from .prompt_text import strip_comment_lines
 from .timecode import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, resolve_media_path
 
@@ -268,6 +268,12 @@ class CAP_DataJsonClipParser:
                                                  non_diegetic_music, negative_prompt, prompt_concat_order)
         if "@" not in prompt or materials is None:
             return prompt
+        if clip.get("agent") == "Bernini":
+            # Shared prompts can refer to a different image slot in each clip.
+            refs = self._ref_list(clip.get("images"))
+            rows = (materials.get(self._ref_id(ref), ref) for ref in refs
+                    if not isinstance(ref, dict) or ref.get("enabled") is not False)
+            return compile_bernini_mentions(prompt, rows)
 
         # Standalone Clip JSON can carry the image directly on the reference.
         rows = {}
@@ -624,6 +630,10 @@ class CAP_DataJsonClipParser:
 
         out["images"] = images
         out["videos"] = videos
+        if out.get("agent") == "Bernini":
+            for key in ("prompt", "prepend_prompt", "append_prompt"):
+                if "@" in (out.get(key) or ""):
+                    out[key] = compile_bernini_mentions(out[key], images)
 
         audio_rows = []
         for row in out.get("audios") if isinstance(out.get("audios"), list) else []:

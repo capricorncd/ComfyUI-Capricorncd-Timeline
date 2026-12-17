@@ -11,7 +11,7 @@ import shutil
 
 import torch
 import folder_paths
-from .h3_prompt_mentions import prompt_reference_rows, refmod_reference_rows
+from .h3_prompt_mentions import compile_bernini_mentions, prompt_reference_rows, refmod_reference_rows
 from .audio_envelope import apply_volume_points, normalize_volume_points
 from .media_speed import playback_rate
 from .h3_timing import plan_h3_clips, source_clip_timing
@@ -859,6 +859,9 @@ class CAP_TimelineEditor:
                     ext_start, ext_end, audio_clips, resolve_media, project, materials, seen_materials,
                 ) if use_audio_track_audio else [],
             }
+            if agent == "Bernini" and "@" in runtime_row["prompt"]:
+                rows = (entry["row"] for entry in entries if entry["enabled"] and entry["id"])
+                runtime_row["prompt"] = compile_bernini_mentions(runtime_row["prompt"], rows)
             keyframe_request = any(str(run.get("clip_id")) == source_clip_id for run in
                 (settings.get("h3_generation") or {}).get("keyframe_runs", []))
             track_audio_count = len(runtime_row["audios"])

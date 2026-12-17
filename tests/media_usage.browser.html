@@ -34,7 +34,26 @@ for(const host of document.querySelectorAll('.sample')) {
  const menu=document.querySelector('cap-context-menu');
  assert(menu?.shadowRoot.textContent.includes('清除未引用素材'),'hover opens cleanup menu');
  app._removeCtxMenu();
+
+ Object.assign(app, {mediaGrid:grid, _assetLibraryTab:'media', _mediaTab:'all', _matchesMediaTab:method('_matchesMediaTab'),
+     _filterMediaFiles:method('_filterMediaFiles'), _mediaTypeFilters:new Set(), _mediaTagFilters:new Set()});
+ grid.style.height='280px';
+ app._mediaListView=host.dataset.catTheme==='light';
+ grid.classList.toggle('cat-te-media-grid-list',app._mediaListView);
+ const make=method('_makeMediaItem');
+ const file='素材 [1] (新).mp4';
+ for(let i=0;i<12;i++)grid.append(make.call(app,i+'.mp4','video',usage));
+ const target=make.call(app,file,'video',usage);
+ grid.append(target);
+ for(let i=0;i<12;i++)grid.append(make.call(app,i+'.wav','audio',usage));
+ const pageTop=window.scrollY;
+ method('_revealDroppedMedia').call(app,{file,kind:'video'});
+ await new Promise(resolve=>requestAnimationFrame(resolve));
+ const bounds=grid.getBoundingClientRect(), card=target.getBoundingClientRect();
+ assert(card.top>=bounds.top-1 && card.bottom<=bounds.bottom+1,'drop reveals the right card in grid and list views');
+ assert(grid.scrollTop>0 && grid.scrollTop+grid.clientHeight<grid.scrollHeight,'drop finds the asset rather than the end of All');
+ assert(window.scrollY===pageTop,'library drop does not scroll the page');
 }
-document.querySelector('#result').textContent='PASS: 仅已使用和被引用素材显示标签；右侧三点悬停菜单正常';
+document.querySelector('#result').textContent='PASS: 素材状态、清理菜单、网格和列表的拖入定位均正常';
 } catch(error){document.querySelector('#result').textContent='FAIL: '+error.stack;}
 </script>

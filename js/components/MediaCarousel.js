@@ -119,6 +119,7 @@ export class MediaCarousel extends HTMLElement {
     }
 
     setItems(items, { index = 0, editable = false, labels = {}, allowList = true, allowLastFrame = false } = {}) {
+        const appended = items.length > this.count && index === items.length - 1;
         this.items = items;
         this.allowLastFrame = allowLastFrame;
         this.editable = editable;
@@ -127,6 +128,8 @@ export class MediaCarousel extends HTMLElement {
         if (!allowList) this.mode = 'preview';
         this.setSelection(index, items.length);
         this._updateMode();
+        // A drop selects the new last row. Other redraws keep the user's scroll position.
+        if (appended && this.mode === 'list') this._list.scrollTop = this._list.scrollHeight;
     }
 
     setMode(mode) {

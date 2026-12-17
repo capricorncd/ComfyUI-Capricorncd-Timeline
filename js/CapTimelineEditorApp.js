@@ -17987,10 +17987,7 @@ export class CapTimelineEditorApp {
                 clientY,
                 targetClip,
             });
-            const lastKind = uploaded.at(-1)?.kind;
-            if (mode === "library" && lastKind && this._mediaTab !== "all" && lastKind !== this._mediaTab) {
-                Array.from(this.mediaTabs || []).find((tab) => tab.dataset.kind === lastKind)?.click();
-            }
+            if (mode === "library" && uploaded.length) this._revealDroppedMedia(uploaded.at(-1));
             this._showFileDropStatus(
                 mode === "timeline"
                     ? T("inserted_n_assets", { n: items.length })
@@ -18005,6 +18002,27 @@ export class CapTimelineEditorApp {
         } finally {
             this._fileDropBusy = false;
         }
+    }
+
+    /** Locate the actual imported card after tab changes and thumbnail layout. */
+    _revealDroppedMedia({ file, kind: lastKind }) {
+        if (this._assetLibraryTab !== "media") {
+            this._overlay.querySelector('.cat-te-library-tab[data-library-tab="media"]')?.click();
+        }
+        if (this._mediaTab !== "all" && lastKind !== this._mediaTab) {
+            Array.from(this.mediaTabs).find(tab => tab.dataset.kind === lastKind)?.click();
+        } else if (!this._filterMediaFiles([file], lastKind).length) {
+            this._clearMediaFilters();
+        }
+        // "All" groups by kind, so the last upload may be in the middle of the grid.
+        const key = CSS.escape(this._mediaBatchKey(lastKind, file));
+        const card = this.mediaGrid.querySelector(`[data-media-key="${key}"]`);
+        if (!card) return;
+        const reveal = () => card.scrollIntoView({ block: "nearest", container: "nearest" });
+        requestAnimationFrame(reveal);
+        // List thumbnails get their full height only after the image loads.
+        const img = this._mediaListView && card.querySelector("img");
+        if (img && !img.complete) img.addEventListener("load", reveal, { once: true });
     }
 
     _setAddMaterialMode(isReplace, count = 1) {

@@ -205,6 +205,21 @@ try {
     assert(items.at(-1).file === 'added.png' && sidebar.index === items.length - 1, 'sidebar drop appends and selects last');
     drop(c, {file: 'added.mp4', kind: 'video'});
     assert(items.at(-1).file === 'added.mp4' && c.index === items.length - 1, 'prompt preview uses same append path');
+    for (const carousel of [sidebar, c]) {
+        carousel.setMode('list');
+        const list = carousel.shadowRoot.querySelector('.list');
+        list.scrollTop = 0;
+        const pageTop = window.scrollY;
+        drop(carousel, {file: 'list-added.png', kind: 'image'});
+        const selected = list.querySelector('[aria-selected="true"]');
+        assert(selected === list.lastElementChild && list.scrollTop > 0, 'drop reveals the appended row');
+        assert(selected.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1, 'new row is fully visible');
+        assert(window.scrollY === pageTop, 'only the resource list scrolls');
+        list.scrollTop = 0;
+        editor._refreshClipResourceViews(clip);
+        assert(list.scrollTop === 0, 'regular refresh keeps the manual scroll position');
+        carousel.setMode('preview');
+    }
     const length = items.length;
     drop(c, {file: 'ignore.wav', kind: 'audio'});
     assert(items.length === length, 'audio is not inserted as visual reference');
@@ -213,6 +228,7 @@ try {
     assert(items.length === length, 'drop checks current track lock even before repaint');
     clip.track.locked = false;
     editor._openClipMediaPreview = method('_openClipMediaPreview');
+    editor._setMediaPreviewDocked = () => {};
     editor._syncClipPanelFromMediaPreview = method('_syncClipPanelFromMediaPreview');
     let fullPreviewIndex = -1;
     editor._showMediaPreviewAt = index => { fullPreviewIndex = index; };

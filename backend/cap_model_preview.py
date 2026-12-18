@@ -1,4 +1,6 @@
 """Loop-safe adapter for KJNodes' sampling preview; no upstream patches."""
+import sys
+
 import folder_paths
 import nodes
 from comfy.cli_args import args
@@ -38,8 +40,8 @@ class CAP_ModelPreviewOverride:
                     "tooltip": "Maximum preview side; 0 keeps the sampling resolution."}),
                 "jpeg_quality": ("INT", {"default": 80, "min": 30, "max": 100}),
                 "suppress_default_preview": ("BOOLEAN", {"default": True}),
-                "preview_frames": ("INT", {"default": 1, "min": 1, "max": 1024,
-                    "tooltip": "Use more than 1 frame for animated video previews; decoder support is required."}),
+                "preview_frames": ("INT", {"default": 1, "min": 0, "max": 1024,
+                    "tooltip": "0 previews all available frames. 1 shows a still. Higher values limit the number of evenly sampled frames."}),
                 "preview_fps": ("INT", {"default": 12, "min": 1, "max": 60}),
             },
             "optional": {
@@ -58,6 +60,9 @@ class CAP_ModelPreviewOverride:
         # ComfyUI's execution-local class clone avoids mutating the upstream class
         # or retaining the dynamic graph on the cached model wrapper.
         preview = upstream.PREPARE_CLASS_CLONE({"hidden_inputs": {io.Hidden.unique_id: display_id}})
+        # KJNodes enables animation only above 1 and uses the value as a frame limit.
+        if preview_frames == 0:
+            preview_frames = sys.maxsize
         output = preview.execute(model, max_resolution, jpeg_quality, suppress_default_preview,
                                  preview_frames, preview_fps, vae, tiny_vae)
         patched_model, = output.args

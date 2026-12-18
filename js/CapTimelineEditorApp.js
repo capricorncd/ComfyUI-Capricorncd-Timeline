@@ -9093,7 +9093,9 @@ export class CapTimelineEditorApp {
         }
         for (const node of Object.values(prompt)) {
             if (["ModelPreviewOverrideKJ", "CAP_ModelPreviewOverride"].includes(node?.class_type)) {
-                if (!(Number(node.inputs.preview_frames) > 1)) node.inputs.preview_frames = 24;
+                const frames = node.inputs.preview_frames;
+                if (node.class_type === "CAP_ModelPreviewOverride" && (frames === 0 || frames === "0" || Array.isArray(frames))) continue;
+                if (!(Number(frames) > 1)) node.inputs.preview_frames = 24;
             }
         }
         this._modelPreviewOverrideNodeIds = new Set(

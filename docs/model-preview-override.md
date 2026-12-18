@@ -15,9 +15,9 @@ The original node remains usable in ordinary workflows. Locally patching it is u
 ## Usage
 
 1. Install Timeline and KJNodes, restart ComfyUI and refresh the browser.
-2. Replace **Model Preview Override** with **Cap Model Preview Override** (`CAP_ModelPreviewOverride`). Keep the same MODEL, VAE and frame-count connections and copy its settings. Do not chain both preview overrides on the same MODEL path.
+2. Replace **Model Preview Override** with **Cap Model Preview Override** (`CAP_ModelPreviewOverride`). Keep the MODEL and VAE connections. Disconnect the frame-count input to use automatic full previews.
 3. Connect the output MODEL to the sampler's model/guider path. In two-pass workflows, both passes need to consume an overridden MODEL to provide previews.
-4. Set `preview_frames` above 1 for animation when supported by the model/decoder. `preview_fps` controls preview playback only. Select a compatible decoder from `models/vae_approx` through `tiny_vae`, or retain the original VAE configuration. This node does not download decoders.
+4. Set `preview_frames` to `0` to preview all frames available from the decoder. The default `1` shows a still. Higher values limit the number of evenly sampled frames. `preview_fps` controls preview playback only. Select a compatible decoder from `models/vae_approx` through `tiny_vae`, or retain the original VAE configuration. This node does not download decoders.
 5. Run normally, or use **Prompt Manager → Run and Preview**. Each loop iteration updates the same preview window; the final saved video still comes from the workflow's output node.
 
 The wrapper does not change model weights, seeds, sampling settings or generated duration. Preview decoding still has a cost; larger previews and more frames can slow sampling. Its compact widget shows previews and step progress, not the original node's full statistics UI.

@@ -60,6 +60,15 @@ class PreviewOverrideTests(unittest.TestCase):
         self.assertEqual(self.run_preview("686", DynamicPrompt({"686": {}})), "686")
         self.assertEqual(self.run_preview("686"), "686")
 
+    def test_zero_previews_all_frames_without_limiting_long_clips(self):
+        options = self.node.INPUT_TYPES()["required"]["preview_frames"][1]
+        self.assertEqual(options["min"], 0)
+        self.assertEqual(options["default"], 1)
+        for frames, limit in ((0, sys.maxsize), (1, 1), (24, 24), (1024, 1024)):
+            with self.subTest(frames=frames):
+                self.node.patch(*self.args[:4], frames, *self.args[5:])
+                self.assertEqual(self.clones[-1].received[4:6], (limit, 12))
+
     def test_second_and_third_loop_resolve_to_display_not_loop_owner(self):
         graph = DynamicPrompt({"686": {}, "584": {}})
         graph.add_ephemeral_node("584.0.0.686", {}, "584", "686")

@@ -77,6 +77,12 @@
   },
   "CAP_ModelPreviewOverride": {
     "display_name": "Cap 模型预览覆盖",
+    "inputs": {
+      "preview_frames": {
+        "name": "预览帧数",
+        "tooltip": "设为 0 自动预览全部可用帧，1 显示静态图，大于 1 时按指定数量上限均匀抽帧。"
+      }
+    },
     "description": "依赖原版 ComfyUI-KJNodes，复用其预览引擎。将 for 循环临时节点 ID 映射回显示节点，保证后续循环更新预览；无需修改第三方插件。不改变种子或采样参数。"
   },
   "CAP_RichPromptInput": {

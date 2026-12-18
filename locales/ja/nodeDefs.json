@@ -51,6 +51,12 @@
   },
   "CAP_ModelPreviewOverride": {
     "display_name": "Cap モデルプレビュー上書き",
+    "inputs": {
+      "preview_frames": {
+        "name": "プレビューフレーム数",
+        "tooltip": "0 で利用可能な全フレームをプレビューします。1 で静止画を表示し、2 以上では指定数を上限に等間隔で抽出します。"
+      }
+    },
     "description": "標準の ComfyUI-KJNodes が必要です。プレビューエンジンを再利用し、for ループの一時 ID を表示ノードに対応付け、2 回目以降も更新します。KJNodes の変更は不要です。シードやサンプリング設定は変更しません。"
   },
   "CAP_RichPromptInput": {

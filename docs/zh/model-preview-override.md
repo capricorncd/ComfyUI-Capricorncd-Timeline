@@ -15,9 +15,9 @@
 ## 使用方法
 
 1. 安装 Timeline 与 KJNodes，重启 ComfyUI 并刷新页面。
-2. 将原来的 **Model Preview Override** 替换为 **Cap Model Preview Override**（`CAP_ModelPreviewOverride`）。保留 MODEL、VAE、帧数连线并复制原设置；同一 MODEL 路径不需要串联两个预览覆盖节点。
+2. 将原来的 **Model Preview Override** 替换为 **Cap 模型预览覆盖**（`CAP_ModelPreviewOverride`）。保留 MODEL 和 VAE 连线。自动预览全部帧时，断开原有的帧数连线。
 3. 输出 MODEL 接到采样器使用的模型/Guider 路径。二采工作流要让两次采样都使用经过预览覆盖的 MODEL，才能分别显示预览。
-4. `preview_frames` 大于 1 时，在模型与解码器支持的情况下显示动图；`preview_fps` 只控制预览播放速度。`tiny_vae` 从 `models/vae_approx` 选择适配的解码器，也可以保留原来的 VAE 配置；节点不会下载模型。
+4. 将「预览帧数」(`preview_frames`) 设为 `0`，自动预览解码器可提供的全部帧。默认值 `1` 显示静态图，大于 `1` 时按指定数量上限均匀抽帧。`preview_fps` 只控制预览播放速度。`tiny_vae` 可从 `models/vae_approx` 选择适配的解码器，也可以保留原来的 VAE 配置。节点不会下载模型。
 5. 正常运行，或点击「提示词管理 → 运行与预览」。每次循环更新同一个预览窗口，最终视频仍由工作流的视频保存节点输出。
 
 封装不改变模型权重、种子、采样设置或生成时长。预览解码仍有开销，尺寸越大、预览帧越多，可能越慢。新窗口显示预览与步数，不复制原节点的完整统计界面。

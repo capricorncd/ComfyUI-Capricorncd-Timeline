@@ -194,6 +194,86 @@
       }
     }
   },
+  "CAP_BerniniS2VConditioning": {
+    "display_name": "Cap Bernini S2V Conditioning",
+    "description": "Encode the selected Timeline prompt with CLIP and load its images, videos and audio. Round the clip frame count up to 4n+1 at the timeline frame rate. Clips with audio use Bernini S2V v2.",
+    "inputs": {
+      "clip": {
+        "name": "CLIP",
+        "tooltip": "Encode the selected clip's positive prompt from data_json."
+      },
+      "vae": {
+        "name": "VAE"
+      },
+      "data_json": {
+        "name": "Data JSON",
+        "tooltip": "Timeline Editor data_json or a JSON filename under ComfyUI/input. Use <sv> @source and <rv> @reference in the prompt to override automatic video assignment."
+      },
+      "clip_index": {
+        "name": "Clip index",
+        "tooltip": "Starts at 0. Connect the loop index here."
+      },
+      "width": {
+        "name": "Width",
+        "tooltip": "0 uses the timeline width."
+      },
+      "height": {
+        "name": "Height",
+        "tooltip": "0 uses the timeline height."
+      },
+      "batch_size": {
+        "name": "Batch size"
+      },
+      "ref_max_size": {
+        "name": "Max reference size"
+      },
+      "audio_inject_scale": {
+        "name": "Audio injection scale"
+      },
+      "audio_encoder": {
+        "name": "Audio encoder",
+        "tooltip": "Loads wav2vec2_large_english_fp16.safetensors automatically for audio clips."
+      },
+      "mask_1": {
+        "name": "Speaker 1 mask",
+        "tooltip": "Defaults to the whole frame."
+      },
+      "mask_2": {
+        "name": "Speaker 2 mask",
+        "tooltip": "Connect for two separate audio clips. Otherwise the timeline mix drives speaker 1."
+      },
+      "speaker_2_start_frame": {
+        "name": "Speaker 2 start frame",
+        "tooltip": "-1 uses the second clip offset, or starts after the first if both start at zero."
+      },
+      "mask_crossfade_frames": {
+        "name": "Mask crossfade frames"
+      },
+      "negative_prompt": {
+        "name": "Negative prompt",
+        "tooltip": "Negative prompt encoded by CLIP. Leave blank to encode empty text."
+      }
+    },
+    "outputs": {
+      "positive": {
+        "name": "Positive"
+      },
+      "negative": {
+        "name": "Negative"
+      },
+      "latent": {
+        "name": "Latent"
+      },
+      "prompt": {
+        "name": "Prompt",
+        "tooltip": "Exact positive text encoded by CLIP."
+      },
+      "info": {
+        "name": "Media info",
+        "tooltip": "JSON with timeline fps, clip and aligned frame counts, and source paths by input."
+      }
+    }
+  },
   "CAP_DataJsonClipParser": {
     "display_name": "Data Json Clip Parser",
     "inputs": {

@@ -439,6 +439,8 @@ class CAP_TimelineEditor:
         sample_rate: int = 44100,
         timeline_start_ms: int = 0,
         materials: dict | None = None,
+        *,
+        source_paths: list[str] | None = None,
     ):
         n = max(1, int(round(duration_ms / 1000 * sample_rate)))
         mixed = torch.zeros(1, 2, n)
@@ -525,6 +527,8 @@ class CAP_TimelineEditor:
             if seg_len <= 0:
                 continue
             mixed[..., pos:pos + seg_len] += seg[..., :seg_len]
+            if source_paths is not None:
+                source_paths.append(path)
             used = True
 
         if not used:

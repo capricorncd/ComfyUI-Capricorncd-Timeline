@@ -194,6 +194,86 @@
       }
     }
   },
+  "CAP_BerniniS2VConditioning": {
+    "display_name": "Cap Bernini S2V Conditioning",
+    "description": "選択したクリップのプロンプトを CLIP でエンコードし、参照画像、動画、音声を読み込みます。タイムラインのフレームレートでフレーム数を計算し、4n+1 に切り上げます。音声がある場合は Bernini S2V v2 を使用します。",
+    "inputs": {
+      "clip": {
+        "name": "CLIP",
+        "tooltip": "data_json で選択したクリップのポジティブプロンプトをエンコードします。"
+      },
+      "vae": {
+        "name": "VAE"
+      },
+      "data_json": {
+        "name": "タイムラインデータ",
+        "tooltip": "タイムラインの data_json、または ComfyUI/input 内の JSON ファイル名。プロンプトで <sv> @元動画 と <rv> @参照動画 を指定できます。指定しない場合は自動で割り当てます。"
+      },
+      "clip_index": {
+        "name": "クリップ番号",
+        "tooltip": "0 から始まります。ループのインデックスを接続できます。"
+      },
+      "width": {
+        "name": "幅",
+        "tooltip": "0 の場合はタイムラインの幅を使用します。"
+      },
+      "height": {
+        "name": "高さ",
+        "tooltip": "0 の場合はタイムラインの高さを使用します。"
+      },
+      "batch_size": {
+        "name": "バッチサイズ"
+      },
+      "ref_max_size": {
+        "name": "参照素材の最大長辺"
+      },
+      "audio_inject_scale": {
+        "name": "音声の注入強度"
+      },
+      "audio_encoder": {
+        "name": "音声エンコーダー",
+        "tooltip": "音声がある場合は wav2vec2_large_english_fp16.safetensors を自動で読み込みます。"
+      },
+      "mask_1": {
+        "name": "話者 1 マスク",
+        "tooltip": "既定では画面全体が対象です。白い領域に口の動きを適用します。"
+      },
+      "mask_2": {
+        "name": "話者 2 マスク",
+        "tooltip": "接続すると 2 つの音声を話者ごとに割り当てます。未接続時はミックス音声を使用します。"
+      },
+      "speaker_2_start_frame": {
+        "name": "話者 2 の開始フレーム",
+        "tooltip": "-1 は 2 つ目の音声の開始位置を使用します。両方とも 0 から始まる場合は 1 つ目の終了直後から再生します。"
+      },
+      "mask_crossfade_frames": {
+        "name": "マスクのクロスフェード数"
+      },
+      "negative_prompt": {
+        "name": "ネガティブプロンプト",
+        "tooltip": "CLIP でネガティブプロンプトをエンコードします。空欄の場合は空文字列をエンコードします。"
+      }
+    },
+    "outputs": {
+      "positive": {
+        "name": "ポジティブ条件"
+      },
+      "negative": {
+        "name": "ネガティブ条件"
+      },
+      "latent": {
+        "name": "潜在"
+      },
+      "prompt": {
+        "name": "プロンプト",
+        "tooltip": "CLIP で実際にエンコードしたポジティブプロンプトです。"
+      },
+      "info": {
+        "name": "素材情報",
+        "tooltip": "タイムラインのフレームレート、クリップのフレーム数、切り上げ後の総フレーム数、各入力の素材パスを JSON 文字列で出力します。"
+      }
+    }
+  },
   "CAP_DataJsonClipParser": {
     "display_name": "データ JSON クリップパーサー",
     "inputs": {

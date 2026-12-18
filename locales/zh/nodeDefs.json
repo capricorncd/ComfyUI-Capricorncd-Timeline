@@ -220,6 +220,86 @@
       }
     }
   },
+  "CAP_BerniniS2VConditioning": {
+    "display_name": "Cap Bernini S2V Conditioning",
+    "description": "使用 CLIP 编码所选片段的时间轴提示词，并读取参考图、视频与音频。按时间轴帧率计算片段帧数，向上对齐到 4n+1。有音频时使用 Bernini S2V v2。",
+    "inputs": {
+      "clip": {
+        "name": "CLIP",
+        "tooltip": "自动编码 data_json 中所选片段的正向提示词。"
+      },
+      "vae": {
+        "name": "VAE"
+      },
+      "data_json": {
+        "name": "时间轴数据",
+        "tooltip": "连接时间轴的 data_json，也可传入 ComfyUI/input 下的 JSON 文件名。在提示词中用 <sv> @原片 和 <rv> @动作参考 指定源视频和参考视频，未标记时自动分配。"
+      },
+      "clip_index": {
+        "name": "Clip 索引",
+        "tooltip": "从 0 开始，可连接循环节点的索引。"
+      },
+      "width": {
+        "name": "宽度",
+        "tooltip": "0 使用时间轴宽度。"
+      },
+      "height": {
+        "name": "高度",
+        "tooltip": "0 使用时间轴高度。"
+      },
+      "batch_size": {
+        "name": "批次大小"
+      },
+      "ref_max_size": {
+        "name": "参考素材最大长边"
+      },
+      "audio_inject_scale": {
+        "name": "音频注入强度"
+      },
+      "audio_encoder": {
+        "name": "音频编码器",
+        "tooltip": "有音频时默认加载 wav2vec2_large_english_fp16.safetensors。"
+      },
+      "mask_1": {
+        "name": "说话人 1 遮罩",
+        "tooltip": "默认全画面。白色区域控制口型。"
+      },
+      "mask_2": {
+        "name": "说话人 2 遮罩",
+        "tooltip": "连接后将两段音频分别分配给两人。留空时使用时间轴混音。"
+      },
+      "speaker_2_start_frame": {
+        "name": "说话人 2 起始帧",
+        "tooltip": "-1 使用第二段音频的时间偏移。若两段都从零开始，则接在第一段之后。"
+      },
+      "mask_crossfade_frames": {
+        "name": "遮罩渐变帧数"
+      },
+      "negative_prompt": {
+        "name": "负面提示词",
+        "tooltip": "使用 CLIP 编码负面提示词。留空时编码空字符串。"
+      }
+    },
+    "outputs": {
+      "positive": {
+        "name": "正向条件"
+      },
+      "negative": {
+        "name": "负向条件"
+      },
+      "latent": {
+        "name": "潜空间"
+      },
+      "prompt": {
+        "name": "提示词",
+        "tooltip": "实际送入 CLIP 编码的正向提示词。"
+      },
+      "info": {
+        "name": "素材信息",
+        "tooltip": "输出 JSON 字符串，包含时间轴帧率、片段帧数、对齐后的总帧数和各输入实际使用的素材路径。"
+      }
+    }
+  },
   "CAP_DataJsonClipParser": {
     "display_name": "数据解析（片段）",
     "inputs": {

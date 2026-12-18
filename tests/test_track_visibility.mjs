@@ -70,7 +70,7 @@ const continuation={type:'director',enabled:false,visible:true,clips:[
     {id:'a',start_ms:0,duration_ms:1000},{id:'b',start_ms:1000,duration_ms:1000,reference_previous:true}]};
 applyContinuationSettings([continuation]);assert.equal(continuation.clips[0].save_latent,true);
 
-const migrate=method('_migrateProjectDocument',{parseSchemaVersion:()=>4,migrateProjectSettingPrompts(){},T:k=>k,promptIncludesFromClipJson:()=>[]});
+const migrate=method('_migrateProjectDocument',{parseSchemaVersion:()=>4,migrateProjectSettingPrompts(){},restoreClipMentions(){},T:k=>k,promptIncludesFromClipJson:()=>[]});
 const migrated=migrate.call({_loadMediaStarsForDir(){},_hydrateMediaCatalog(){},_currentSchemaVersion:()=>4,_currentVersion:()=> 'test'},project);
 assert(migrated.tracks.every(t=>!Object.hasOwn(t,'enabled')));
 assert.equal(migrated.tracks[1].visible,false);assert.equal(migrated.tracks[1].muted,true);

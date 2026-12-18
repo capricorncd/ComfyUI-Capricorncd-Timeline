@@ -47,7 +47,7 @@ class TrackStateTests(unittest.TestCase):
         fn=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='migrate_project')
         env=dict(json=json,SCHEMA_VERSION=4,parse_schema_version=lambda p:4,
                  ensure_project_identity=lambda p,path:p)
-        for name in ['_migrate_setting_prompts','_normalize_timeline_prompt_selection','_normalize_media_catalog','_ensure_clip_media_ids']:
+        for name in ['_migrate_setting_prompts','_normalize_timeline_prompt_selection','_normalize_media_catalog','_ensure_clip_media_ids','_restore_clip_mentions']:
             env[name]=lambda p:None
         exec(compile(ast.Module(body=[fn],type_ignores=[]),'migrate','exec'),env)
         source=dict(tracks=[dict(type=kind,enabled=False,visible=True,muted=False,clips=[dict(enabled=False)])

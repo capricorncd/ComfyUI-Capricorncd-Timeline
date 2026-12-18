@@ -99,6 +99,7 @@ Rich prompt fields: with no text selected, **Ctrl+C** copies the current logical
 For ordinary H3 reference generation, `@asset name` resolves before submission to `<Picture N>`, `<Video N>`, or `<Audio N>` in actual loaded order, with separate numbering from 1 for each category. This also applies with automatic prompting disabled. Subject numbering is independent and describes people, environments, or props, for example `<Subject 1>: The athlete from @character sheet .`. Replacement does not create Subjects or renumber handwritten tags. Reference timelines map source names to composed outputs. Describe effects without reference assets directly in the shot text. See [H3 asset references and Subject labels](h3-shared-prompt.md#asset-references-and-subject-labels) for examples and strict first/last-frame differences.
 
 - The modal's left side provides editable tabs for the current Clip prompt, global Prepend prompt, and global Append prompt. AI generation still writes only the Clip prompt.
+- When loading older projects, the editor converts numbered references to `@name` using the enabled assets in each director Clip. Missing references go at the end of the prompt. Comments and ambiguous names are left untouched. Once saved as version 5, deleting a mention keeps it unlinked.
 - Director Clip settings and **Asset description** list only `@name` references. Dropping an image or video adds its mention. Remove the last mention to unlink the asset. Generation and preview sampling skip unmentioned files while preserving their saved settings.
 - The right side opens on Settings, with the video preview below the Clip controls. Other tabs provide AI optimization, preview samples and generated videos.
 - AI generation only writes the current `clip.prompt`; project-level Prepend and Append prompts change only through direct edits in their tabs or the project panel.
@@ -211,7 +212,7 @@ The separate `prepend_prompt` output has been removed; project settings and `dat
 
 ## `project_json` (editable)
 
-Full project document stored on the node widget. Current shape is **`schema_version: 4`** (integer; independent of the Python package `project_version`), sourced from `[tool.capricorncd].schema_version` in `pyproject.toml`. Older documents are migrated on load. Whether found under `settings`, at the project root, or in the removed node `global_prompt` widget, legacy `global_prompt` + `style_prompt` values migrate into `prepend_prompt`; `non_diegetic_music` + `negative_prompt` migrate into `append_prompt`. The aliases `prefix_prompt`, `prompt_prefix`, `suffix_prompt`, and `prompt_suffix` are accepted as migration input but are never written back. Legacy `ai_prompt` and `detailed_description` values are merged into `prompt` and are no longer written as separate Clip fields.
+Full project document stored on the node widget. Current shape is **`schema_version: 5`** (integer; independent of the Python package `project_version`), sourced from `[tool.capricorncd].schema_version` in `pyproject.toml`. Older documents are migrated on load. Whether found under `settings`, at the project root, or in the removed node `global_prompt` widget, legacy `global_prompt` + `style_prompt` values migrate into `prepend_prompt`; `non_diegetic_music` + `negative_prompt` migrate into `append_prompt`. The aliases `prefix_prompt`, `prompt_prefix`, `suffix_prompt`, and `prompt_suffix` are accepted as migration input but are never written back. Legacy `ai_prompt` and `detailed_description` values are merged into `prompt` and are no longer written as separate Clip fields.
 
 Normally owned by the fullscreen editor — you do not edit it by hand. The tables and example below match what the editor writes via `_buildProject()`.
 
@@ -220,7 +221,7 @@ Normally owned by the fullscreen editor — you do not edit it by hand. The tabl
 | Field | Type | Description |
 |-------|------|-------------|
 | `project_version` | string | Package version string (e.g. `"0.x.y"`), refreshed on save |
-| `schema_version` | int | Document shape version; currently `4` |
+| `schema_version` | int | Document shape version; currently `5` |
 | `name` | string | Project name |
 | `media` | array | Media catalog; clips reference entries by `media_ids` |
 | `settings` | object | Project settings (prepend/append prompts, watermark, timeline view state, …) |
@@ -371,7 +372,7 @@ MV and motion-comic project generators must split each MiniMax H3 result as foll
 ```json
 {
   "project_version": "0.x.y",
-  "schema_version": 4,
+  "schema_version": 5,
   "name": "Untitled",
   "media": [
     {
@@ -515,7 +516,7 @@ MV and motion-comic project generators must split each MiniMax H3 result as foll
 ```json
 {
   "project_version": "x.y.z",
-  "schema_version": 4,
+  "schema_version": 5,
   "fps": 24.0,
   "width": 1344,
   "height": 768,

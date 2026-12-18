@@ -21,4 +21,4 @@ Includes = []
 Category = "Capricorncd Timeline"
 
 [tool.capricorncd]
-schema_version = 4
+schema_version = 5

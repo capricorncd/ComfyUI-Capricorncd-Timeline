@@ -219,6 +219,8 @@ def migrate_project(project: dict, *, source_path=None) -> dict:
     _normalize_timeline_prompt_selection(out)
     _normalize_media_catalog(out)
     _ensure_clip_media_ids(out)
+    if parse_schema_version(out) < 5:
+        _restore_clip_mentions(out)
     for track in out.get("tracks") or []:
         if isinstance(track, dict):
             track.pop("enabled", None)
@@ -297,6 +299,84 @@ def _timeline_prompt_includes(clip: dict) -> list[str]:
     if not isinstance(raw, list) or any(str(key).strip() in ("clip", "ai", "detailed_description") for key in raw):
         return ["clip"]
     return []
+
+
+def _restore_clip_mentions(project: dict) -> None:
+    """Before schema 5, the Clip strip itself supplied generation references."""
+    media = {row["id"]: row for row in project["media"]}
+    names = {}
+    for mid, row in media.items():
+        name = row["name"].strip()
+        names[name] = mid if name not in names else None
+    settings = project["settings"]
+    for track in project.get("tracks") or []:
+        if not isinstance(track, dict) or track.get("type", "visual") not in ("director", "visual", "image"):
+            continue
+        for clip in track.get("clips") or []:
+            if not isinstance(clip, dict):
+                continue
+            flags = clip.get("media_enabled") or []
+            ids = [mid for i, mid in enumerate(clip.get("media_ids") or [])
+                   if mid in media and (i >= len(flags) or flags[i] is not False)]
+            if not ids or "clip" not in clip.get("prompt_includes", ["clip"]):
+                continue
+            keyframes = clip.get("keyframes")
+            points = (keyframes.get("points") or []) if isinstance(keyframes, dict) else []
+            fields = [(clip, "prompt")] + [(p, "description") for p in points if (p.get("description") or "").strip()]
+            texts = [row.get(key) or "" for row, key in fields]
+            texts.extend(settings.get(key) or "" for key in ("prepend_prompt", "append_prompt") if clip.get("use_" + key, True))
+            text = "\n".join(texts)
+            # Count commented references as intentional and leave them disabled.
+            candidates = [name for name in names if name and "@" + name in text]
+            mentioned = set()
+            if candidates:
+                pattern = "|".join(re.escape(name) for name in sorted(candidates, key=len, reverse=True))
+                mentioned.update(re.findall(r"(?<![A-Za-z0-9_@])@(" + pattern + r")(?!\w)", text))
+            missing = {}
+            slots = {"image": [], "video": [], "audio": []}
+            for mid in ids:
+                row = media[mid]
+                name = row["name"].strip()
+                slots[row["kind"]].append(mid)
+                if name and names[name] == mid and name not in mentioned:
+                    missing[mid] = "@" + name
+            if not missing:
+                continue
+            for row, key in fields:
+                row[key] = _restore_prompt_slots(row.get(key) or "", clip, slots, missing)
+            clip["prompt_media_ids"] = list(dict.fromkeys([*(clip.get("prompt_media_ids") or []), *missing]))
+
+
+def _restore_prompt_slots(text, clip, slots, missing):
+    remaining = dict(missing)
+    bernini = clip.get("agent") == "Bernini"
+    pattern = r"(?<![a-zA-Z0-9_@])image(\d+)(?![a-zA-Z0-9_])" if bernini else r"<(Picture|Video|Audio)\s+(\d+)>"
+    if not bernini and clip.get("clip_role") == "first_last":
+        pattern += r"|(?<![a-zA-Z0-9_@<])Picture\s+(\d+)(?![a-zA-Z0-9_>])"
+
+    def replace(match):
+        if bernini:
+            refs = slots["image"]
+            index = int(match[1])
+        else:
+            kind = (match[1] or "Picture").lower()
+            refs = slots["image" if kind == "picture" else kind]
+            index = int(match[2] or match[3]) - 1
+        if not 0 <= index < len(refs) or refs[index] not in missing:
+            return match[0]
+        mid = refs[index]
+        remaining.pop(mid, None)
+        before = " " if re.search(r"[a-zA-Z0-9_@]$", match.string[:match.start()]) else ""
+        after = " " if re.match(r"\w", match.string[match.end():]) else ""
+        return before + missing[mid] + after
+
+    lines = text.splitlines(keepends=True)
+    result = "".join(line if line.lstrip().startswith("//") else re.sub(pattern, replace, line, flags=re.I) for line in lines)
+    if remaining:
+        if result and not result.endswith(("\r", "\n")):
+            result += "\n"
+        result += "\n".join(remaining.values())
+    return result
 
 
 def _normalize_timeline_prompt_selection(project: dict) -> None:
@@ -446,7 +526,7 @@ def _migrate_schema_1_to_2(project: dict) -> None:
 def _normalize_media_catalog(project: dict) -> None:
     media: list[dict] = []
     seen_id: set[str] = set()
-    seen_key: set[str] = set()
+    seen_key: set[tuple[str, str, str]] = set()
     for row in project.get("media") or []:
         if not isinstance(row, dict):
             continue
@@ -454,7 +534,8 @@ def _normalize_media_catalog(project: dict) -> None:
         file = _norm_file(row.get("file"))
         if not kind or not file:
             continue
-        key = f"{kind}:{file}"
+        # Two named shots can intentionally share one source file.
+        key = (kind, file, str(row.get("name") or ""))
         if key in seen_key:
             continue
         seen_key.add(key)

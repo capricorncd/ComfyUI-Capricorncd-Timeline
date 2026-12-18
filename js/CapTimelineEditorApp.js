@@ -71,7 +71,7 @@ import { isEditingField, normalizePlaybackRate } from "./timeline/utils.js";
 import { normalizeVolumePoints, migrateAudioFades, volumeAt } from "./timeline/AudioEnvelope.js";
 import { parseTimecode, formatTimecode, frameIndexFromSecs, encodeClipTimingMs, decodeClipTimingSecs } from "./timecode.js";
 import "./components/Tag.js";
-import { NEXT_MENTION, stripPromptComments } from "./prompt_text.js";
+import { NEXT_MENTION, restoreClipMentions, stripPromptComments } from "./prompt_text.js";
 import { undoRichPrompt, attachRichPromptHandler, setRichPromptValue, resolvePromptTextarea, updateRichPromptMirror, replaceRichPromptRange } from "./components/RichPrompt.js";
 import { loadExtensionCss, showCapConfirm, showCapAlert } from "./cap_ui.js";
 import { iconHtml } from "./cap_icons.js";
@@ -6924,7 +6924,7 @@ export class CapTimelineEditorApp {
             if (!row?.kind || !row?.file) continue;
             const kind = mediaKindFromFilename(row.file, row.kind);
             if (!kind) continue;
-            const key = `${kind}:${row.file}`;
+            const key = JSON.stringify([kind, row.file, row.name || ""]);
             if (seen.has(key)) continue;
             seen.add(key);
             const entry = {
@@ -6984,6 +6984,7 @@ export class CapTimelineEditorApp {
                 delete clip.use_ai_prompt;
             }
         }
+        if (schemaVersion < 5) restoreClipMentions(src);
         src.schema_version = this._currentSchemaVersion();
         src.project_version = this._currentVersion();
         return src;
@@ -7021,7 +7022,7 @@ export class CapTimelineEditorApp {
             const declaredKind = String(row.kind || "").toLowerCase();
             const kind = mediaKindFromFilename(file, declaredKind);
             if (!kind || !file || !["image", "video", "audio"].includes(kind)) continue;
-            const key = `${kind}:${file}`;
+            const key = JSON.stringify([kind, file, row.name || ""]);
             if (seenKey.has(key)) continue;
             seenKey.add(key);
             let id = String(row.id || "").trim() || mediaUid();

@@ -129,6 +129,7 @@ Timeline Editor 保存**按轨道嵌套的 `project_json`**，并输出精简的
 H3 普通参考生成时，`@素材名` 在提交前按实际加载顺序替换为图片 `<Picture N>`、视频 `<Video N>`、音频 `<Audio N>`，各类分别从 1 编号；关闭自动提示词时同样执行。Subject 编号独立，用于人物、背景、道具等内容定义，例如 `<Subject 1>: @人物设定 中的运动员。`。替换不会自动创建 Subject，也不会重新编号手写标签。参考子时间轴中的源名称映射到合成输出。无参考特效直接描述在镜头正文中。完整示例与首尾帧模式区别见 [H3 素材引用与 Subject 标签](h3-shared-prompt.md#素材引用与-subject-标签)。
 
 - 弹窗左侧提供“Clip 提示词”“全局前置提示词”“全局后置提示词”三个可编辑 Tab；AI 生成仍只写入 Clip 提示词。
+- 旧版工程首次载入时，编辑器按导演 Clip 中启用的素材顺序，将可匹配的编号引用改为 `@素材名`。没有编号的素材会补到提示词末尾。已注释的引用保持原样，同名且无法区分的素材会跳过。保存为版本 5 后，手动删除的引用不会再自动补回。
 - 导演 Clip 的素材列表和「素材描述」只显示提示词里引用的 `@素材名`。拖入图片或视频会自动补上引用。删除最后一个同名标签即可解除关联。原工程里未被引用的手动素材保留，生成和预览采样会跳过它们。
 - 弹窗右侧依次为“设置”“AI 优化”“预览采样”“生成视频”。打开时默认显示“设置”，上方与侧栏共用 Clip 设置，底部显示视频预览。编辑关键帧时，类型和模型仍属于 Clip，音频、自动提示词、保存 latent、衔接和种子只修改当前关键帧。
 - AI 生成只写入当前 `clip.prompt`；工程级前置、后置提示词只有在对应 Tab 或工程面板中手动编辑时才会变化。
@@ -241,7 +242,7 @@ H3 普通参考生成时，`@素材名` 在提交前按实际加载顺序替换�
 
 ## `project_json`（可编辑）
 
-编辑器保存到节点控件的**完整工程文档**。当前文档形状为 **`schema_version: 4`**（整数，与 Python 包版本 `project_version` 无关），唯一版本值来自 `pyproject.toml` 的 `[tool.capricorncd].schema_version`。加载旧工程时会自动迁移：无论旧提示词位于 `settings`、工程顶层还是旧节点的 `global_prompt` 控件，`global_prompt` + `style_prompt` 都合并进 `prepend_prompt`，`non_diegetic_music` + `negative_prompt` 合并进 `append_prompt`；`prefix_prompt`、`prompt_prefix`、`suffix_prompt`、`prompt_suffix` 只作为迁移别名读取，不再写出。旧工程的 `ai_prompt` 与 `detailed_description` 会合并进 `prompt`，不再作为独立 Clip 字段写出。
+编辑器保存到节点控件的**完整工程文档**。当前文档形状为 **`schema_version: 5`**（整数，与 Python 包版本 `project_version` 无关），唯一版本值来自 `pyproject.toml` 的 `[tool.capricorncd].schema_version`。加载旧工程时会自动迁移：无论旧提示词位于 `settings`、工程顶层还是旧节点的 `global_prompt` 控件，`global_prompt` + `style_prompt` 都合并进 `prepend_prompt`，`non_diegetic_music` + `negative_prompt` 合并进 `append_prompt`；`prefix_prompt`、`prompt_prefix`、`suffix_prompt`、`prompt_suffix` 只作为迁移别名读取，不再写出。旧工程的 `ai_prompt` 与 `detailed_description` 会合并进 `prompt`，不再作为独立 Clip 字段写出。
 
 通常由全屏编辑器读写，一般无需手改；下表与示例对应编辑器 `_buildProject()` 的写出格式。
 
@@ -250,7 +251,7 @@ H3 普通参考生成时，`@素材名` 在提交前按实际加载顺序替换�
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `project_version` | string | 包版本字符串（如 `"0.x.y"`），写入时刷新 |
-| `schema_version` | int | 文档形状版本，现为 `4` |
+| `schema_version` | int | 文档形状版本，现为 `5` |
 | `name` | string | 项目名称 |
 | `media` | array | 素材目录；clip 用 `media_ids` 引用其中的 `id` |
 | `settings` | object | 工程设置（含前置/后置提示词、水印、时间轴视图状态等） |
@@ -401,7 +402,7 @@ MV、漫剧项目生成器必须按以下方式拆分每个 MiniMax H3 结果：
 ```json
 {
   "project_version": "0.x.y",
-  "schema_version": 4,
+  "schema_version": 5,
   "name": "未命名项目",
   "media": [
     {
@@ -545,7 +546,7 @@ MV、漫剧项目生成器必须按以下方式拆分每个 MiniMax H3 结果：
 ```json
 {
   "project_version": "x.y.z",
-  "schema_version": 4,
+  "schema_version": 5,
   "fps": 24.0,
   "width": 1344,
   "height": 768,

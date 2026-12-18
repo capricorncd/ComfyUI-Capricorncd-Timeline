@@ -1,5 +1,7 @@
 import ast
+import copy
 import importlib.util
+import json
 import os
 from pathlib import Path
 import unittest
@@ -21,9 +23,10 @@ class MentionTests(unittest.TestCase):
         tree = ast.parse((path.parent / 'cap_data_json_parser.py').read_text(encoding='utf-8'))
         parser = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CAP_DataJsonClipParser')
         methods = {'_compose_prompt', '_compose_legacy_prompt', '_strip_comment_lines',
-                   '_ref_list', '_ref_id', '_resolved_material_path', '_resolve_prompt_mentions'}
+                   '_ref_list', '_ref_id', '_resolved_material_path', '_resolve_prompt_mentions',
+                   '_build_clip_json', '_visual_ref_entry', '_ref_file', '_infer_kind'}
         parser.body = [n for n in parser.body if isinstance(n, ast.FunctionDef) and n.name in methods]
-        scope = dict(os=os, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
+        scope = dict(os=os, copy=copy, json=json, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
                      _timeline_prompt_includes=timeline_prompt_includes,
                      expand_description_markers=h3.expand_description_markers,
                      strip_frame_markers=h3.strip_frame_markers,
@@ -31,6 +34,22 @@ class MentionTests(unittest.TestCase):
                      compile_bernini_mentions=h3.compile_bernini_mentions)
         exec(compile(ast.Module(body=[parser], type_ignores=[]), '<parser>', 'exec'), scope)
         return scope['CAP_DataJsonClipParser']()
+
+    def test_bernini_clip_json_keeps_separate_video_inputs_and_their_materials(self):
+        parser = self.make_parser()
+        parser._resolve_file_path = lambda file, location: file
+        materials = {
+            'a': dict(id='a', name='人物', kind='image', file='hero.png'),
+            's': dict(id='s', name='原片', kind='video', file='source.mp4'),
+            'v': dict(id='v', name='动作', kind='video', file='dance.mp4', setting_description='挥手'),
+        }
+        clip = dict(agent='Bernini', images=['a', 's'], videos=[dict(id='s', enabled=False), 'v'],
+                    prompt='@人物 @原片 @动作 <d>')
+        result = json.loads(parser._build_clip_json(clip, materials, prepend_prompt=''))
+        self.assertEqual([row['id'] for row in result['images']], ['a'])
+        self.assertEqual([row['id'] for row in result['videos']], ['s', 'v'])
+        self.assertEqual([row['id'] for row in result['materials']], ['a', 's', 'v'])
+        self.assertEqual(result['prompt'], 'image0 @原片 @动作 挥手')
 
     def test_frame_markers_are_case_insensitive_and_local_to_first_last(self):
         assets = {'start':dict(name='开场', kind='image'), 'end':dict(name='这是尾帧', kind='image'),

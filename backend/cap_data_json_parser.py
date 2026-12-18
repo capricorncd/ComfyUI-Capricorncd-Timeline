@@ -591,7 +591,9 @@ class CAP_DataJsonClipParser:
                 seen_ids.add(mid)
                 used_ids.append(mid)
 
-        for ref in self._ref_list(out.get("images")):
+        for ref in self._ref_list(out.get("images")) + self._ref_list(out.get("videos")):
+            if isinstance(ref, dict) and ref.get("enabled") is False:
+                continue
             entry = self._visual_ref_entry(ref, materials)
             if entry is None:
                 continue

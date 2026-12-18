@@ -271,6 +271,10 @@
       "info": {
         "name": "Media info",
         "tooltip": "JSON with timeline fps, clip and aligned frame counts, and source paths by input."
+      },
+      "clip_json": {
+        "name": "clip_json",
+        "tooltip": "Selected Timeline clip with project ID, source clip ID and materials. Connect to Seq To Video's clip_id_or_json."
       }
     }
   },

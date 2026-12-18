@@ -96,6 +96,7 @@ Output length always follows the frame count: `frame_count / fps`. If the audio 
 | `frames_dir` | STRING | `""` | Directory for directory mode (used when `images` and `image_paths` are empty) |
 | `fps` | FLOAT | 24.0 | Frame rate for the output video |
 | `filename_prefix` | STRING | `STV` | Output name prefix (may include subfolders); if it ends with `.mp4`, save as that exact path |
+| `clip_id_or_json` | STRING | Empty | Enter a Clip ID or connect `clip_json` or Bernini `info`. When blank, the timeline filename takes priority. If the image branch has a single Cap Bernini S2V Conditioning node, the queued graph links its `clip_json` to associate each saved video with the current Clip. |
 | `images` | IMAGE | *(optional)* | Highest-priority frame source |
 | `image_paths` | STRING | `""` | Comma-separated image file paths |
 | `audio` | AUDIO | *(optional)* | Audio to mix into the video; omit for video-only output |

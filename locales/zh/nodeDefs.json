@@ -303,6 +303,10 @@
       "info": {
         "name": "素材信息",
         "tooltip": "输出 JSON 字符串，包含时间轴帧率、片段帧数、对齐后的总帧数和各输入实际使用的素材路径。"
+      },
+      "clip_json": {
+        "name": "clip_json",
+        "tooltip": "当前片段的 JSON，包含工程 ID、原始 Clip ID 和素材信息。可连接序列帧合成视频的 clip_id_or_json。"
       }
     }
   },

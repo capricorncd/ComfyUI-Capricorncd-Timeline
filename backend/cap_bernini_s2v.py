@@ -196,6 +196,7 @@ class CAP_BerniniS2VConditioning(io.ComfyNode):
                 io.Latent.Output(display_name="latent"),
                 io.String.Output(display_name="prompt", tooltip="Exact positive text encoded by CLIP."),
                 io.String.Output(display_name="info", tooltip="JSON with timeline fps, clip and aligned frame counts, and source paths by input."),
+                io.String.Output(display_name="clip_json", tooltip="Selected Timeline clip with project ID, source clip ID and materials. Connect to Seq To Video's clip_id_or_json."),
             ],
         )
 
@@ -204,11 +205,12 @@ class CAP_BerniniS2VConditioning(io.ComfyNode):
                 batch_size=1, ref_max_size=848, audio_inject_scale=1.0, audio_encoder=None, mask_1=None,
                 mask_2=None, speaker_2_start_frame=-1, mask_crossfade_frames=4, negative_prompt=""):
         data, row = _read_clip(data_json, clip_index)
+        row = dict(row, agent="Bernini")
         parser = CAP_DataJsonClipParser()
         materials = parser._materials_by_id(data)
         prepend, append = data.get("prepend_prompt"), data.get("append_prompt")
         prompt = parser._compose_prompt(
-            dict(row, agent="Bernini"), data.get("global_prompt", ""), materials,
+            row, data.get("global_prompt", ""), materials,
             prepend_prompt=prepend, append_prompt=append,
         )
         encoder = nodes.CLIPTextEncode()
@@ -235,4 +237,12 @@ class CAP_BerniniS2VConditioning(io.ComfyNode):
         )
         info = dict(clip_index=clip_index, clip_id=row.get("source_clip_id") or row.get("id"),
                     fps=fps, clip_frames=clip_frames, total_frames=length, **visual_paths, **audio_paths)
-        return io.NodeOutput(*result.args, prompt, json.dumps(info, ensure_ascii=False, indent=2))
+        if row.get("project_id"):
+            info["project_id"] = row["project_id"]
+        previous = data["clips"][clip_index - 1] if clip_index else {}
+        clip_json = parser._build_clip_json(
+            row, materials, fps=fps, prepend_prompt=prepend, append_prompt=append,
+            global_prompt=data.get("global_prompt", ""), negative_prompt=negative_prompt,
+            previous_output_video=row.get("previous_output_video") or previous.get("output_video", ""),
+        )
+        return io.NodeOutput(*result.args, prompt, json.dumps(info, ensure_ascii=False, indent=2), clip_json)

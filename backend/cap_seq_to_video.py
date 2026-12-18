@@ -30,6 +30,25 @@ log = logging.getLogger(__name__)
 _IMAGE_EXTS = ("jpg", "jpeg", "png", "webp", "bmp")
 
 
+def link_bernini_clip_json(graph):
+    """Link the current Clip before loop nodes clone the submitted graph."""
+    sources = {key for key, node in graph.items() if node.get("class_type") == "CAP_BerniniS2VConditioning"}
+    if not sources:
+        return
+    for node in graph.values():
+        if node.get("class_type") != "CAP_SeqToVideo":
+            continue
+        inputs = node["inputs"]
+        if inputs.get("clip_id_or_json") or inputs.get("clip_id") or clip_id_from_output_video(inputs.get("filename_prefix")):
+            continue
+        images = inputs.get("images")
+        if not isinstance(images, list) or len(images) != 2 or images[0] not in graph:
+            continue
+        upstream = sources.intersection(execution_graph(graph, unique_id=images[0]))
+        if len(upstream) == 1:
+            inputs["clip_id_or_json"] = [upstream.pop(), 5]  # Cap Bernini S2V Conditioning: clip_json
+
+
 def _resolve_clip(value: str, output_path: str, graph: dict) -> tuple[str, str]:
     project_id = ""
     value = str(value or "").strip()
@@ -43,7 +62,7 @@ def _resolve_clip(value: str, output_path: str, graph: dict) -> tuple[str, str]:
             project_id = str(clip.get("project_id") or "").strip()
             segment = clip.get("keyframe_segment")
             parent_id = segment.get("clip_id") if isinstance(segment, dict) else None
-            for candidate in (parent_id, clip.get("source_clip_id"), clip.get("id")):
+            for candidate in (parent_id, clip.get("source_clip_id"), clip.get("clip_id"), clip.get("id")):
                 if isinstance(candidate, str) and candidate.strip():
                     value = candidate.strip()
                     break
@@ -249,7 +268,7 @@ class CAP_SeqToVideo:
                 }),
                 "seed": ("INT", {"default": -1, "min": -1, "max": 0xffffffffffffffff,
                                  "tooltip": "Connect the actual sampling seed (e.g. MiniMaxH3 seed output). -1 means unknown; never generates a seed."}),
-                "clip_id_or_json": ("STRING", {"default": "", "tooltip": "Enter a Clip ID or connect clip_json. Leave blank to infer the ID from the timeline filename."}),
+                "clip_id_or_json": ("STRING", {"default": "", "tooltip": "Enter a Clip ID or connect clip_json or Bernini info. Leave blank to use the timeline filename or a single upstream Cap Bernini conditioning node."}),
             },
             "hidden": {
                 "clip_id": ("STRING",),  # Older API workflows

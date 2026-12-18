@@ -45,6 +45,7 @@ from .cap_data_json_parser import (
 from .cap_seq_to_video import (
     NODE_CLASS_MAPPINGS as _STV_CLASS,
     NODE_DISPLAY_NAME_MAPPINGS as _STV_NAMES,
+    link_bernini_clip_json,
 )
 from .cap_compose_clip_videos import (
     trim_video_file,
@@ -1494,11 +1495,12 @@ def _register_routes():
             logging.exception("[CapricorncdTools] upload_keyframe error")
             return web.json_response({"error": str(exc)}, status=500)
 
-    def _unload_vl_before_prompt(json_data):
+    def _prepare_timeline_prompt(json_data):
         clear_clip_prompt_vl()
+        link_bernini_clip_json(json_data.get("prompt", {}))
         return json_data
 
-    server.add_on_prompt_handler(_unload_vl_before_prompt)
+    server.add_on_prompt_handler(_prepare_timeline_prompt)
     logging.info("[CapricorncdTools] Registered API routes.")
 
 

@@ -16,6 +16,31 @@ metadata = importlib.import_module("cap_metadata_test.cap_video_metadata")
 
 
 class GenerationMetadataTests(unittest.TestCase):
+    def test_bernini_links_only_the_matching_image_branch(self):
+        with patch.dict(sys.modules, {'folder_paths': types.SimpleNamespace()}):
+            seq = importlib.import_module('cap_metadata_test.cap_seq_to_video')
+        graph = {
+            '211:278': dict(class_type='CAP_BerniniS2VConditioning', inputs={'clip_index': ['loop', 1]}),
+            'other': dict(class_type='CAP_BerniniS2VConditioning', inputs={}),
+            'sampler': dict(class_type='SamplerCustom', inputs={'positive': ['211:278', 0], 'latent_image': ['211:278', 2]}),
+            'vfi': dict(class_type='RIFE VFI', inputs={'frames': ['sampler', 0]}),
+            'mix': dict(class_type='ImageBatch', inputs={'a': ['vfi', 0], 'b': ['other', 2]}),
+        }
+        def save(**inputs):
+            return dict(class_type='CAP_SeqToVideo', inputs={'images': ['vfi', 0], **inputs})
+        graph.update(auto=save(clip_id_or_json='', audio=['other', 0]), manual=save(clip_id_or_json='manual'),
+                     linked=save(clip_id_or_json=['custom', 0]), mixed=save(images=['mix', 0]),
+                     named=save(filename_prefix='CapTimelineEditor/p/20261218-230640_a_kf0.mp4'),
+                     unrelated=save(images=['unknown', 0]))
+        seq.link_bernini_clip_json(graph)
+        self.assertEqual(graph['auto']['inputs']['clip_id_or_json'], ['211:278', 5])
+        self.assertEqual(graph['manual']['inputs']['clip_id_or_json'], 'manual')
+        self.assertEqual(graph['linked']['inputs']['clip_id_or_json'], ['custom', 0])
+        for key in ('mixed', 'named', 'unrelated'):
+            self.assertNotIn('clip_id_or_json', graph[key]['inputs'])
+        info = json.dumps(dict(clip_index=1, project_id='p', clip_id='selected'))
+        self.assertEqual(seq._resolve_clip(info, 'video/STV.mp4', graph), ('selected', 'p'))
+
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
     def test_save_embeds_generation_with_optional_sidecar(self):
         note = json.dumps({'h3_timing': {'context_frames': 22}, 'second_sampling': True})
@@ -47,10 +72,14 @@ class GenerationMetadataTests(unittest.TestCase):
             self.assertEqual(seq._resolve_clip('a', '', upstream), ('a', 'p'))
             with patch.object(seq, 'notify_timeline') as notify:
                 for options in ({'clip_id': 'clip_opt_06'}, {'clip_id_or_json': 'clip_opt_06'},
+                                {'clip_id_or_json': json.dumps(dict(clip_id='clip_opt_06', project_id='project'))},
                                 {'clip_id_or_json': json.dumps(clip), 'save_sidecar': True}):
                     result = node.execute('', 24, 'clip.mp4', image_paths=frame, prompt=graph, unique_id='5',
                                  metadata=note, **options)
                     self.assertEqual(notify.call_args.kwargs['clip_id'], 'clip_opt_06')
+                    if notify.call_args.kwargs['project_id']:
+                        self.assertEqual(notify.call_args.kwargs['project_id'], 'project')
+                        self.assertIsNotNone(notify.call_args.kwargs['pending_id'])
                     self.assertEqual(result['ui']['clip_videos'][0]['clip_id'], 'clip_opt_06')
                     record = metadata.read_video_generation(str(Path(temp) / 'clip.mp4'))
                     self.assertEqual(record['models'][0]['file'], 'model.safetensors')

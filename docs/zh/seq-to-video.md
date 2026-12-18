@@ -96,6 +96,7 @@ dir/xxxx/xxx.mp4  →  output/dir/xxxx/xxx.mp4
 | `frames_dir` | STRING | `""` | 目录模式使用的路径（`images` 与 `image_paths` 均为空时生效） |
 | `fps` | FLOAT | 24.0 | 输出视频的帧率 |
 | `filename_prefix` | STRING | `STV` | 输出文件名前缀，可含子目录；若以 `.mp4` 结尾则按精确路径保存同名文件 |
+| `clip_id_or_json` | STRING | 空 | 填写 Clip ID，或连接 `clip_json`、Bernini 的 `info`。留空时先识别时间轴文件名。若图像分支仅有一个 Cap Bernini S2V Conditioning，提交任务时会自动连接它的 `clip_json`，逐次将视频关联到当前 Clip。 |
 | `images` | IMAGE | *（可选）* | 最高优先级的帧来源 |
 | `image_paths` | STRING | `""` | 逗号分隔的图片文件路径 |
 | `audio` | AUDIO | *（可选）* | 混入视频的音频；省略则输出纯视频 |

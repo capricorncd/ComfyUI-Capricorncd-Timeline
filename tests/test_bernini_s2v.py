@@ -68,7 +68,7 @@ class BerniniConditioningTests(unittest.TestCase):
         self.assertEqual(values["reference_video"], "dance.mp4")
 
     def test_info_follows_slot_assignment_trim_and_clip_index(self):
-        self.clip.update(id="runtime_2", source_clip_id="镜头二", prompt="<sv> @原片 <rv>@舞蹈",
+        self.clip.update(id="runtime_2", project_id="timeline", source_clip_id="镜头二", prompt="<sv> @原片 <rv>@舞蹈",
                          images=[dict(kind="image", file="禁用.png", enabled=False),
                                  dict(kind="video", name="舞蹈", file="dance.mp4"),
                                  dict(kind="image", file="柳云舒.png"),
@@ -76,12 +76,18 @@ class BerniniConditioningTests(unittest.TestCase):
         text = self.execute()[4]
         self.assertIn("柳云舒.png", text)
         self.assertEqual(json.loads(text), dict(
-            clip_index=1, clip_id="镜头二", fps=24, clip_frames=120, total_frames=121,
+            clip_index=1, project_id="timeline", clip_id="镜头二", fps=24, clip_frames=120, total_frames=121,
             images={"image0": Path("柳云舒.png").absolute().as_posix()},
             source_video=Path("trim.mp4").absolute().as_posix(), reference_video=Path("dance.mp4").absolute().as_posix(),
             audio_1=[], audio_2=[]))
+        args = self.parser._build_clip_json.call_args
+        self.assertEqual(args.args[0]["source_clip_id"], "镜头二")
+        self.assertEqual(args.args[0]["project_id"], "timeline")
+        self.assertEqual(args.kwargs["fps"], 24)
         self.data["clips"][0] = dict(id="first", start_ms=0, end_ms=1000)
-        first = json.loads(self.node.execute("CLIP", "vae", json.dumps(self.data), 0)[4])
+        outputs = self.node.execute("CLIP", "vae", json.dumps(self.data), 0)
+        self.assertIs(outputs[5], self.parser._build_clip_json.return_value)
+        first = json.loads(outputs[4])
         self.assertEqual(first, dict(clip_index=0, clip_id="first", fps=24, clip_frames=24, total_frames=25,
                                      images={}, source_video=None, reference_video=None, audio_1=[], audio_2=[]))
 

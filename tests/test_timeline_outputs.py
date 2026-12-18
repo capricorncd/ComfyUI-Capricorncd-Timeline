@@ -15,7 +15,7 @@ contract = {n.targets[0].id: ast.literal_eval(n.value) for n in node.body
             if isinstance(n, ast.Assign) and n.targets[0].id in ('RETURN_NAMES', 'RETURN_TYPES')}
 execute = next(n for n in node.body if isinstance(n, ast.FunctionDef) and n.name == 'execute')
 helpers = [n for n in tree.body if isinstance(n, ast.FunctionDef)
-           and n.name in ('_generation_media', '_media_enabled', '_clip_image_refs')]
+           and n.name in ('_generation_media', '_clip_image_refs')]
 timeline_execute = compile(ast.Module(body=[*helpers, execute], type_ignores=[]), '<timeline execute>', 'exec')
 
 

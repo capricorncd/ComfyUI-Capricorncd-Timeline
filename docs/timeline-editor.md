@@ -57,7 +57,7 @@ Word mode follows the original alignment. Character mode divides each word's int
 ### Inspector (right)
 
 - Selected clip thumbnails (start / end frame where applicable)
-- Per-clip prompt selection for Clip prompt and asset descriptions, with optional global prepend/append prompts
+- Per-clip selection of the global prefix, Clip prompt and global suffix
 - **Generated videos** list (when the clip has any): enable checkbox, mute (same icons as track mute), open preview, delete with confirm
 - Shortcut reminders
 
@@ -87,13 +87,12 @@ Word mode follows the original alignment. Character mode divides each word's int
 
 Importing, restoring and exporting Schema 4 projects preserves Clip prompts and existing global Prepend/Append prompts verbatim, without parsing or rearranging MiniMax H3 sections. Clip-local `overall_soundscape` stays in its Clip rather than being collected into the global Append prompt. Legacy field conversion also keeps Clip content out of global prompts.
 
-Use **Settings → Include Prompts** to select the global prefix, asset descriptions, Clip prompt and global suffix. **Full Prompt** shows the composed text without `//` comment lines and leaves the editable fields unchanged.
+Use **Settings → Include Prompts** to select the global prefix, Clip prompt and global suffix. **Full Prompt** shows the composed text without `//` comment lines and leaves the editable fields unchanged.
 
 Reference an asset with `@name` on any line of a Clip or keyframe prompt. The description saved in the timeline asset settings takes priority. Background generation reads the description from image metadata only when the saved text is missing.
 
-- With **Asset description** enabled, automatic placement applies only to `<Subject N>` lines. Each image’s description appears before the next `@name` or at the end of the line for the last image.
-- Type `<d>` or `<D>` after `@name`, or choose **`<d>` Asset description placeholder** from **Insert reference description**. This works with the option off and overrides automatic placement for that mention when it is on. Each marker uses the closest preceding mention on the same line. In `@Alice turns toward @Bob (<d>).`, only Bob’s description appears in parentheses. Paired `<d>…</d>` tags still mark dialogue and lyrics.
-- In ordinary prose, mentions without a marker remain unchanged. Descriptions expand before the model replaces names with reference tags such as Bernini’s `image0`.
+- Type `<d>` or `<D>` after `@name`, or choose **`<d>` Asset description placeholder** from **Insert reference description**. Each marker uses the closest preceding mention on the same line. In `@Alice turns toward @Bob (<d>).`, only Bob’s description appears in parentheses. Paired `<d>…</d>` tags still mark dialogue and lyrics.
+- Mentions without a marker keep their original text even in `<Subject N>` lines. Descriptions expand before the model replaces names with reference tags such as Bernini’s `image0`.
 
 Rich prompt fields: with no text selected, **Ctrl+C** copies the current logical line; pasting that line with no selection inserts it below the current line. Text copied from a selection or another application pastes at the cursor. Pasting over a selection replaces it normally. Agent Prompt and Prompt Skill fields use the same editor: Ctrl+/ toggles `//` comments, which are omitted when generating. Markdown headings remain active text.
 
@@ -313,10 +312,10 @@ Times are milliseconds snapped to the project `fps` frame grid: `start_ms` / `du
 | `source` | Optional; video trim: `in_ms` / `out_ms` / `duration_ms` |
 | `name` | Title |
 | `prompt` | Clip prompt. MiniMax H3 projects store `subject_definitions`, `summary`, and `retention_analysis` here |
-| `prompt_includes` | `clip` includes the Clip prompt. `resource` appends the referenced image’s `setting_description` to its Subject definition. |
+| `prompt_includes` | `["clip"]` includes the Clip prompt. `[]` skips it. |
 | `use_prepend_prompt` | Whether to place the project `prepend_prompt` before this Clip’s prompt parts (default `true`) |
 | `use_append_prompt` | Whether to place the project `append_prompt` after this Clip’s prompt parts (default `true`) |
-| `use_media_prompts` | Compatibility field name; bool[] aligned with `media_ids`, controlling their asset descriptions |
+| `use_media_prompts` | Boolean list aligned with `media_ids` for the prompt Agent’s asset context. It has no effect on `<d>`. |
 | `media_enabled` | bool[] aligned with `media_ids` |
 | `second_sample` | Generation flags |
 | `clip_role` | `multi_ref` / `first_last` / `t2v` / `video_ref` / `video_edit` / `other` |
@@ -365,7 +364,7 @@ MV and motion-comic project generators must split each MiniMax H3 result as foll
 - `prompt`: stores the complete Clip prompt. For MiniMax H3 this includes `subject_definitions`, `summary`, `retention_analysis`, and `detailed_description` with their headings.
 - `settings.append_prompt`: keep both complete sound sections in the appended value: `overall_soundscape: ...`, then `non_diegetic_music: ...`; negative constraints follow them.
 - Enabled prompt sections appear in the order `prepend_prompt`, Clip prompt, `append_prompt`.
-- `resource` controls automatic placement. A standalone `<d>` marker works independently and ignores case. Legacy `media` values migrate to `resource`.
+- Only standalone `<d>` or `<D>` markers insert a description. Older `resource` and `media` selections are ignored.
 
 ### Example (schema 3, illustrative)
 
@@ -439,7 +438,7 @@ MV and motion-comic project generators must split each MiniMax H3 result as foll
           "media_ids": ["md_abc123"],
           "name": "Clip",
           "prompt": "subject_definitions:\n<Picture 1>: the character reference\n\nsummary: [reference generation] The character performs on stage.\n\nretention_analysis:\n<Picture 1>: fully_preserved\n\ndetailed_description:\n[Shot 1] The camera slowly pushes toward the performer as she plays in time with the music.",
-          "prompt_includes": ["resource", "clip"],
+          "prompt_includes": ["clip"],
           "use_prepend_prompt": true,
           "use_append_prompt": true,
           "use_media_prompts": [true],

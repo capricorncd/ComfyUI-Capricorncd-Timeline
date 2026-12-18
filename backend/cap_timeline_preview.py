@@ -16,8 +16,8 @@ from .cap_timeline_editor import (
     CAP_TimelineEditor,
     _add_material,
     _generation_media,
-    _timeline_prompt_includes,
 )
+from .cap_timeline_project_io import _timeline_prompt_includes
 from .reference_timeline import compose_reference_timeline
 from .timecode import resolve_media_path
 
@@ -111,7 +111,7 @@ def _preview_data(
             if ref["kind"] == "audio":
                 audio_refs.append(ref)
             else:
-                entries.append(dict(row=ref, id=ref["id"], enabled=True, use_prompt=False))
+                entries.append(dict(row=ref, id=ref["id"], enabled=True))
     first_last = clip.get("clip_role") == "first_last"
     anchor_image_ids = [entry["id"] for entry in entries
                         if not entry.get("prompt_only") and entry["row"].get("kind", "image") == "image"]
@@ -124,7 +124,7 @@ def _preview_data(
         mid = _add_material(materials, seen, row, resolve_media)
         if not mid:
             continue
-        ref = {"id": mid, "use_prompt": entry["use_prompt"]}
+        ref = {"id": mid}
         if str(row.get("kind") or "image").lower() == "video":
             if entry.get("prompt_only"):
                 ref["prompt_only"] = True

@@ -14,6 +14,7 @@ scope = dict(json=json, re=re, hashlib=hashlib, datetime=datetime, SCHEMA_VERSIO
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)]
                        + [n for n in tree.body if isinstance(n, ast.FunctionDef)], type_ignores=[])), str(source), 'exec'), scope)
 migrate = scope['migrate_project']
+timeline_prompt_includes = scope['_timeline_prompt_includes']
 
 
 class PromptImportTest(unittest.TestCase):
@@ -26,6 +27,14 @@ class PromptImportTest(unittest.TestCase):
             'prepend_prompt':'  风格\n# comment\n', 'append_prompt':'non_diegetic_music:\nn/a.',
             'negative_prompt':'stale alias'}, 'tracks':[{'type':'director','clips':[
                 {'id':'a','prompt':prompt('雨声')}, {'id':'b','prompt':prompt('鸟鸣')}]}]}
+
+    def test_old_description_flags_are_discarded_without_enabling_clip_text(self):
+        project = self.project()
+        clips = project['tracks'][0]['clips']
+        clips[0]['prompt_includes'] = ['resource', 'clip']
+        clips[1]['prompt_includes'] = ['media']
+        migrated = migrate(project)['tracks'][0]['clips']
+        self.assertEqual([c['prompt_includes'] for c in migrated], [['clip'], []])
 
     def test_repeated_import_and_export_preserve_text(self):
         project = self.project()

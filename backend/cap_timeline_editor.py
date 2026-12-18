@@ -21,29 +21,13 @@ from .h3_context_media import previous_context_media
 
 from .prompt_text import strip_comment_lines as _strip_comment_lines
 from .cap_clip_prompt_vl import clear_clip_prompt_vl
-from .cap_timeline_project_io import SCHEMA_VERSION, _media_id_for, migrate_project, resolve_clip_media
+from .cap_timeline_project_io import SCHEMA_VERSION, _media_id_for, _timeline_prompt_includes, migrate_project, resolve_clip_media
 from .timecode import resolve_media_path
 from .reference_timeline import compose_reference_timeline
 
 
 def _setting_prompt(settings: dict, key: str) -> str:
     return _strip_comment_lines(settings.get(key) or "").strip()
-
-
-_TIMELINE_PROMPT_PART_KEYS = ("resource", "clip")
-
-
-def _timeline_prompt_includes(clip: dict) -> list[str]:
-    raw = clip.get("prompt_includes")
-    if not isinstance(raw, list):
-        return ["clip"]
-    includes = {
-        "clip" if str(key) in {"ai", "detailed_description"} else (
-            "resource" if str(key) == "media" else str(key)
-        )
-        for key in raw
-    }
-    return [key for key in _TIMELINE_PROMPT_PART_KEYS if key in includes]
 
 
 def _safe_filename_part(value, fallback: str = "Untitled") -> str:
@@ -94,12 +78,6 @@ def _is_subtitle_clip(clip: dict, track_type: str = "") -> bool:
     return ct in ("text", "subtitle")
 
 
-def _media_enabled(flags, index: int) -> bool:
-    if not isinstance(flags, list) or index >= len(flags):
-        return True
-    return flags[index] is not False
-
-
 def _generation_media(project, clip, prompt):
     """Keep saved order and trim settings, but never promote an unmentioned file to a model input."""
     refs = prompt_reference_rows(project, clip, prompt=prompt)
@@ -131,9 +109,7 @@ def _generation_media(project, clip, prompt):
         if row.get("kind") == "audio":
             audios.append(row)
             continue
-        index = positions.get(mid)
-        entries.append(dict(row=row, id=mid, enabled=True, prompt_only=index is None,
-                            use_prompt=index is None or _media_enabled(clip.get("use_media_prompts"), index)))
+        entries.append(dict(row=row, id=mid, enabled=True, prompt_only=mid not in positions))
     return entries, audios, timeline
 
 
@@ -143,7 +119,7 @@ def _clip_image_refs(entries: list) -> list[dict]:
         mid = str(entry.get("id") or "").strip()
         if not entry.get("enabled") or not mid:
             continue
-        out.append({"id": mid, "use_prompt": entry.get("use_prompt", True) is not False})
+        out.append({"id": mid})
         if entry.get("prompt_only") and entry["row"].get("kind") == "video":
             out[-1]["prompt_only"] = True
     return out
@@ -818,7 +794,7 @@ class CAP_TimelineEditor:
                             if ref["kind"] == "audio":
                                 audio_refs.append(ref)
                             else:
-                                entries.append(dict(row=ref, id=ref["id"], enabled=True, use_prompt=False))
+                                entries.append(dict(row=ref, id=ref["id"], enabled=True))
                 for entry in entries:
                     _add_material(materials, seen_materials, entry["row"], resolve_media)
                 references = []

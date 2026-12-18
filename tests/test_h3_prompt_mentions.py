@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock
 import sys
 import types
+from test_prompt_import import timeline_prompt_includes
 
 path = Path(__file__).parents[1] / 'backend/h3_prompt_mentions.py'
 package = types.ModuleType('mention_test_backend')
@@ -19,11 +20,12 @@ class MentionTests(unittest.TestCase):
     def make_parser(self, read_metadata=None):
         tree = ast.parse((path.parent / 'cap_data_json_parser.py').read_text(encoding='utf-8'))
         parser = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CAP_DataJsonClipParser')
-        methods = {'_compose_prompt', '_compose_legacy_prompt', '_timeline_prompt_includes', '_strip_comment_lines',
+        methods = {'_compose_prompt', '_compose_legacy_prompt', '_strip_comment_lines',
                    '_ref_list', '_ref_id', '_resolved_material_path', '_resolve_prompt_mentions'}
         parser.body = [n for n in parser.body if isinstance(n, ast.FunctionDef) and n.name in methods]
         scope = dict(os=os, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
-                     append_subject_descriptions=h3.append_subject_descriptions,
+                     _timeline_prompt_includes=timeline_prompt_includes,
+                     expand_description_markers=h3.expand_description_markers,
                      strip_frame_markers=h3.strip_frame_markers,
                      strip_video_markers=h3.strip_video_markers,
                      compile_bernini_mentions=h3.compile_bernini_mentions)
@@ -77,7 +79,7 @@ class MentionTests(unittest.TestCase):
             clip['agent'] = agent
             self.assertEqual(compose(clip, '', assets, prepend_prompt=''), raw)
 
-    def test_timeline_expands_subject_images_before_compiling_picture_tags(self):
+    def test_old_resource_flag_does_not_append_subject_descriptions(self):
         compose = self.make_parser()._compose_prompt
         assets = {
             'a': dict(name='若曦', kind='image', setting_description='黑发。\r\n // hidden\n白衣。'),
@@ -92,15 +94,14 @@ class MentionTests(unittest.TestCase):
         clip = dict(prompt=raw, prompt_includes=['resource', 'clip'],
                     images=['a', 'b', 'c', dict(id='d', use_prompt=False), 'f'], videos=['e'])
         full = compose(clip, '', assets, prepend_prompt='Style\n// ignore', append_prompt='Sound')
-        expected = raw.replace('@若曦.', '@若曦. 黑发。 白衣。').replace('@若曦 A、@背景(2).png。', '@若曦 A、 短发。 @背景(2).png。 球场。')
-        self.assertEqual(full, 'Style\n\n' + expected + '\n\nSound')
+        self.assertEqual(full, 'Style\n\n' + raw + '\n\nSound')
         compiled = h3.compile_h3_mentions(full, [(assets['b'], '<Picture 1>'), (assets['a'], '<Picture 2>')])
-        self.assertIn('<Subject 1>: <Picture 2>. 黑发。 白衣。\n', compiled)
+        self.assertIn('<Subject 1>: <Picture 2>.\n', compiled)
         self.assertEqual(clip['prompt'], raw)
         clip['prompt_includes'] = ['clip']
         self.assertEqual(compose(clip, '', assets, prepend_prompt=''), raw)
         clip['prompt_includes'] = ['resource']
-        self.assertEqual(compose(clip, '', assets, prepend_prompt='<Subject 1>: @若曦.'), '<Subject 1>: @若曦. 黑发。 白衣。')
+        self.assertEqual(compose(clip, '', assets, prepend_prompt='<Subject 1>: @若曦.'), '<Subject 1>: @若曦.')
         clip.update(auto_prompt=True, h3_generated_prompt='<Subject 1>: @若曦. 黑发。 白衣。')
         self.assertEqual(compose(clip, '', assets, prepend_prompt='Style'), clip['h3_generated_prompt'])
 
@@ -108,11 +109,10 @@ class MentionTests(unittest.TestCase):
         compose = self.make_parser()._compose_prompt
         assets = {'a': dict(name='若曦', setting_description='黑发。'), 'b': dict(name='音沐', setting_description='红发。')}
         raw = '<Subject 1>: @若曦.<d> aaa bb cccc。 @音沐. @若曦.<D> 右侧。\nsummary: @若曦.<d>'
-        explicit = '<Subject 1>: @若曦.黑发。 aaa bb cccc。 @音沐. @若曦.黑发。 右侧。\nsummary: @若曦.黑发。'
-        for automatic in (False, True):
-            clip = dict(prompt=raw, images=['a', 'b'], prompt_includes=['clip', 'resource'] if automatic else ['clip'])
+        expected = '<Subject 1>: @若曦.黑发。 aaa bb cccc。 @音沐. @若曦.黑发。 右侧。\nsummary: @若曦.黑发。'
+        for includes in (['clip'], ['clip', 'resource'], ['media', 'clip']):
+            clip = dict(prompt=raw, images=['a', 'b'], prompt_includes=includes)
             full = compose(clip, '', assets, prepend_prompt='')
-            expected = explicit.replace('@音沐.', '@音沐. 红发。') if automatic else explicit
             self.assertEqual(full, expected)
             self.assertEqual(clip['prompt'], raw)
             compiled = h3.compile_h3_mentions(full, [(assets['a'], '<Picture 2>'), (assets['b'], '<Picture 1>')])
@@ -158,6 +158,9 @@ class MentionTests(unittest.TestCase):
         self.assertEqual(parser._compose_prompt(clip, '', {'a': image}), clip['prompt'])
         read.assert_called_once()
         clip.update(images=[image], prompt_includes=['clip', 'resource'])
+        self.assertEqual(parser._compose_prompt(clip, '', {}), clip['prompt'])
+        read.assert_called_once()
+        clip['prompt'] += ' <d>'
         self.assertEqual(parser._compose_prompt(clip, '', {}), '<Subject 1>: @老鬼. 图片描述。')
         self.assertEqual(parser._compose_prompt(clip, '', None), clip['prompt'], 'text-only runs skip inline attachments')
         self.assertEqual(read.call_count, 2)

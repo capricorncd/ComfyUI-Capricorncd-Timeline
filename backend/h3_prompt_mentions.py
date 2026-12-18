@@ -13,7 +13,6 @@ def _mention_pattern(names):
     return re.compile(r'(?<![A-Za-z0-9_@])@(' + choices + r')(?![\w])')
 
 
-_SUBJECT_LINE = re.compile(r'^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\s*)?<Subject\s+\d+>\s*(?:[:：]|来自|from\b|@)', re.I)
 # A closing </d> before the next <d> marks H3 dialogue.
 _DESCRIPTION = re.compile(r'<d>(?!(?:(?!<d>).)*</d>)', re.I | re.S)
 _NEXT_MENTION = re.compile(r'(?<![A-Za-z0-9_@])@(?=\S)')
@@ -91,11 +90,8 @@ def strip_video_markers(prompt):
     return _VIDEO_MARKER.sub("", prompt)
 
 
-def append_subject_descriptions(prompt, rows, *, automatic, description_for):
-    """Expand explicit markers on any line. Only Subject images get automatic descriptions."""
-    # Find markers before splitting at mentions or line breaks inside dialogue.
-    markers = [match.start() for match in _DESCRIPTION.finditer(prompt)]
-    if not automatic and not markers:
+def expand_description_markers(prompt, rows, *, description_for):
+    if '<d>' not in prompt.lower():
         return prompt
     assets = {}
     for row in rows:
@@ -107,46 +103,26 @@ def append_subject_descriptions(prompt, rows, *, automatic, description_for):
         return prompt
     pattern = _mention_pattern(assets)
     descriptions = {}
-    lines = prompt.split('\n')
-    offset = 0
-    for index, line in enumerate(lines):
-        start = offset
-        offset += len(line) + 1
-        auto_line = automatic and _SUBJECT_LINE.match(line)
-        if not auto_line and '<d>' not in line.lower():
-            continue
-        parts = []
-        cursor = 0
-        for match in pattern.finditer(line):
-            row = assets[match[1]]
-            if not row:
-                continue
-            # Even an unresolved @name starts a new segment. Its marker must not
-            # silently pick up the preceding asset's description.
-            following = _NEXT_MENTION.search(line, match.end())
-            stop = following.start() if following else len(line)
-            tail = line[match.end():stop]
-            explicit = [pos - start - match.end() for pos in markers if start + match.end() <= pos < start + stop]
-            if not explicit and (not auto_line or row.get('kind', 'image') != 'image' or row.get('use_prompt') is False):
-                continue
-            if match[1] not in descriptions:
-                text = strip_comment_lines(description_for(row))
-                descriptions[match[1]] = ' '.join(part.strip() for part in text.split('\n') if part.strip())
-            description = descriptions[match[1]]
-            if explicit:
-                expanded = tail
-                for pos in reversed(explicit):
-                    expanded = expanded[:pos] + description + expanded[pos + 3:]
-                if re.match(r'\w', expanded):
-                    expanded = ' ' + expanded
-            elif description and description not in tail:
-                expanded = tail.rstrip() + ' ' + description + (' ' if following else '')
-            else:
-                continue
-            parts.extend((line[cursor:match.end()], expanded))
-            cursor = stop
-        lines[index] = ''.join(parts) + line[cursor:]
-    return '\n'.join(lines)
+
+    def expand(marker):
+        before = prompt[prompt.rfind('\n', 0, marker.start()) + 1:marker.start()]
+        mentions = list(pattern.finditer(before))
+        if not mentions:
+            return marker[0]
+        last = mentions[-1]
+        row = assets[last[1]]
+        # An unknown @name between the asset and the marker also breaks the association.
+        if not row or _NEXT_MENTION.search(before, last.end()):
+            return marker[0]
+        if last[1] not in descriptions:
+            text = strip_comment_lines(description_for(row))
+            descriptions[last[1]] = ' '.join(part.strip() for part in text.split('\n') if part.strip())
+        description = descriptions[last[1]]
+        if last.end() == len(before) and re.match(r'\w', description or prompt[marker.end():marker.end() + 1]):
+            return ' ' + description
+        return description
+
+    return _DESCRIPTION.sub(expand, prompt)
 
 
 def compile_bernini_mentions(prompt, rows):

@@ -84,7 +84,7 @@ Timeline Editor 保存**按轨道嵌套的 `project_json`**，并输出精简的
 ### 检视面板（右侧）
 
 - 选中片段缩略图（适用时含首 / 尾帧）
-- 每片段可选择“Clip 提示词”和“素材描述”提示词部分
+- 每个片段可独立选择全局前置、Clip 提示词和全局后置
 - **生成视频**列表（有绑定时）：启用、静音（图标与轨道静音相同）、打开预览、删除（需确认）
 - 快捷键提示
 
@@ -117,13 +117,12 @@ Timeline Editor 保存**按轨道嵌套的 `project_json`**，并输出精简的
 
 导入、恢复及导出 Schema 4 工程时，Clip 提示词和已有的全局前置/后置提示词按原文保留，不解析或重排 MiniMax H3 段落。`overall_soundscape` 可以留在各 Clip 中，不会被汇总到全局后置提示词。旧版字段兼容转换也不会把 Clip 内容搬到全局。
 
-右侧**设置 → 使用提示词**可选择全局前置、素材描述、Clip 提示词和全局后置。左侧**完整提示词**只读显示所选内容，去除 `//` 注释行，保留输入框原文。
+右侧**设置 → 使用提示词**可选择全局前置、Clip 提示词和全局后置。左侧**完整提示词**只读显示所选内容，去除 `//` 注释行，保留输入框原文。
 
 在 Clip 或关键帧的任意一行用 `@素材名` 引用素材。优先使用时间轴素材设置中保存的**素材描述**。后台生成时，如果没有这段文字，才读取图片元数据中的描述。
 
-- 勾选**素材描述**后，仅在 `<Subject N>` 定义行自动补写图片描述，位置在下一个 `@素材名` 前，最后一张补在行末。
-- 在 `@素材名` 后输入 `<d>` 或 `<D>`，也可从「插入参考素材描述」菜单选择「`<d>` 素材描述占位符」。即使未勾选「素材描述」也会生效，勾选后同一处引用也只补写一次。每个占位符只取同行前方最近的素材。例如 `@若曦 看向 @音沐（<d>）。` 只在括号内插入音沐的描述。成对的 `<d>…</d>` 仍用于对白和歌词。
-- 普通正文中未写 `<d>` 的引用保持原样。生成时，先展开描述，再按模型规则替换引用名，例如 Bernini 的 `image0`。
+- 在 `@素材名` 后输入 `<d>` 或 `<D>`，也可从「插入参考素材描述」菜单选择「`<d>` 素材描述占位符」。每个占位符只取同行前方最近的素材。例如 `@若曦 看向 @音沐（<d>）。` 只在括号内插入音沐的描述。成对的 `<d>…</d>` 仍用于对白和歌词。
+- 未写占位符的引用保持原样，`<Subject N>` 定义行也一样。生成时，先展开描述，再按模型规则替换引用名，例如 Bernini 的 `image0`。
 
 富文本提示词框中，未选中文本时 **Ctrl+C** 复制光标所在整行；粘贴这种整行内容且没有选区时，插入到当前行下方。选中文字复制或从其他应用复制的普通文本，粘贴到光标位置；有选区时始终替换选区。按实际换行分行，不按视觉折行；Agent 提示词和 Prompt Skill 输入框同样支持 Ctrl+/ 切换 `//` 注释，生成时过滤注释行，Markdown 标题正常保留。
 
@@ -343,10 +342,10 @@ H3 普通参考生成时，`@素材名` 在提交前按实际加载顺序替换�
 | `source` | 可选；视频等含 `in_ms` / `out_ms` / `duration_ms`（源内裁剪） |
 | `name` | 标题 |
 | `prompt` | Clip 提示词；MiniMax H3 工程在这里保存 `subject_definitions`、`summary`、`retention_analysis` |
-| `prompt_includes` | `clip` 启用 Clip 提示词，`resource` 自动补齐 Subject 定义中各张图片的 `setting_description` |
+| `prompt_includes` | `["clip"]` 启用 Clip 提示词，`[]` 跳过 Clip 提示词 |
 | `use_prepend_prompt` | 是否在该 Clip 的提示词内容之前拼接工程 `prepend_prompt`（默认 `true`） |
 | `use_append_prompt` | 是否在该 Clip 的提示词内容之后拼接工程 `append_prompt`（默认 `true`） |
-| `use_media_prompts` | 兼容字段名；与 `media_ids` 等长，控制是否使用对应素材描述 |
+| `use_media_prompts` | 与 `media_ids` 对应的布尔值列表，仅控制提供给提示词 Agent 的素材描述，不影响 `<d>` 替换 |
 | `media_enabled` | 与 `media_ids` 等长的 bool[]：该槽位是否启用 |
 | `second_sample` | 生成相关开关 |
 | `clip_role` | `multi_ref` / `first_last` / `t2v` / `video_ref` / `video_edit` / `other` |
@@ -395,7 +394,7 @@ MV、漫剧项目生成器必须按以下方式拆分每个 MiniMax H3 结果：
 - `prompt`：保存完整的 Clip 提示词；MiniMax H3 内容包含带标题的 `subject_definitions`、`summary`、`retention_analysis` 与 `detailed_description`。
 - `settings.append_prompt`：在后置内容中完整保存两个声音段落，先写 `overall_soundscape: ...`，再写 `non_diegetic_music: ...`，之后写负面约束。
 - 依次拼接已启用的 `prepend_prompt`、Clip 提示词和 `append_prompt`。
-- `resource` 控制图片描述的自动补写。独立的 `<d>` 不区分大小写，始终按指定位置展开。旧工程中的 `media` 会迁移为 `resource`。
+- 只在独立的 `<d>` 或 `<D>` 占位符处插入素材描述。旧工程的 `resource` 和 `media` 选项会被忽略。
 
 ### 示例（schema 3，字段示意）
 
@@ -469,7 +468,7 @@ MV、漫剧项目生成器必须按以下方式拆分每个 MiniMax H3 结果：
           "media_ids": ["md_abc123"],
           "name": "Clip",
           "prompt": "subject_definitions:\n<Picture 1>: 角色参考图\n\nsummary: [reference generation] 角色在舞台上演奏。\n\nretention_analysis:\n<Picture 1>: fully_preserved\n\ndetailed_description:\n[Shot 1] 镜头缓慢推近，角色按照音乐节奏演奏。",
-          "prompt_includes": ["resource", "clip"],
+          "prompt_includes": ["clip"],
           "use_prepend_prompt": true,
           "use_append_prompt": true,
           "use_media_prompts": [true],

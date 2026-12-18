@@ -11,13 +11,14 @@ from .media_speed import playback_rate
 
 from .cap_te_notify import EVENT_CLIP_RUNNING, notify_timeline
 from .cap_load_image_metadata import read_asset_metadata
-from .h3_prompt_mentions import (append_subject_descriptions, compile_bernini_mentions, resolve_frame_mentions,
+from .cap_timeline_project_io import _timeline_prompt_includes
+from .h3_prompt_mentions import (compile_bernini_mentions, expand_description_markers, resolve_frame_mentions,
                                  strip_frame_markers, strip_video_markers)
 from .prompt_text import strip_comment_lines
 from .timecode import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, resolve_media_path
 
 
-_PROMPT_PART_KEYS = ("global", "style", "clip", "detailed_description", "media", "non_diegetic_music", "negative")
+_PROMPT_PART_KEYS = ("global", "style", "clip", "detailed_description", "non_diegetic_music", "negative")
 _PROMPT_PART_KEY_SET = set(_PROMPT_PART_KEYS)
 _DEFAULT_PROMPT_CONCAT_ORDER = list(_PROMPT_PART_KEYS)
 _DEFAULT_PROMPT_INCLUDES = ["global", "clip", "detailed_description"]
@@ -235,18 +236,6 @@ class CAP_DataJsonClipParser:
     def _normalize_prompt_concat_order(self, raw) -> list[str]:
         return _normalize_prompt_concat_order(raw)
 
-    def _timeline_prompt_includes(self, clip: dict) -> list[str]:
-        raw = clip.get("prompt_includes")
-        values = raw if isinstance(raw, list) else ["clip"]
-        out = []
-        for value in values:
-            key = "clip" if str(value) in {"ai", "detailed_description"} else (
-                "resource" if str(value) == "media" else str(value)
-            )
-            if key in {"clip", "resource"} and key not in out:
-                out.append(key)
-        return out
-
     def _compose_prompt(self, clip: dict, global_prompt: str, materials: dict | None = None,
                         *, style_prompt: str = "", non_diegetic_music: str = "",
                         negative_prompt: str = "", prompt_concat_order=None,
@@ -256,7 +245,7 @@ class CAP_DataJsonClipParser:
         if generated:
             prompt = strip_comment_lines(generated).strip()
         elif timeline:
-            includes = self._timeline_prompt_includes(clip)
+            includes = _timeline_prompt_includes(clip)
             parts = [
                 prepend_prompt if clip.get("use_prepend_prompt", True) is not False else "",
                 clip.get("prompt") if "clip" in includes else "",
@@ -265,7 +254,7 @@ class CAP_DataJsonClipParser:
             clean = (self._strip_comment_lines(part or "").strip() for part in parts)
             prompt = "\n\n".join(part for part in clean if part)
         else:
-            prompt = self._compose_legacy_prompt(clip, global_prompt, materials, style_prompt,
+            prompt = self._compose_legacy_prompt(clip, global_prompt, style_prompt,
                                                  non_diegetic_music, negative_prompt, prompt_concat_order)
         if clip.get("clip_role") == "first_last":
             prompt = strip_frame_markers(prompt)
@@ -273,10 +262,9 @@ class CAP_DataJsonClipParser:
             prompt = strip_video_markers(prompt)
         if "@" not in prompt or materials is None:
             return prompt
-        includes = self._timeline_prompt_includes(clip) if timeline else clip.get("prompt_includes") or []
-        return self._resolve_prompt_mentions(prompt, clip, materials, automatic="resource" in includes)
+        return self._resolve_prompt_mentions(prompt, clip, materials)
 
-    def _resolve_prompt_mentions(self, prompt, clip, materials, *, automatic=False):
+    def _resolve_prompt_mentions(self, prompt, clip, materials):
         # Standalone Clip JSON can carry the image directly on the reference.
         rows = {}
         images = []
@@ -293,8 +281,6 @@ class CAP_DataJsonClipParser:
                 # A mixed reference still has a separate description for each original @name.
                 for name, text in (row.get("prompt_descriptions") or {}).items():
                     rows[("alias", name)] = dict(name=name, setting_description=text, kind=row["kind"])
-                if isinstance(ref, dict) and ref.get("use_prompt") is False:
-                    row = dict(row, use_prompt=False)
                 rows[mid or row.get("file") or row.get("name")] = row
 
         # Background runs can have only the file reference. Read its metadata lazily
@@ -306,26 +292,15 @@ class CAP_DataJsonClipParser:
             path = self._resolved_material_path(row.get("id") or row["file"], rows, row["file"])
             return read_asset_metadata(path, row.get("kind", "image"))["description"] if os.path.isfile(path) else ""
 
-        prompt = append_subject_descriptions(prompt, rows.values(), automatic=automatic, description_for=description_for)
+        prompt = expand_description_markers(prompt, rows.values(), description_for=description_for)
         if clip.get("agent") == "Bernini":
             return compile_bernini_mentions(prompt, images)
         return prompt
 
-    def _compose_legacy_prompt(self, clip, global_prompt, materials, style_prompt, non_diegetic_music,
+    def _compose_legacy_prompt(self, clip, global_prompt, style_prompt, non_diegetic_music,
                                negative_prompt, prompt_concat_order):
         includes = set(self._clip_prompt_includes(clip))
         order = self._normalize_prompt_concat_order(prompt_concat_order)
-        materials = materials if isinstance(materials, dict) else {}
-        media_parts = []
-        refs = self._ref_list(clip.get("images")) + self._ref_list(clip.get("videos"))
-        for ref in refs:
-            if isinstance(ref, dict) and ref.get("use_prompt") is False:
-                continue
-            mid = self._ref_id(ref)
-            row = materials.get(mid) if mid else None
-            text = self._strip_comment_lines(row.get("setting_description") or "").strip() if isinstance(row, dict) else ""
-            if text:
-                media_parts.append(text)
         texts = {
             "global": self._strip_comment_lines(global_prompt).strip(),
             "style": self._strip_comment_lines(style_prompt).strip(),
@@ -333,7 +308,6 @@ class CAP_DataJsonClipParser:
             "detailed_description": self._strip_comment_lines(
                 clip.get("detailed_description") or clip.get("ai_prompt") or ""
             ).strip(),
-            "media": "\n\n".join(media_parts),
             "non_diegetic_music": self._strip_comment_lines(non_diegetic_music).strip(),
             "negative": self._strip_comment_lines(negative_prompt).strip(),
         }
@@ -597,13 +571,13 @@ class CAP_DataJsonClipParser:
             out["style_prompt"] = style_prompt if isinstance(style_prompt, str) else ""
             out["non_diegetic_music"] = non_diegetic_music if isinstance(non_diegetic_music, str) else ""
             out["negative_prompt"] = negative_prompt if isinstance(negative_prompt, str) else ""
-        includes = self._clip_prompt_includes(out)
         if prepend_prompt is not None or append_prompt is not None:
-            includes = self._timeline_prompt_includes(out)
+            includes = _timeline_prompt_includes(out)
             out.pop("detailed_description", None)
             out.pop("ai_prompt", None)
             out.pop("prompt_concat_order", None)
         else:
+            includes = self._clip_prompt_includes(out)
             out["prompt_concat_order"] = self._normalize_prompt_concat_order(prompt_concat_order)
         out["prompt_includes"] = includes
         images = []
@@ -621,8 +595,6 @@ class CAP_DataJsonClipParser:
             entry = self._visual_ref_entry(ref, materials)
             if entry is None:
                 continue
-            if isinstance(ref, dict) and ref.get("use_prompt") is False:
-                entry["use_prompt"] = False
             _remember(entry.get("id"))
             if entry.get("kind") == "video":
                 videos.append(entry)

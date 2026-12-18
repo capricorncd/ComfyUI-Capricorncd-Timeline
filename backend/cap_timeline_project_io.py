@@ -292,8 +292,14 @@ def _migrate_setting_prompts(project: dict) -> None:
         project.pop(f"{key}_prefix_line", None)
 
 
+def _timeline_prompt_includes(clip: dict) -> list[str]:
+    raw = clip.get("prompt_includes")
+    if not isinstance(raw, list) or any(str(key).strip() in ("clip", "ai", "detailed_description") for key in raw):
+        return ["clip"]
+    return []
+
+
 def _normalize_timeline_prompt_selection(project: dict) -> None:
-    allowed = ("resource", "clip")
     settings = project.get("settings")
     if isinstance(settings, dict):
         settings.pop("prompt_concat_order", None)
@@ -303,20 +309,7 @@ def _normalize_timeline_prompt_selection(project: dict) -> None:
         for clip in track.get("clips") or []:
             if not isinstance(clip, dict):
                 continue
-            raw = clip.get("prompt_includes")
-            selected = set()
-            if isinstance(raw, list):
-                for value in raw:
-                    raw_key = str(value)
-                    key = "clip" if raw_key in {"ai", "detailed_description"} else (
-                        "resource" if raw_key == "media" else raw_key
-                    )
-                    if key in allowed:
-                        selected.add(key)
-                includes = [key for key in allowed if key in selected]
-            else:
-                includes = ["clip"]
-            clip["prompt_includes"] = includes
+            clip["prompt_includes"] = _timeline_prompt_includes(clip)
             if "use_prepend_prompt" not in clip:
                 clip["use_prepend_prompt"] = clip.get("use_global_prompt", True) is not False
             if "use_append_prompt" not in clip:

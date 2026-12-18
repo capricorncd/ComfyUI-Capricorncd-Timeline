@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from test_h3_context_media import media
 from test_h3_timing import h3
+from test_prompt_import import timeline_prompt_includes
 
 spec = importlib.util.spec_from_file_location('h3_keyframe_runs', Path(__file__).resolve().parents[1] / 'backend/h3_keyframe_runs.py')
 module = importlib.util.module_from_spec(spec)
@@ -237,15 +238,10 @@ class KeyframeRunTests(unittest.TestCase):
         module.expand_keyframe_runs(data)
         tree = ast.parse((Path(__file__).resolve().parents[1] / 'backend/cap_data_json_parser.py').read_text(encoding='utf-8'))
         cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'CAP_DataJsonClipParser')
-        methods = [node for node in cls.body if isinstance(node, ast.FunctionDef)
-                   and node.name in {'_compose_prompt', '_timeline_prompt_includes', '_ref_id'}]
-        scope = {}
+        methods = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == '_compose_prompt']
+        scope = dict(_timeline_prompt_includes=timeline_prompt_includes)
         exec(compile(ast.Module(body=methods, type_ignores=[]), '<prompt>', 'exec'), scope)
-        parser = SimpleNamespace(_clip_prompt_includes=lambda row: row['prompt_includes'],
-                                 _normalize_prompt_concat_order=lambda value: ['global', 'clip'],
-                                 _strip_comment_lines=lambda text: text,
-                                 _ref_list=lambda value: [],
-                                 _timeline_prompt_includes=lambda row: scope['_timeline_prompt_includes'](None, row))
+        parser = SimpleNamespace(_strip_comment_lines=lambda text: text)
         for row, expected in zip(data['clips'], ['keyframe text', 'base']):
             self.assertEqual(row['auto_prompt'], expected == 'keyframe text')
             self.assertNotIn('h3_generated_prompt', row)

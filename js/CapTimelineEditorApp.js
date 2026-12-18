@@ -71,7 +71,7 @@ import { isEditingField, normalizePlaybackRate } from "./timeline/utils.js";
 import { normalizeVolumePoints, migrateAudioFades, volumeAt } from "./timeline/AudioEnvelope.js";
 import { parseTimecode, formatTimecode, frameIndexFromSecs, encodeClipTimingMs, decodeClipTimingSecs } from "./timecode.js";
 import "./components/Tag.js";
-import { NEXT_MENTION, SUBJECT_LINE, stripPromptComments } from "./prompt_text.js";
+import { NEXT_MENTION, stripPromptComments } from "./prompt_text.js";
 import { undoRichPrompt, attachRichPromptHandler, setRichPromptValue, resolvePromptTextarea, updateRichPromptMirror, replaceRichPromptRange } from "./components/RichPrompt.js";
 import { loadExtensionCss, showCapConfirm, showCapAlert } from "./cap_ui.js";
 import { iconHtml } from "./cap_icons.js";
@@ -144,11 +144,7 @@ function workflowName(workflow) {
     return String(workflow?.path || workflow?.filename || "").split(/[\\/]/).pop().replace(/(?:\.app)?\.json$/i, "").trim();
 }
 
-/** Clip prompt and inline image descriptions stored in clip.prompt_includes. */
-const PROMPT_PART_KEYS = ["resource", "clip"];
-const PROMPT_PART_KEY_SET = new Set(PROMPT_PART_KEYS);
-const PROMPT_TOGGLE_KEYS = ["prepend_prompt", ...PROMPT_PART_KEYS, "append_prompt"];
-const PROMPT_TOGGLE_KEY_SET = new Set(PROMPT_TOGGLE_KEYS);
+const PROMPT_TOGGLE_KEY_SET = new Set(["prepend_prompt", "clip", "append_prompt"]);
 const DEFAULT_PROMPT_INCLUDES = ["clip"];
 const WATERMARK_FIXED_POSITIONS = [
     "top-left", "top-center", "top-right",
@@ -447,45 +443,14 @@ function mediaUid() {
     return `md_${Math.random().toString(36).slice(2, 11)}`;
 }
 
-function normalizePromptIncludes(raw, { useAiPrompt, migrateLegacyFlags = false } = {}) {
-    if (Array.isArray(raw)) {
-        const seen = new Set();
-        for (const value of raw) {
-            const rawKey = String(value || "").trim();
-            const key = rawKey === "ai" || rawKey === "detailed_description"
-                ? "clip"
-                : rawKey === "media" ? "resource" : rawKey;
-            if (!PROMPT_PART_KEY_SET.has(key) || seen.has(key)) continue;
-            seen.add(key);
-        }
-        // Old projects used separate clip/detailed_description parts and use_* flags.
-        if (migrateLegacyFlags) {
-            const hasNewKeys = seen.has("clip");
-            if (!hasNewKeys) {
-                seen.add("clip");
-            }
-        }
-        return PROMPT_PART_KEYS.filter((k) => seen.has(k));
-    }
-    if (migrateLegacyFlags || useAiPrompt !== undefined) {
-        return ["clip"];
-    }
-    return [...DEFAULT_PROMPT_INCLUDES];
+function normalizePromptIncludes(raw) {
+    if (!Array.isArray(raw)) return [...DEFAULT_PROMPT_INCLUDES];
+    return raw.some(key => ["clip", "ai", "detailed_description"].includes(String(key).trim())) ? ["clip"] : [];
 }
 
 function promptIncludesFromClipJson(c) {
-    if (!c || typeof c !== "object") return [...DEFAULT_PROMPT_INCLUDES];
-    const migrateLegacyFlags = ("use_ai_prompt" in c) || ("use_global_prompt" in c);
-    if (Array.isArray(c.prompt_includes)) {
-        return normalizePromptIncludes(c.prompt_includes, {
-            useAiPrompt: c.use_ai_prompt,
-            migrateLegacyFlags,
-        });
-    }
-    return normalizePromptIncludes(null, {
-        useAiPrompt: c.use_ai_prompt,
-        migrateLegacyFlags: true,
-    });
+    if (c && ("use_ai_prompt" in c || "use_global_prompt" in c)) return ["clip"];
+    return normalizePromptIncludes(c?.prompt_includes);
 }
 
 function defaultImageMeta(trackIndex = 0) {
@@ -5009,7 +4974,6 @@ export class CapTimelineEditorApp {
                     <div class="cat-te-prompt-includes-label">${T("prompt_includes_label")}</div>
                     <div class="cat-te-prompt-includes-chips" role="group">
                       <cap-button class="cat-te-prompt-include-chip" data-include="prepend_prompt" title="${T("prompt_include_prepend_title")}">${T("prompt_include_prepend")}</cap-button>
-                      <cap-button class="cat-te-prompt-include-chip" data-include="resource" title="${T("prompt_include_media_title")}">${T("prompt_include_media")}</cap-button>
                       <cap-button class="cat-te-prompt-include-chip" data-include="clip" title="${T("prompt_include_clip_title")}">${T("prompt_include_clip")}</cap-button>
                       <cap-button class="cat-te-prompt-include-chip" data-include="append_prompt" title="${T("prompt_include_append_title")}">${T("prompt_include_append")}</cap-button>
                     </div>
@@ -21879,57 +21843,25 @@ export class CapTimelineEditorApp {
         let prompt = parts.join("\n\n");
         if (m.clipRole === "first_last") prompt = prompt.replace(/<(?:ff|ef)>[^\S\r\n]*(?=@)/gi, "");
         if (m.agent === "Bernini") prompt = prompt.replace(/<(?:sv|rv)>[^\S\r\n]*(?=@)/gi, "");
-        const automatic = includes.includes("resource");
-        if (!prompt.includes("@")) return prompt;
-        // Paired H3 dialogue can span mentions and line breaks.
-        const markers = [...prompt.matchAll(/<d>(?!(?:(?!<d>).)*<\/d>)/gis)].map(match => match.index);
-        if (!automatic && !markers.length) return prompt;
+        if (!prompt.includes("@") || !/<d>/i.test(prompt)) return prompt;
 
-        const items = new Map(this._clipItems(m).map(item => [item.id, item]));
+        const disabled = new Set(this._clipItems(m).filter(item => item.enabled === false).map(item => item.id));
         const assets = this._projectResources.map(row => ({
             name: String(row.name || row.file.split(/[\\/]/).pop()).trim(), row,
         })).filter(asset => prompt.includes("@" + asset.name));
-        let offset = 0;
-        return prompt.split("\n").map(line => {
-            const start = offset;
-            offset += line.length + 1;
-            const autoLine = automatic && SUBJECT_LINE.test(line);
-            if (!autoLine && !/<d>/i.test(line)) return line;
-            // Each @name owns the text up to the next mention. An explicit position
-            // overrides automatic placement for this mention even with the toggle off.
-            let result = "";
-            let cursor = 0;
-            for (const {assets: matches, end} of assetMentionRanges(line, assets)) {
-                if (matches.length !== 1) continue;
-                const {row} = matches[0];
-                const item = items.get(row.id);
-                if (item?.enabled === false) continue;
-                const next = line.slice(end).search(NEXT_MENTION);
-                const stop = next < 0 ? line.length : end + next;
-                const tail = line.slice(end, stop);
-                const explicit = markers.filter(pos => start + end <= pos && pos < start + stop);
-                if (!explicit.length && (!autoLine || row.kind !== "image" || item?.useMediaPrompt === false)) continue;
-                const description = this._stripPromptComments(row.setting_description)
-                    .split("\n").map(part => part.trim()).filter(Boolean).join(" ");
-                let expanded;
-                if (explicit.length) {
-                    expanded = tail;
-                    for (const marker of explicit.reverse()) {
-                        const pos = marker - start - end;
-                        expanded = expanded.slice(0, pos) + description + expanded.slice(pos + 3);
-                    }
-                    // Preserve the @name boundary when the marker directly follows it.
-                    if (/^[\p{L}\p{N}_]/u.test(expanded)) expanded = " " + expanded;
-                } else if (description && !tail.includes(description)) {
-                    expanded = tail.trimEnd() + " " + description + (next < 0 ? "" : " ");
-                } else {
-                    continue;
-                }
-                result += line.slice(cursor, end) + expanded;
-                cursor = stop;
-            }
-            return result + line.slice(cursor);
-        }).join("\n");
+        // Paired H3 dialogue can span mentions and line breaks.
+        return prompt.replace(/<d>(?!(?:(?!<d>).)*<\/d>)/gis, (marker, offset) => {
+            const before = prompt.slice(prompt.lastIndexOf("\n", offset) + 1, offset);
+            const last = assetMentionRanges(before, assets).at(-1);
+            if (last?.assets.length !== 1 || NEXT_MENTION.test(before.slice(last.end))) return marker;
+            const {row} = last.assets[0];
+            if (disabled.has(row.id)) return marker;
+            const description = this._stripPromptComments(row.setting_description)
+                .split("\n").map(part => part.trim()).filter(Boolean).join(" ");
+            // Keep @name recognizable when the marker touches it.
+            const adjacent = last.end === before.length && /^[\p{L}\p{N}_]/u.test(description || prompt[offset + marker.length] || "");
+            return adjacent ? " " + description : description;
+        });
     }
 
     _refreshFinalPromptDisplay(clip = this._selClip, meta = null) {
@@ -22911,11 +22843,7 @@ export class CapTimelineEditorApp {
         } else if (key === "append_prompt") {
             m.useAppendPrompt = m.useAppendPrompt === false;
         } else {
-            const current = normalizePromptIncludes(m.promptIncludes);
-            const next = current.includes(key)
-                ? current.filter((k) => k !== key)
-                : [...current, key];
-            m.promptIncludes = PROMPT_PART_KEYS.filter((k) => next.includes(k));
+            m.promptIncludes = normalizePromptIncludes(m.promptIncludes).includes("clip") ? [] : ["clip"];
         }
         this._setPromptIncludesEnabled(true, m.promptIncludes, m.usePrependPrompt, m.useAppendPrompt);
         this._refreshFinalPromptDisplay();

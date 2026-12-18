@@ -11,7 +11,8 @@ import shutil
 
 import torch
 import folder_paths
-from .h3_prompt_mentions import (compile_bernini_mentions, prompt_reference_rows, refmod_reference_rows,
+from .cap_data_json_parser import CAP_DataJsonClipParser
+from .h3_prompt_mentions import (prompt_reference_rows, refmod_reference_rows,
                                  resolve_frame_mentions, resolve_video_mentions, strip_frame_markers)
 from .audio_envelope import apply_volume_points, normalize_volume_points
 from .media_speed import playback_rate
@@ -195,6 +196,7 @@ def _material_row(row: dict, resolve_media) -> dict | None:
         **({"video_trim": dict(row["video_trim"])} if isinstance(row.get("video_trim"), dict) else {}),
         **({"reference_timeline": True} if row.get("reference_timeline") else {}),
         **({"prompt_aliases": list(row["prompt_aliases"])} if row.get("prompt_aliases") else {}),
+        **({"prompt_descriptions": row["prompt_descriptions"]} if row.get("prompt_descriptions") else {}),
     }
     try:
         stars = int(row.get("stars"))
@@ -887,19 +889,20 @@ class CAP_TimelineEditor:
                     ext_start, ext_end, audio_clips, resolve_media, project, materials, seen_materials,
                 ) if use_audio_track_audio else [],
             }
-            if agent == "Bernini" and "@" in runtime_row["prompt"]:
-                rows = {entry["id"]: entry["row"] for entry in entries if entry["enabled"] and entry["id"]}
-                if clip_role == "first_last":
-                    # Bind @names before the imageN conversion makes them unavailable.
-                    runtime_row = resolve_frame_mentions(runtime_row, rows, prepend_prompt, append_prompt)
-                    runtime_row["prompt"] = strip_frame_markers(runtime_row["prompt"])
-                runtime_row["prompt"] = compile_bernini_mentions(runtime_row["prompt"], rows.values())
             if intervals:
                 runtime_row["keyframe_inputs"] = inputs
                 runtime_row["keyframe_track_audios"] = runtime_row["audios"][:] if use_audio_track_audio else self._audio_slices(
                     ext_start, ext_end, audio_clips, resolve_media, project, materials, seen_materials)
             audio_ids = {row.get("id") for row in runtime_row["audios"]}
             runtime_row["audios"].extend(ref for ref in inputs[0]["audios"] if ref["id"] not in audio_ids)
+            if agent == "Bernini" and "@" in runtime_row["prompt"]:
+                rows = {entry["id"]: entry["row"] for entry in entries if entry["enabled"] and entry["id"]}
+                if clip_role == "first_last":
+                    # Bind @names before the imageN conversion makes them unavailable.
+                    runtime_row = resolve_frame_mentions(runtime_row, rows, prepend_prompt, append_prompt)
+                    runtime_row["prompt"] = strip_frame_markers(runtime_row["prompt"])
+                rows.update((ref["id"], ref) for ref in audio_refs)
+                runtime_row["prompt"] = CAP_DataJsonClipParser()._resolve_prompt_mentions(runtime_row["prompt"], runtime_row, rows)
             if use_clip_video_name:
                 clip_id_safe = _safe_filename_part(source_clip_id, "clip")
                 runtime_row["output_video"] = (

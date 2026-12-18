@@ -89,11 +89,11 @@ Importing, restoring and exporting Schema 4 projects preserves Clip prompts and 
 
 Use **Settings → Include Prompts** to select the global prefix, asset descriptions, Clip prompt and global suffix. **Full Prompt** shows the composed text without `//` comment lines and leaves the editable fields unchanged.
 
-Reference an image with `@name` in a Clip or keyframe `<Subject N>` definition. The description saved in the timeline asset settings takes priority. Background generation reads the description from image metadata only when the saved text is missing.
+Reference an asset with `@name` on any line of a Clip or keyframe prompt. The description saved in the timeline asset settings takes priority. Background generation reads the description from image metadata only when the saved text is missing.
 
-- With **Asset description** enabled, each image’s description appears before the next `@name` or at the end of the line for the last image.
-- Type `<d>` or `<D>` after `@name`, or choose **`<d>` Image description placeholder** from **Insert reference description**. This works with the option off and overrides automatic placement for that mention when it is on. For example, `<Subject 1>: @Hero. <d> At the window.` becomes `<Subject 1>: @Hero. Black hair, white shirt. At the window.` Paired `<d>…</d>` tags still mark dialogue and lyrics.
-- Mentions in ordinary prose add no descriptions. H3 replaces each name with its assigned reference tag and keeps the surrounding text.
+- With **Asset description** enabled, automatic placement applies only to `<Subject N>` lines. Each image’s description appears before the next `@name` or at the end of the line for the last image.
+- Type `<d>` or `<D>` after `@name`, or choose **`<d>` Asset description placeholder** from **Insert reference description**. This works with the option off and overrides automatic placement for that mention when it is on. Each marker uses the closest preceding mention on the same line. In `@Alice turns toward @Bob (<d>).`, only Bob’s description appears in parentheses. Paired `<d>…</d>` tags still mark dialogue and lyrics.
+- In ordinary prose, mentions without a marker remain unchanged. Descriptions expand before the model replaces names with reference tags such as Bernini’s `image0`.
 
 Rich prompt fields: with no text selected, **Ctrl+C** copies the current logical line; pasting that line with no selection inserts it below the current line. Text copied from a selection or another application pastes at the cursor. Pasting over a selection replaces it normally. Agent Prompt and Prompt Skill fields use the same editor: Ctrl+/ toggles `//` comments, which are omitted when generating. Markdown headings remain active text.
 

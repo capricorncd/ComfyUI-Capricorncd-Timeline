@@ -10,7 +10,7 @@ import { iconHtml } from '../cap_icons.js';
 import { t } from '../i18n/prompt_templates.js';
 import { replaceRichPromptRange } from './RichPrompt.js';
 import { assetMentionRanges } from './InlinePromptEditor.js';
-import { NEXT_MENTION, SUBJECT_LINE, stripPromptComments } from '../prompt_text.js';
+import { isPromptComment, NEXT_MENTION, stripPromptComments } from '../prompt_text.js';
 import { readPromptTemplates, writePromptTemplates, sortPromptTemplates, mergePromptTemplates } from '../editor/PromptTemplates.js';
 
 export function mentionedPromptAssets(text, assets) {
@@ -96,9 +96,9 @@ export class PromptTemplateActions extends HTMLElement {
             }));
             const before = ta.value.slice(0, selection[0]);
             const line = before.slice(before.lastIndexOf('\n') + 1);
-            if (SUBJECT_LINE.test(line)) {
+            if (!isPromptComment(line)) {
                 const last = assetMentionRanges(line, assets).at(-1);
-                if (last?.assets.length === 1 && last.assets[0].kind === 'image' && !NEXT_MENTION.test(line.slice(last.end))) {
+                if (last?.assets.length === 1 && !last.assets[0].refmod && !NEXT_MENTION.test(line.slice(last.end))) {
                     items.unshift({label: t('description_marker'), icon: 'insert', fn: () => insert('<d>')}, {separator: true});
                 }
             }

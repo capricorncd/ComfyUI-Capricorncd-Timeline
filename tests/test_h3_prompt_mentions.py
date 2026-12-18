@@ -20,7 +20,7 @@ class MentionTests(unittest.TestCase):
         tree = ast.parse((path.parent / 'cap_data_json_parser.py').read_text(encoding='utf-8'))
         parser = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CAP_DataJsonClipParser')
         methods = {'_compose_prompt', '_compose_legacy_prompt', '_timeline_prompt_includes', '_strip_comment_lines',
-                   '_ref_list', '_ref_id', '_resolved_material_path'}
+                   '_ref_list', '_ref_id', '_resolved_material_path', '_resolve_prompt_mentions'}
         parser.body = [n for n in parser.body if isinstance(n, ast.FunctionDef) and n.name in methods]
         scope = dict(os=os, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
                      append_subject_descriptions=h3.append_subject_descriptions,
@@ -108,7 +108,7 @@ class MentionTests(unittest.TestCase):
         compose = self.make_parser()._compose_prompt
         assets = {'a': dict(name='若曦', setting_description='黑发。'), 'b': dict(name='音沐', setting_description='红发。')}
         raw = '<Subject 1>: @若曦.<d> aaa bb cccc。 @音沐. @若曦.<D> 右侧。\nsummary: @若曦.<d>'
-        explicit = '<Subject 1>: @若曦.黑发。 aaa bb cccc。 @音沐. @若曦.黑发。 右侧。\nsummary: @若曦.<d>'
+        explicit = '<Subject 1>: @若曦.黑发。 aaa bb cccc。 @音沐. @若曦.黑发。 右侧。\nsummary: @若曦.黑发。'
         for automatic in (False, True):
             clip = dict(prompt=raw, images=['a', 'b'], prompt_includes=['clip', 'resource'] if automatic else ['clip'])
             full = compose(clip, '', assets, prepend_prompt='')
@@ -119,6 +119,27 @@ class MentionTests(unittest.TestCase):
             self.assertEqual(compiled, expected.replace('@若曦', '<Picture 2>').replace('@音沐', '<Picture 1>'))
         clip.update(prompt='<Subject 2>: @若曦<D> <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>', prompt_includes=['clip'])
         self.assertEqual(compose(clip, '', assets, prepend_prompt=''), '<Subject 2>: @若曦 黑发。 <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>')
+
+    def test_plain_text_uses_only_the_nearest_asset_on_the_same_line(self):
+        compose = self.make_parser()._compose_prompt
+        assets = {'a': dict(name='若曦', setting_description='黑发'),
+                  'b': dict(name='音沐', setting_description='红发'),
+                  'v': dict(kind='video', name='动作', setting_description='挥手'),
+                  's': dict(kind='audio', name='音乐', setting_description='弦乐')}
+        raw = '@若曦 看向 @音沐，<d>，<D>。@动作 <d> @音乐 <d>\n<d> @若曦<d> @未知 <d>\n@若曦 说 <d>[Chinese]你好</d>'
+        expected = '@若曦 看向 @音沐，红发，红发。@动作 挥手 @音乐 弦乐\n<d> @若曦 黑发 @未知 <d>\n@若曦 说 <d>[Chinese]你好</d>'
+        clip = dict(prompt=raw, images=['a', dict(id='b', use_prompt=False)], videos=['v'], audios=[dict(id='s')])
+        for agent in ('MiniMaxH3', 'Bernini', 'LTX'):
+            clip['agent'] = agent
+            actual = compose(clip, '', assets, prepend_prompt='@音沐 <d>', append_prompt='<d>')
+            full = '@音沐 红发\n\n' + expected + '\n\n<d>'
+            if agent == 'Bernini':
+                full = full.replace('@若曦', 'image0').replace('@音沐', 'image1')
+            self.assertEqual(actual, full)
+            self.assertEqual(clip['prompt'], raw)
+        clip['prompt'] = '@若曦 <d> 说 <d>[Chinese]你好\n@音沐，早上好</d>。@动作 <D>'
+        self.assertEqual(compose(clip, '', assets, prepend_prompt=''),
+                         '@若曦 黑发 说 <d>[Chinese]你好\n@音沐，早上好</d>。@动作 挥手')
 
     def test_background_prefers_edited_description_and_only_reads_missing_image_once(self):
         read = Mock(return_value={'description': '图片描述。'})

@@ -21864,8 +21864,7 @@ export class CapTimelineEditorApp {
         return stripPromptComments(text).trim();
     }
 
-    // Expand image metadata only in the composed text. Keep editable @mentions
-    // intact so changes to the image description also reach the next run.
+    // Keep editable @mentions intact so changes to the description reach the next run.
     _composeFinalPrompt(clip, meta = null) {
         if (!clip) return "";
         const m = meta || this._ensureClipMeta(clip);
@@ -21881,36 +21880,47 @@ export class CapTimelineEditorApp {
         if (m.clipRole === "first_last") prompt = prompt.replace(/<(?:ff|ef)>[^\S\r\n]*(?=@)/gi, "");
         if (m.agent === "Bernini") prompt = prompt.replace(/<(?:sv|rv)>[^\S\r\n]*(?=@)/gi, "");
         const automatic = includes.includes("resource");
-        // Keep paired H3 dialogue tags intact, matching backend/h3_prompt_mentions.py.
-        const placeholder = /<d>(?!(?:(?!<d>).)*<\/d>)/gi;
-        if (!prompt.includes("@") || (!automatic && prompt.search(placeholder) < 0)) return prompt;
+        if (!prompt.includes("@")) return prompt;
+        // Paired H3 dialogue can span mentions and line breaks.
+        const markers = [...prompt.matchAll(/<d>(?!(?:(?!<d>).)*<\/d>)/gis)].map(match => match.index);
+        if (!automatic && !markers.length) return prompt;
 
-        const excluded = new Set(this._clipItems(m)
-            .filter(item => item.enabled === false || item.useMediaPrompt === false).map(item => item.id));
+        const items = new Map(this._clipItems(m).map(item => [item.id, item]));
         const assets = this._projectResources.map(row => ({
             name: String(row.name || row.file.split(/[\\/]/).pop()).trim(), row,
         })).filter(asset => prompt.includes("@" + asset.name));
+        let offset = 0;
         return prompt.split("\n").map(line => {
-            if (!SUBJECT_LINE.test(line)) return line;
+            const start = offset;
+            offset += line.length + 1;
+            const autoLine = automatic && SUBJECT_LINE.test(line);
+            if (!autoLine && !/<d>/i.test(line)) return line;
             // Each @name owns the text up to the next mention. An explicit position
-            // overrides automatic placement for this image only, even with the toggle off.
+            // overrides automatic placement for this mention even with the toggle off.
             let result = "";
             let cursor = 0;
             for (const {assets: matches, end} of assetMentionRanges(line, assets)) {
                 if (matches.length !== 1) continue;
                 const {row} = matches[0];
-                if (row.kind !== "image" || excluded.has(row.id)) continue;
+                const item = items.get(row.id);
+                if (item?.enabled === false) continue;
                 const next = line.slice(end).search(NEXT_MENTION);
                 const stop = next < 0 ? line.length : end + next;
                 const tail = line.slice(end, stop);
+                const explicit = markers.filter(pos => start + end <= pos && pos < start + stop);
+                if (!explicit.length && (!autoLine || row.kind !== "image" || item?.useMediaPrompt === false)) continue;
                 const description = this._stripPromptComments(row.setting_description)
                     .split("\n").map(part => part.trim()).filter(Boolean).join(" ");
                 let expanded;
-                if (tail.search(placeholder) >= 0) {
-                    expanded = tail.replace(placeholder, () => description);
+                if (explicit.length) {
+                    expanded = tail;
+                    for (const marker of explicit.reverse()) {
+                        const pos = marker - start - end;
+                        expanded = expanded.slice(0, pos) + description + expanded.slice(pos + 3);
+                    }
                     // Preserve the @name boundary when the marker directly follows it.
                     if (/^[\p{L}\p{N}_]/u.test(expanded)) expanded = " " + expanded;
-                } else if (automatic && description && !tail.includes(description)) {
+                } else if (description && !tail.includes(description)) {
                     expanded = tail.trimEnd() + " " + description + (next < 0 ? "" : " ");
                 } else {
                     continue;

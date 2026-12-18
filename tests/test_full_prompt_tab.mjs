@@ -66,14 +66,22 @@ assert.equal(app.aiSrcText.value, 'Style\n\n' + raw.replace('@若曦.', '@若曦
     .replace('@若曦 A、@背景(2).png。', '@若曦 A、 短发。 @背景(2).png。 球场。') + '\n\nSound');
 assert.equal(app._promptManagerValue('clip', clip), raw);
 const mixed = '<Subject 1>: @若曦.<d> aaa bb cccc。 @若曦 A. @背景(2).png.<D> 镜头。\nsummary: @若曦.<d>';
-const explicit = '<Subject 1>: @若曦.黑发。 白衣。 aaa bb cccc。 @若曦 A. @背景(2).png.球场。 镜头。\nsummary: @若曦.<d>';
+const explicit = '<Subject 1>: @若曦.黑发。 白衣。 aaa bb cccc。 @若曦 A. @背景(2).png.球场。 镜头。\nsummary: @若曦.黑发。 白衣。';
 for (const enabled of [false, true]) {
     const input = {...meta, prompt: mixed, promptIncludes: enabled ? ['clip', 'resource'] : ['clip']};
     const expected = enabled ? explicit.replace('@若曦 A.', '@若曦 A. 短发。') : explicit;
     assert.equal(app._composeFinalPrompt(clip, input), 'Style\n\n' + expected + '\n\nSound');
     assert.equal(input.prompt, mixed);
 }
+const prose = '@若曦 走到 @若曦 A 身旁，<d>，<D> @舞蹈 <d>\n<d> @若曦<d> @未知 <d>\n@若曦 说 <d>[Chinese]你好</d>';
+assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: prose, agent: 'Bernini', promptIncludes: ['clip']}),
+    'Style\n\n@若曦 走到 @若曦 A 身旁，短发。，短发。 @舞蹈 video\n<d> @若曦 黑发。 白衣。 @未知 <d>\n@若曦 说 <d>[Chinese]你好</d>\n\nSound');
+const spoken = '@若曦 <d> 说 <d>[Chinese]你好\n@若曦 A，早上好</d>。@舞蹈 <D>';
+assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: spoken}),
+    'Style\n\n@若曦 黑发。 白衣。 说 <d>[Chinese]你好\n@若曦 A，早上好</d>。@舞蹈 video\n\nSound');
 const repeated = '<Subject 2>: @若曦. 左边 @若曦. 右边';
+assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: '@不使用 <d> @禁用 <d>'}),
+    'Style\n\n@不使用 hidden @禁用 <d>\n\nSound', 'an explicit marker overrides automatic placement, but a disabled asset stays disabled');
 assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: repeated}),
     'Style\n\n<Subject 2>: @若曦. 左边 黑发。 白衣。 @若曦. 右边 黑发。 白衣。\n\nSound');
 const exact = '<Subject 3>: @若曦<D> <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>';

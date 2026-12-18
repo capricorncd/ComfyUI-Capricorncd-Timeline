@@ -273,22 +273,29 @@ class CAP_DataJsonClipParser:
             prompt = strip_video_markers(prompt)
         if "@" not in prompt or materials is None:
             return prompt
-        if clip.get("agent") == "Bernini":
-            # Shared prompts can refer to a different image slot in each clip.
-            refs = self._ref_list(clip.get("images"))
-            rows = (materials.get(self._ref_id(ref), ref) for ref in refs
-                    if not isinstance(ref, dict) or ref.get("enabled") is not False)
-            return compile_bernini_mentions(prompt, rows)
+        includes = self._timeline_prompt_includes(clip) if timeline else clip.get("prompt_includes") or []
+        return self._resolve_prompt_mentions(prompt, clip, materials, automatic="resource" in includes)
 
+    def _resolve_prompt_mentions(self, prompt, clip, materials, *, automatic=False):
         # Standalone Clip JSON can carry the image directly on the reference.
         rows = {}
-        for ref in self._ref_list(clip.get("images")) + self._ref_list(clip.get("videos")):
-            if isinstance(ref, dict) and (ref.get("use_prompt") is False or ref.get("enabled") is False):
-                continue
-            mid = self._ref_id(ref)
-            row = materials.get(mid, ref)
-            if isinstance(row, dict):
-                rows[mid or row.get("file")] = row
+        images = []
+        for key in ("images", "videos", "audios"):
+            for ref in self._ref_list(clip.get(key)):
+                if isinstance(ref, dict) and ref.get("enabled") is False:
+                    continue
+                mid = self._ref_id(ref)
+                row = materials.get(mid, ref)
+                if not isinstance(row, dict):
+                    continue
+                if key == "images":
+                    images.append(row)
+                # A mixed reference still has a separate description for each original @name.
+                for name, text in (row.get("prompt_descriptions") or {}).items():
+                    rows[("alias", name)] = dict(name=name, setting_description=text, kind=row["kind"])
+                if isinstance(ref, dict) and ref.get("use_prompt") is False:
+                    row = dict(row, use_prompt=False)
+                rows[mid or row.get("file") or row.get("name")] = row
 
         # Background runs can have only the file reference. Read its metadata lazily
         # and never merge an old embedded description into the edited timeline text.
@@ -297,11 +304,12 @@ class CAP_DataJsonClipParser:
             if description or not row.get("file"):
                 return description
             path = self._resolved_material_path(row.get("id") or row["file"], rows, row["file"])
-            return read_asset_metadata(path, "image")["description"] if os.path.isfile(path) else ""
+            return read_asset_metadata(path, row.get("kind", "image"))["description"] if os.path.isfile(path) else ""
 
-        includes = self._timeline_prompt_includes(clip) if timeline else clip.get("prompt_includes") or []
-        return append_subject_descriptions(prompt, rows.values(), automatic="resource" in includes,
-                                           description_for=description_for)
+        prompt = append_subject_descriptions(prompt, rows.values(), automatic=automatic, description_for=description_for)
+        if clip.get("agent") == "Bernini":
+            return compile_bernini_mentions(prompt, images)
+        return prompt
 
     def _compose_legacy_prompt(self, clip, global_prompt, materials, style_prompt, non_diegetic_music,
                                negative_prompt, prompt_concat_order):
@@ -638,7 +646,7 @@ class CAP_DataJsonClipParser:
         if out.get("agent") == "Bernini":
             for key in ("prompt", "prepend_prompt", "append_prompt"):
                 if "@" in (out.get(key) or ""):
-                    out[key] = compile_bernini_mentions(out[key], images)
+                    out[key] = self._resolve_prompt_mentions(out[key], out, materials)
 
         audio_rows = []
         for row in out.get("audios") if isinstance(out.get("audios"), list) else []:

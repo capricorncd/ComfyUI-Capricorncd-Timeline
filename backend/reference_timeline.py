@@ -55,9 +55,18 @@ def compose_reference_timeline(project, clip, resolve_media):
         kind = "video" if has_video else "audio"
         row = dict(id=f"reference_{clip['id']}_{index}", kind=kind, file=composed["output_path"],
             name="Reference timeline", prompt="", media_type="other", location="output")
-        row["prompt_aliases"] = list(dict.fromkeys(
-            str(catalog[item["media_id"]].get("name") or catalog[item["media_id"]]["file"].replace("\\", "/").rsplit("/", 1)[-1])
-            for item in (video_rows if has_video else audio_rows)))
+        aliases = {}
+        descriptions = {}
+        for item in video_rows + audio_rows:
+            source = catalog[item["media_id"]]
+            name = source.get("name") or source["file"].replace("\\", "/").rsplit("/", 1)[-1]
+            if source["kind"] == kind:
+                aliases[name] = None
+            if source.get("setting_description"):
+                descriptions[name] = source["setting_description"]
+        row["prompt_aliases"] = list(aliases)
+        if descriptions:
+            row["prompt_descriptions"] = descriptions
         if kind == "video":
             row["video_trim"] = dict(file=composed["output_path"], start=0, duration=duration_ms / 1000, rate=1)
             row["reference_timeline"] = True

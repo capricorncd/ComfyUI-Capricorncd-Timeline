@@ -8,7 +8,7 @@ import unittest
 import uuid
 
 from test_compose_range_audio import scope, run, probe
-from test_h3_prompt_mentions import h3 as mentions
+import test_h3_prompt_mentions as prompts
 from test_timeline_outputs import timeline_execute
 
 source = Path(__file__).resolve().parents[1] / 'backend/reference_timeline.py'
@@ -74,11 +74,12 @@ class ReferenceTimelineTests(unittest.TestCase):
         self.assertEqual(len(self.outputs[0]['tracks'][0]['clips'][0]['generated_videos']), 2)
 
     def test_bernini_markers_separate_two_inputs_before_mixing(self):
-        editor = dict(prompt_reference_rows=mentions.prompt_reference_rows,
-                      resolve_video_mentions=mentions.resolve_video_mentions)
+        editor = dict(prompt_reference_rows=prompts.h3.prompt_reference_rows,
+                      resolve_video_mentions=prompts.h3.resolve_video_mentions)
         exec(timeline_execute, editor)
-        self.project['media'][0]['name'] = '动作'
-        self.project['media'].append(dict(id='src', kind='video', name='原片', file=str(self.video)))
+        parser = prompts.MentionTests().make_parser()
+        self.project['media'][0].update(name='动作', setting_description='转身')
+        self.project['media'].append(dict(id='src', kind='video', name='原片', file=str(self.video), setting_description='夜景'))
         self.clip['agent'] = 'Bernini'
         saved = self.clip['reference_timeline']
         saved['videos'].append(dict(saved['videos'][0], id='v2', media_id='src'))
@@ -89,6 +90,9 @@ class ReferenceTimelineTests(unittest.TestCase):
             rows = namespace['compose_reference_timeline'](
                 self.project, dict(self.clip, reference_timeline=timeline), lambda file: file)
             self.assertEqual([row['prompt_aliases'] for row in rows], expected)
+            clip = dict(agent='Bernini', prompt='@动作 <d>，@原片 <D>', images=[dict(id=r['id'], use_prompt=False) for r in rows])
+            text = parser._compose_prompt(clip, '', {r['id']: r for r in rows}, prepend_prompt='')
+            self.assertEqual(text, '@动作 转身，@原片 夜景')
         self.assertNotIn('group_videos_by_media', saved)
 
     def test_child_disabled_and_muted_states(self):

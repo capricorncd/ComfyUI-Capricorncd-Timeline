@@ -14,8 +14,8 @@ def _mention_pattern(names):
 
 
 _SUBJECT_LINE = re.compile(r'^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\s*)?<Subject\s+\d+>\s*(?:[:：]|来自|from\b|@)', re.I)
-# A closing </d> before the next <d> marks H3 dialogue, not an image placeholder.
-_DESCRIPTION = re.compile(r'<d>(?!(?:(?!<d>).)*</d>)', re.I)
+# A closing </d> before the next <d> marks H3 dialogue.
+_DESCRIPTION = re.compile(r'<d>(?!(?:(?!<d>).)*</d>)', re.I | re.S)
 _NEXT_MENTION = re.compile(r'(?<![A-Za-z0-9_@])@(?=\S)')
 _FRAME_MARKER = re.compile(r'<(ff|ef)>[^\S\r\n]*(?=@)', re.I)
 _VIDEO_MARKER = re.compile(r'<(sv|rv)>[^\S\r\n]*(?=@)', re.I)
@@ -92,8 +92,10 @@ def strip_video_markers(prompt):
 
 
 def append_subject_descriptions(prompt, rows, *, automatic, description_for):
-    """Expand each image's own Subject segment before H3 replaces its @name."""
-    if not automatic and not _DESCRIPTION.search(prompt):
+    """Expand explicit markers on any line. Only Subject images get automatic descriptions."""
+    # Find markers before splitting at mentions or line breaks inside dialogue.
+    markers = [match.start() for match in _DESCRIPTION.finditer(prompt)]
+    if not automatic and not markers:
         return prompt
     assets = {}
     for row in rows:
@@ -106,29 +108,35 @@ def append_subject_descriptions(prompt, rows, *, automatic, description_for):
     pattern = _mention_pattern(assets)
     descriptions = {}
     lines = prompt.split('\n')
+    offset = 0
     for index, line in enumerate(lines):
-        if not _SUBJECT_LINE.match(line):
+        start = offset
+        offset += len(line) + 1
+        auto_line = automatic and _SUBJECT_LINE.match(line)
+        if not auto_line and '<d>' not in line.lower():
             continue
         parts = []
         cursor = 0
         for match in pattern.finditer(line):
             row = assets[match[1]]
-            if not row or row.get('kind', 'image') != 'image':
+            if not row:
                 continue
             # Even an unresolved @name starts a new segment. Its marker must not
-            # silently pick up the preceding image's description.
+            # silently pick up the preceding asset's description.
             following = _NEXT_MENTION.search(line, match.end())
             stop = following.start() if following else len(line)
             tail = line[match.end():stop]
-            explicit = _DESCRIPTION.search(tail)
-            if not explicit and not automatic:
+            explicit = [pos - start - match.end() for pos in markers if start + match.end() <= pos < start + stop]
+            if not explicit and (not auto_line or row.get('kind', 'image') != 'image' or row.get('use_prompt') is False):
                 continue
             if match[1] not in descriptions:
                 text = strip_comment_lines(description_for(row))
                 descriptions[match[1]] = ' '.join(part.strip() for part in text.split('\n') if part.strip())
             description = descriptions[match[1]]
             if explicit:
-                expanded = _DESCRIPTION.sub(lambda _: description, tail)
+                expanded = tail
+                for pos in reversed(explicit):
+                    expanded = expanded[:pos] + description + expanded[pos + 3:]
                 if re.match(r'\w', expanded):
                     expanded = ' ' + expanded
             elif description and description not in tail:

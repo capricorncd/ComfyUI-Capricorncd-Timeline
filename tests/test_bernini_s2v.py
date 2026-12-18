@@ -55,12 +55,12 @@ class BerniniConditioningTests(unittest.TestCase):
         return self.node.execute("CLIP", "vae", json.dumps(self.data), 1, **kwargs)
 
     def test_clip_encodes_and_returns_the_same_composed_prompt(self):
-        self.data.update(prepend_prompt="暖色。\n// 注释", append_prompt="推近@柳云舒。")
-        self.clip.update(clip_role="first_last", prompt="<ff> @柳云舒。<Rv> @舞蹈。\n// 跳过",
+        self.data.update(prepend_prompt="暖色。\n// 注释", append_prompt="推近@柳云舒，<D>。")
+        self.clip.update(clip_role="first_last", prompt="<ff> @柳云舒（<d>）。<Rv> @舞蹈。\n// 跳过",
                          images=[dict(kind="video", name="舞蹈", file="dance.mp4"),
-                                 dict(kind="image", name="柳云舒", file="face.png")])
+                                 dict(kind="image", name="柳云舒", file="face.png", setting_description="白衣")])
         result = self.execute()
-        expected = "暖色。\n\nimage0。@舞蹈。\n\n推近image0。"
+        expected = "暖色。\n\nimage0（白衣）。@舞蹈。\n\n推近image0，白衣。"
         self.assertEqual(result[:4], ("conditioned", "unconditioned", "latent", expected))
         self.assertEqual(self.text_encoder.encode.call_args_list, [call("CLIP", expected), call("CLIP", "")])
         values = self.visual.execute.call_args.kwargs

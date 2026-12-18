@@ -53,6 +53,10 @@ const marked = {...meta, clipRole: 'first_last', prompt: '<FF>@若曦. <eF>@背�
 assert.equal(app._composeFinalPrompt(clip, marked), 'Style\n\n@若曦. @背景(2).png.\n\nSound');
 assert.equal(marked.prompt, '<FF>@若曦. <eF>@背景(2).png.');
 assert.equal(app._composeFinalPrompt(clip, {...marked, clipRole: 'multi_ref'}), 'Style\n\n' + marked.prompt + '\n\nSound');
+const video = {...marked, agent: 'Bernini', prompt: '<sV> @原片 <RV>@舞蹈 <Ff>　@若曦 <ef>  @背景(2).png'};
+assert.equal(app._composeFinalPrompt(clip, video), 'Style\n\n@原片 @舞蹈 @若曦 @背景(2).png\n\nSound');
+assert.equal(app._composeFinalPrompt(clip, {...video, agent: 'MiniMaxH3'}),
+    'Style\n\n<sV> @原片 <RV>@舞蹈 @若曦 @背景(2).png\n\nSound');
 
 const raw = 'subject_definitions:\n<Subject 1>: @若曦.\n- <Subject 2>：@若曦 A、@背景(2).png。\n'
     + '<Subject 3>: @禁用 @不使用 @舞蹈 @未找到\n<Subject 4>: @若曦 A. 短发。\nsummary: @若曦';

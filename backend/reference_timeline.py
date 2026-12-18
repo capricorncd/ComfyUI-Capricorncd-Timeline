@@ -25,11 +25,15 @@ def compose_reference_timeline(project, clip, resolve_media):
                 row["flip_horizontal"] = (saved.get("flip_horizontal") is True) != (media.get("flip_horizontal") is True)
             rows.append(row)
     groups = [(videos, audios)]
-    if timeline.get("per_track") is True:
+    per_track = timeline.get("per_track") is True
+    by_media = timeline.get("group_videos_by_media")
+    if per_track or (by_media and videos):
         video_tracks = {}
         for video in videos:
-            video_tracks.setdefault(video.get("track_id") or video["id"], []).append(video)
-        groups = [(track, []) for track in video_tracks.values()]
+            key = video["media_id"] if by_media else video.get("track_id") or video["id"]
+            video_tracks.setdefault(key, []).append(video)
+        groups = [(track, audios if not per_track and i == 0 else []) for i, track in enumerate(video_tracks.values())]
+    if per_track:
         tracks = {}
         for audio in audios:
             tracks.setdefault(audio.get("track_id") or audio["id"], []).append(audio)

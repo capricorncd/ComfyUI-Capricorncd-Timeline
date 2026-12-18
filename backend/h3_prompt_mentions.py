@@ -17,7 +17,43 @@ _SUBJECT_LINE = re.compile(r'^\s*(?:subject_definitions\s*[:：]\s*)?(?:[-*•]\
 # A closing </d> before the next <d> marks H3 dialogue, not an image placeholder.
 _DESCRIPTION = re.compile(r'<d>(?!(?:(?!<d>).)*</d>)', re.I)
 _NEXT_MENTION = re.compile(r'(?<![A-Za-z0-9_@])@(?=\S)')
-_FRAME_MARKER = re.compile(r'<(ff|ef)>[ \t]*(?=@)', re.I)
+_FRAME_MARKER = re.compile(r'<(ff|ef)>[^\S\r\n]*(?=@)', re.I)
+_VIDEO_MARKER = re.compile(r'<(sv|rv)>[^\S\r\n]*(?=@)', re.I)
+
+
+def _mention_aliases(references):
+    aliases = {}
+    for row, tag in references:
+        for name in [asset_name(row), *(row.get("prompt_aliases") or [])]:
+            if name:
+                aliases.setdefault(name, set()).add(tag)
+    return aliases
+
+
+def _marked_mentions(clip, prepend, append, marker_pattern, references, kind):
+    includes = clip.get("prompt_includes")
+    parts = [prepend if clip.get("use_prepend_prompt", True) else "",
+             clip.get("prompt") if not isinstance(includes, list) or "clip" in includes else "",
+             append if clip.get("use_append_prompt", True) else ""]
+    text = strip_comment_lines("\n".join(part for part in parts if part))
+    if not marker_pattern.search(text):
+        return {}
+    names = _mention_aliases(references)
+    pattern = _mention_pattern(names)
+    slots = {}
+    for marker in marker_pattern.finditer(text):
+        side = marker[1].lower()
+        mention = pattern.match(text, marker.end())
+        if not mention or mention[1] not in names:
+            raise ValueError(f"<{side}> must precede an enabled @{kind} in this Clip.")
+        ids = names[mention[1]]
+        if len(ids) != 1:
+            raise ValueError(f"Ambiguous {kind} @{mention[1]}. Give the assets different names.")
+        key = next(iter(ids))
+        if side in slots and slots[side] != key:
+            raise ValueError(f"Only one {kind} can be assigned to <{side}>.")
+        slots[side] = key
+    return slots
 
 
 def resolve_frame_mentions(clip, materials, prepend="", append=""):
@@ -26,34 +62,16 @@ def resolve_frame_mentions(clip, materials, prepend="", append=""):
     Explicit frame markers replace positional binding. In particular <ef>@End
     alone must never pin an unmarked character reference as the first frame.
     """
-    parts = [prepend if clip.get("use_prepend_prompt", True) else "",
-             clip.get("prompt"), append if clip.get("use_append_prompt", True) else ""]
-    text = strip_comment_lines("\n".join(part for part in parts if part))
-    if not _FRAME_MARKER.search(text):
+    def images():
+        for ref in clip.get("images") or []:
+            mid = ref.get("id") if isinstance(ref, dict) else ref
+            row = materials.get(mid, ref)
+            if mid and isinstance(row, dict) and row.get("kind", "image") == "image":
+                yield row, mid
+
+    frames = _marked_mentions(clip, prepend, append, _FRAME_MARKER, images(), "image")
+    if not frames:
         return clip
-    names = {}
-    for ref in clip.get("images") or []:
-        mid = ref.get("id") if isinstance(ref, dict) else ref
-        row = materials.get(mid, ref)
-        if not isinstance(row, dict) or row.get("kind", "image") != "image" or not mid:
-            continue
-        name = asset_name(row)
-        if name:
-            names.setdefault(name, set()).add(mid)
-    pattern = _mention_pattern(names)
-    frames = {}
-    for marker in _FRAME_MARKER.finditer(text):
-        side = marker[1].lower()
-        mention = pattern.match(text, marker.end())
-        if not mention or mention[1] not in names:
-            raise ValueError(f"<{side}> must precede an @image in this Clip.")
-        ids = names[mention[1]]
-        if len(ids) != 1:
-            raise ValueError(f"Ambiguous frame image @{mention[1]}. Give the images different names.")
-        mid = next(iter(ids))
-        if side in frames and frames[side] != mid:
-            raise ValueError(f"Only one image can be assigned to <{side}>.")
-        frames[side] = mid
     # A loop can pin the same image at both ends while loading it only once.
     anchors = list(dict.fromkeys(frames[side] for side in ("ff", "ef") if side in frames))
     return dict(clip, clip_role="first_last", anchor_image_ids=anchors,
@@ -62,6 +80,15 @@ def resolve_frame_mentions(clip, materials, prepend="", append=""):
 
 def strip_frame_markers(prompt):
     return _FRAME_MARKER.sub("", prompt)
+
+
+def resolve_video_mentions(clip, videos, prepend="", append=""):
+    references = ((row, i) for i, row in enumerate(videos))
+    return _marked_mentions(clip, prepend, append, _VIDEO_MARKER, references, "video")
+
+
+def strip_video_markers(prompt):
+    return _VIDEO_MARKER.sub("", prompt)
 
 
 def append_subject_descriptions(prompt, rows, *, automatic, description_for):
@@ -121,11 +148,7 @@ def compile_bernini_mentions(prompt, rows):
 
 def compile_h3_mentions(prompt, references):
     prompt = strip_comment_lines(prompt)
-    aliases = {}
-    for row, tag in references:
-        for name in [asset_name(row), *(row.get('prompt_aliases') or [])]:
-            if name:
-                aliases.setdefault(name, set()).add(tag)
+    aliases = _mention_aliases(references)
     if not aliases or '@' not in prompt:
         return prompt
     pattern = _mention_pattern(aliases)

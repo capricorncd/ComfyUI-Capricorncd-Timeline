@@ -14,7 +14,7 @@ Object.assign(shot, {clip_role:'first_last', prompt:'@Hero', media_ids:['hero','
 assert.deepEqual(planClipRunLayout(frames), {error:'frame_required', clip:'0'});
 assert.deepEqual(planClipRunLayout(frames, ['1']), {changes:[]});
 for (const marker of ['ff', 'FF', 'Ef', 'eF', 'fF', 'ef']) {
-    shot.prompt = '<' + marker + '>@End';
+    shot.prompt = '<' + marker + (marker === marker.toLowerCase() ? '>@End' : '> 　@End');
     assert.deepEqual(planClipRunLayout(frames), {changes:[]});
 }
 shot.prompt = '// <FF>@Hero\n<f>@Hero <e>@Hero';

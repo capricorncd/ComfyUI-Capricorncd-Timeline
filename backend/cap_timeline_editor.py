@@ -11,7 +11,8 @@ import shutil
 
 import torch
 import folder_paths
-from .h3_prompt_mentions import compile_bernini_mentions, prompt_reference_rows, refmod_reference_rows
+from .h3_prompt_mentions import (compile_bernini_mentions, prompt_reference_rows, refmod_reference_rows,
+                                 resolve_frame_mentions, resolve_video_mentions, strip_frame_markers)
 from .audio_envelope import apply_volume_points, normalize_volume_points
 from .media_speed import playback_rate
 from .h3_timing import plan_h3_clips, source_clip_timing
@@ -113,6 +114,14 @@ def _generation_media(project, clip, prompt):
             composed.update(row["media_id"] for row in timeline[key])
         if not composed:
             timeline = None
+        elif clip.get("agent") == "Bernini" and len({v["media_id"] for v in timeline["videos"]}) == 2:
+            # Keep the two marked inputs separate even when the reference tracks normally export one mix.
+            settings = project.get("settings") or {}
+            videos = [row for row in refs if row.get("kind") == "video"]
+            slots = resolve_video_mentions(dict(clip, prompt=prompt), videos,
+                                           settings.get("prepend_prompt"), settings.get("append_prompt"))
+            if len(videos) == 2 and slots:
+                timeline["group_videos_by_media"] = True
     entries, audios = [], []
     for row in refs:
         mid = row["id"]
@@ -875,8 +884,12 @@ class CAP_TimelineEditor:
                 ) if use_audio_track_audio else [],
             }
             if agent == "Bernini" and "@" in runtime_row["prompt"]:
-                rows = (entry["row"] for entry in entries if entry["enabled"] and entry["id"])
-                runtime_row["prompt"] = compile_bernini_mentions(runtime_row["prompt"], rows)
+                rows = {entry["id"]: entry["row"] for entry in entries if entry["enabled"] and entry["id"]}
+                if clip_role == "first_last":
+                    # Bind @names before the imageN conversion makes them unavailable.
+                    runtime_row = resolve_frame_mentions(runtime_row, rows, prepend_prompt, append_prompt)
+                    runtime_row["prompt"] = strip_frame_markers(runtime_row["prompt"])
+                runtime_row["prompt"] = compile_bernini_mentions(runtime_row["prompt"], rows.values())
             if intervals:
                 runtime_row["keyframe_inputs"] = inputs
                 runtime_row["keyframe_track_audios"] = runtime_row["audios"][:] if use_audio_track_audio else self._audio_slices(

@@ -11,7 +11,8 @@ from .media_speed import playback_rate
 
 from .cap_te_notify import EVENT_CLIP_RUNNING, notify_timeline
 from .cap_load_image_metadata import read_asset_metadata
-from .h3_prompt_mentions import append_subject_descriptions, compile_bernini_mentions, resolve_frame_mentions, strip_frame_markers
+from .h3_prompt_mentions import (append_subject_descriptions, compile_bernini_mentions, resolve_frame_mentions,
+                                 strip_frame_markers, strip_video_markers)
 from .prompt_text import strip_comment_lines
 from .timecode import AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, resolve_media_path
 
@@ -268,6 +269,8 @@ class CAP_DataJsonClipParser:
                                                  non_diegetic_music, negative_prompt, prompt_concat_order)
         if clip.get("clip_role") == "first_last":
             prompt = strip_frame_markers(prompt)
+        if clip.get("agent") == "Bernini":
+            prompt = strip_video_markers(prompt)
         if "@" not in prompt or materials is None:
             return prompt
         if clip.get("agent") == "Bernini":
@@ -697,7 +700,8 @@ class CAP_DataJsonClipParser:
         if not isinstance(clip, dict):
             clip = {}
 
-        if clip.get("clip_role") == "first_last":
+        frames_bound = clip.get("agent") == "Bernini" and "first_frame_media_id" in clip
+        if clip.get("clip_role") == "first_last" and not frames_bound:
             clip = resolve_frame_mentions(clip, materials, prepend_prompt, append_prompt)
 
         # Prefer source_clip_id (timeline id); runtime rows use id=runtime_XXXX.

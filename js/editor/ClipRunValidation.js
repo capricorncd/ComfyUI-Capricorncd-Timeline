@@ -47,7 +47,7 @@ export function planClipRunLayout(project, clipIds = null) {
             const hasAnchor = assetMentionRanges(text, assets).some(({start, assets}) => assets.some(asset => {
                 const index = (clip.media_ids || []).indexOf(asset.id);
                 return asset.kind === 'image' && clip.media_enabled?.[index] !== false
-                    && (index >= 0 || /<(?:ff|ef)>[ \t]*$/i.test(text.slice(0, start)));
+                    && (index >= 0 || /<(?:ff|ef)>[^\S\r\n]*$/i.test(text.slice(0, start)));
             }));
             if (!hasAnchor) return {error: 'frame_required', clip: clip.id};
         }

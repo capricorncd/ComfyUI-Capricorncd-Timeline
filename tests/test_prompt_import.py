@@ -1,4 +1,5 @@
 import ast
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import unittest
 
 source = Path(__file__).resolve().parents[1] / 'backend/cap_timeline_project_io.py'
 tree = ast.parse(source.read_text(encoding='utf-8-sig'))
-scope = dict(json=json, re=re, hashlib=hashlib, SCHEMA_VERSION=4,
+scope = dict(json=json, re=re, hashlib=hashlib, datetime=datetime, SCHEMA_VERSION=4,
              KIND_SUBDIR={'image':'images', 'video':'videos', 'audio':'audios'})
 exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0)]
                        + [n for n in tree.body if isinstance(n, ast.FunctionDef)], type_ignores=[])), str(source), 'exec'), scope)
@@ -28,6 +29,8 @@ class PromptImportTest(unittest.TestCase):
 
     def test_repeated_import_and_export_preserve_text(self):
         project = self.project()
+        project['tracks'][0]['clips'].append(dict(id='c', agent='Bernini',
+            prompt='<sV> @原片 <RV>@动作\r\n<FF>　@开场 <ef>  @结尾'))
         before = json.loads(json.dumps(project))
         result = project
         for _ in range(3):

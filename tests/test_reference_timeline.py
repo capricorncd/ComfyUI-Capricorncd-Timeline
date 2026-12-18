@@ -8,6 +8,8 @@ import unittest
 import uuid
 
 from test_compose_range_audio import scope, run, probe
+from test_h3_prompt_mentions import h3 as mentions
+from test_timeline_outputs import timeline_execute
 
 source = Path(__file__).resolve().parents[1] / 'backend/reference_timeline.py'
 tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -70,6 +72,24 @@ class ReferenceTimelineTests(unittest.TestCase):
         rows = self.compose()
         self.assertEqual([row['kind'] for row in rows], ['video', 'audio'])
         self.assertEqual(len(self.outputs[0]['tracks'][0]['clips'][0]['generated_videos']), 2)
+
+    def test_bernini_markers_separate_two_inputs_before_mixing(self):
+        editor = dict(prompt_reference_rows=mentions.prompt_reference_rows,
+                      resolve_video_mentions=mentions.resolve_video_mentions)
+        exec(timeline_execute, editor)
+        self.project['media'][0]['name'] = '动作'
+        self.project['media'].append(dict(id='src', kind='video', name='原片', file=str(self.video)))
+        self.clip['agent'] = 'Bernini'
+        saved = self.clip['reference_timeline']
+        saved['videos'].append(dict(saved['videos'][0], id='v2', media_id='src'))
+        for prompt, expected in [('@动作 @原片', [['动作', '原片']]),
+                                 ('<RV> @动作 @原片', [['动作'], ['原片']]),
+                                 ('<rv>@动作 <sV>　@原片', [['动作'], ['原片']])]:
+            _, _, timeline = editor['_generation_media'](self.project, self.clip, prompt)
+            rows = namespace['compose_reference_timeline'](
+                self.project, dict(self.clip, reference_timeline=timeline), lambda file: file)
+            self.assertEqual([row['prompt_aliases'] for row in rows], expected)
+        self.assertNotIn('group_videos_by_media', saved)
 
     def test_child_disabled_and_muted_states(self):
         self.clip['reference_timeline']['videos'][0]['enabled'] = False

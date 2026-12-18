@@ -25,6 +25,7 @@ class MentionTests(unittest.TestCase):
         scope = dict(os=os, read_asset_metadata=read_metadata, strip_comment_lines=h3.strip_comment_lines,
                      append_subject_descriptions=h3.append_subject_descriptions,
                      strip_frame_markers=h3.strip_frame_markers,
+                     strip_video_markers=h3.strip_video_markers,
                      compile_bernini_mentions=h3.compile_bernini_mentions)
         exec(compile(ast.Module(body=[parser], type_ignores=[]), '<parser>', 'exec'), scope)
         return scope['CAP_DataJsonClipParser']()
@@ -37,7 +38,8 @@ class MentionTests(unittest.TestCase):
             tail = marker.lower() == 'ef'
             image = 'end' if tail else 'start'
             name = assets[image]['name']
-            text = f'<{marker}>@{name}.\n<Subject 1>: @人物.<d>\n// <ff>@人物'
+            gap = '' if marker.islower() else '  \t　'
+            text = f'<{marker}>{gap}@{name}.\n<Subject 1>: @人物.<d>\n// <ff>@人物'
             clip = dict(clip_role='first_last', images=list(assets), prompt=text,
                         anchor_image_ids=['hero'], last_frame_media_id='hero')
             resolved = h3.resolve_frame_mentions(clip, assets)
@@ -50,6 +52,15 @@ class MentionTests(unittest.TestCase):
         self.assertEqual(parser._compose_prompt(plain, '', assets, prepend_prompt=''), '<FF>@开场')
         plain['prompt'] = '<f>@开场 <e>@这是尾帧'
         self.assertIs(h3.resolve_frame_mentions(plain, assets), plain)
+
+    def test_video_markers_are_only_removed_from_bernini_model_text(self):
+        compose = self.make_parser()._compose_prompt
+        assets = {'i': dict(name='人物'), 's': dict(kind='video', name='原片'), 'r': dict(kind='video', name='动作')}
+        clip = dict(agent='Bernini', images=list(assets), prompt='<sV>　@原片，@人物 跳舞。')
+        self.assertEqual(compose(clip, '', assets, prepend_prompt='<RV> @动作。'), '@动作。\n\n@原片，image0 跳舞。')
+        self.assertEqual(clip['prompt'], '<sV>　@原片，@人物 跳舞。')
+        clip['agent'] = 'MiniMaxH3'
+        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), clip['prompt'])
 
     def test_bernini_numbers_images_in_clip_order_across_prompt_parts(self):
         compose = self.make_parser()._compose_prompt

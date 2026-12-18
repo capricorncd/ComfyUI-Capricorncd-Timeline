@@ -1,5 +1,23 @@
 # Release notes / 更新记录
 
+## 0.17.38 — 2026-12-19
+
+### English
+
+- Upgrade Timeline projects to schema 5. Restore missing `@name` references from enabled Clip assets on first load. Keep distinct names for shots that share a file. After saving, deleted mentions stay removed.
+- Use active mentions for Clip and keyframe generation. Insert an asset description only at a standalone `<d>` or `<D>` after the asset name on the same line. Use `<ff>` and `<ef>` to mark first and last frames.
+- Add Cap Bernini S2V Conditioning with Timeline inputs, automatic frame counts, and `prompt`, `info` and `clip_json` outputs. Mark source and reference videos with `<sv>` and `<rv>`.
+- Link saved videos to the originating Clip by ID or JSON. Recover pending results after switching workflows. Unlink generated outputs without deleting files.
+- Add H3 overlap windows and timed motion references, fix exposure changes between clips, and support aligned karaoke lyrics in preview and export.
+
+### 简体中文
+
+- 时间轴工程格式升级至版本 5。首次加载旧工程时，根据 Clip 中已启用的素材补回缺失的 `@素材名` 引用。共用同一文件的镜头可保留不同名称。保存后，手动删除的引用不会再次补回。
+- Clip 和关键帧仅使用提示词中启用的素材引用。独立的 `<d>` 或 `<D>` 会插入同行前方最近一个引用的素材描述。支持用 `<ff>` 和 `<ef>` 指定首尾帧。
+- 新增 Cap Bernini S2V Conditioning 节点，读取时间轴数据并自动计算帧数，输出 `prompt`、`info` 和 `clip_json`。可用 `<sv>` 和 `<rv>` 指定源视频和参考视频。
+- 保存视频时可通过 Clip ID 或 JSON 关联原片段，切换工作流后可恢复待关联的结果。支持批量解除生成产物的关联，保留磁盘文件。
+- H3 支持设置重叠区间和运动参考时段，修复片段续接时的曝光变化。支持导入已对齐的卡拉 OK 歌词，并在预览和导出时显示动态字幕。
+
 ## 0.17.37 — 2026-12-06
 
 ### English

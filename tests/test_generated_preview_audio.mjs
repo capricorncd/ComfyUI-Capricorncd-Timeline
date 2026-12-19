@@ -136,6 +136,22 @@ assert(played.some(p=>p.file==='voice.wav'),'one muted audio track must not sile
 assert(!played.some(p=>p.file==='muted-detached.wav'));
 console.log('Generated preview audio: mixing, mute/disable, trims, future clips and decoding delay passed');
 
+// Reference trimming must remain audible when the parent is silent on the main timeline.
+meta.volume = 0;
+meta.muted = true;
+const gains = [];
+ctx.createGain = () => ({connect(){}, gain:{setValueAtTime(value){gains.push(value);}}});
+app._genEditState = {
+  reference:true, clipId:clip.id, timeline:{_playing:true,currentTime:1,_contentEndTime:()=>8},
+  draft:[gen('reference.mp4', {volume:0.8}), gen('muted.mp4', {muted:true})],
+  audioDraft:[{file:'music.wav',duration:8,volume:0.6,volume_points:points}],
+};
+await method('_startGenEditAudioPlayback').call(app);
+assert.deepEqual(gains, [0.6, 0.8]);
+assert.equal(scheduled.at(-1)[7], 0.6, 'Reference volume automation uses the same independent gain');
+assert.equal(meta.volume, 0);
+assert.equal(meta.muted, true);
+
 const waveformClip = { startTime: 10, duration: 4, _refreshWaveRow() {} };
 const waveformApp = {
   _collectGeneratedVideoAudioJobs: () => [{ file: 'video', location: 'output', tin: 1,

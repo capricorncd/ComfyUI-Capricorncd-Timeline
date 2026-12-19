@@ -11893,6 +11893,9 @@ export class CapTimelineEditorApp {
         const startCtxTime = ctx.currentTime + 0.03;
         const startPlayhead = tl.currentTime;
         const clipDur = st.reference ? tl._contentEndTime() : this._genEditParentDuration();
+        // Reference trimming auditions the source even when the parent Clip's output volume is zero.
+        const parentClip = st.reference ? null : this._findClipById(st.clipId);
+        const parentVolume = parentClip ? normalizeClipVolume(this._ensureClipMeta(parentClip)?.volume) : 1;
         const sources = [];
         this._genEditAudioSources = sources;
         const token = (st._audioPlayToken = (st._audioPlayToken || 0) + 1);
@@ -11951,11 +11954,8 @@ export class CapTimelineEditorApp {
             const gain = ctx.createGain();
             src.connect(gain);
             gain.connect(ctx.destination);
-            const parentClip = this._findClipById(st.clipId);
-            gain.gain.setValueAtTime(
-                normalizeClipVolume(parentClip ? this._ensureClipMeta(parentClip)?.volume : 1) * normalizeClipVolume(job.volume),
-                startCtxTime,
-            );
+            const volume = parentVolume * job.volume;
+            gain.gain.setValueAtTime(volume, startCtxTime);
 
             let when;
             let offset;
@@ -11974,7 +11974,7 @@ export class CapTimelineEditorApp {
             dur = Math.max(0.001, Math.min(dur, Math.max(0.001, buffer.duration - offset) / rate));
             try {
                 if (job.volumePoints?.length) this._scheduleAudioFadeGain(gain, when, 0, dur, 0, 0, dur,
-                    normalizeClipVolume(parentClip ? this._ensureClipMeta(parentClip)?.volume : 1) * normalizeClipVolume(job.volume), job.volumePoints, offset, rate);
+                    volume, job.volumePoints, offset, rate);
                 src.start(when, offset, dur * rate);
                 sources.push({ src, gain });
             } catch { /* ignore */ }

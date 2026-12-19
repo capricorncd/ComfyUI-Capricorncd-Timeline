@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import {renameAssetMentions as rename} from '../js/prompt_asset_rename.js';
+import {normalizeAssetName, uniqueAssetName, renameAssetMentions as rename} from '../js/prompt_asset_rename.js';
+assert.equal(normalizeAssetName('  若曦，音沐　舞蹈 (01)  '), '若曦_音沐_舞蹈_01_');
+assert.equal(normalizeAssetName('Mio__01_かな_한글_e\u0301'), 'Mio__01_かな_한글_e\u0301');
+assert.equal(normalizeAssetName('  a.b-c@d#e+f  '), 'a_b_c_d_e_f');
+assert.equal(uniqueAssetName('舞蹈-01', [{name:'舞蹈_01'}, {name:'舞蹈_01_2'}]), '舞蹈_01_3');
 assert.equal(rename('@角色 看向 @角色。角色', '角色', '新角色'), '@新角色 看向 @新角色。角色');
 assert.equal(rename('@角色 A 与 @角色', '角色', '新角色', ['角色 A']), '@角色 A 与 @新角色');
 assert.equal(rename('x@hero @heroine @hero @hero_2', 'hero', 'new'), 'x@hero @heroine @new @hero_2');

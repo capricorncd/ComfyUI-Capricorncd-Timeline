@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Timeline asset names</title>
+<link rel="stylesheet" href="../js/cap_timeline_editor.css">
+<link rel="stylesheet" href="../js/cap_ui.css">
+<script type="importmap">
+{"imports":{"../../scripts/app.js":"data:text/javascript,export const app={extensionManager:{setting:{get:()=>%27zh%27}}}","../../scripts/api.js":"data:text/javascript,export const api={apiURL:path=>path}"}}
+</script>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import { CapTimelineEditorApp } from '../js/CapTimelineEditorApp.js';
+const assert = (ok, msg) => { if (!ok) throw Error(msg); };
+class Editor extends CapTimelineEditorApp {
+    _buildLauncher() {}
+    _bindExecutionWatch() {}
+    _loadAiOptimizeModels() {}
+    _loadAiAgentPrompt() {}
+    _refreshWorkflowQueue() {}
+    _saveToWidgets() {}
+    _saveMediaStarsForDir() {}
+    _syncScalarsToProjectJson() {}
+    _recordUndo() { this.undos++; }
+    _uploadMaterialItem(item) { return item; }
+    _renderMediaGrid() {}
+}
+try {
+    const e = new Editor({});
+    e._ensureOverlay();
+    e._overlay.classList.add('open');
+    e.undos = 0;
+    const file = 'images/  若曦，舞蹈  .png';
+    await e._importMaterialItems([{file,kind:'image'}, {file:'video/若曦 舞蹈.mp4',kind:'video'}, {file:'audio/若曦-舞蹈.wav',kind:'audio'}]);
+    const [image,video,audio] = e._projectResources;
+    assert(image.name === '若曦_舞蹈' && video.name === '若曦_舞蹈_2' && audio.name === '若曦_舞蹈_3', 'unique across kinds');
+    assert(image.file === file && e._ensureMedia('image', file) === image, 'stable file and media ID');
+    const meta = {prompt:'',video_shots:{points:[{description:'<ff>@若曦_舞蹈.'}]}};
+    e._mentionDroppedMedia(meta, image);
+    e._mentionDroppedMedia(meta, video);
+    e._meta.set('clip',meta);
+    e._openMediaPreview(file,'image');
+    const input = e.mediaPreviewName;
+    const error = e.mediaNameError;
+    const edit = value => {
+        input.focus();
+        input.value = value;
+        input.dispatchEvent(new Event('input', {bubbles:true}));
+        input.dispatchEvent(new Event('change', {bubbles:true}));
+    };
+    for (const [theme, width] of [['dark',240],['light',480]]) {
+        e._overlay.dataset.catTheme = theme;
+        e.sidebarPanel.style.width = width + 'px';
+        edit('  若曦_舞蹈_2  ');
+        assert(input.value === video.name && input.getAttribute('aria-invalid') === 'true' && !input.checkValidity(), 'duplicate blocked');
+        assert(!error.hidden && error.textContent === '名称已存在', 'short duplicate error');
+        const field = input.getBoundingClientRect(), hint = error.getBoundingClientRect();
+        assert(field.width && hint.height && hint.top >= field.bottom, 'message below field');
+        assert(getComputedStyle(input).borderColor === (theme === 'dark' ? 'rgb(255, 135, 149)' : 'rgb(180, 35, 57)'), 'red border in ' + theme);
+    }
+    e.mediaPreviewFlip.click();
+    assert(image.flip_horizontal && image.name === '若曦_舞蹈' && input.value === video.name, 'other settings still save');
+    const undos = e.undos;
+    for (const value of ['  ', '若曦 2', '若曦。', '@若曦']) {
+        edit(value);
+        assert(!input.checkValidity() && image.name === '若曦_舞蹈' && !error.hidden, 'invalid edit retained');
+    }
+    assert(e.undos === undos && meta.prompt === '@若曦_舞蹈\n@若曦_舞蹈_2', 'invalid edits leave history and prompts alone');
+    edit('  新_若曦  ');
+    assert(input.value === '新_若曦' && input.checkValidity() && error.hidden, 'valid edit clears the error');
+    assert(image.name === input.value && meta.prompt === '@新_若曦\n@若曦_舞蹈_2', 'only the renamed asset changes');
+    assert(meta.video_shots.points[0].description === '<ff>@新_若曦.', 'keyframe follows rename');
+    edit(audio.name);
+    e._openMediaPreview(video.file,video.kind);
+    assert(error.hidden && input.value === video.name && image.name === '新_若曦', 'switch discards rejected name');
+    const restored = e._serializeMediaCatalog();
+    restored[0].name = '旧 名称-A';
+    e._applyMediaCatalogFromProject({media:restored});
+    assert(e._ensureMedia('image', file).name === '旧 名称-A', 'reopening preserves existing names');
+    document.querySelector('#result').textContent = 'PASS: import, duplicates, inline validation, rename, switching and legacy assets';
+} catch (error) {
+    document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
+}
+</script>

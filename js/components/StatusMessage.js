@@ -58,6 +58,13 @@ export class StatusMessage extends HTMLElement {
                     border-color: #a16207;
                     background: #241c0e;
                 }
+                :host([inline][state="error"]) .panel {
+                    padding: 0;
+                    border: none;
+                    background: none;
+                    color: var(--cat-danger, #ff8795);
+                    font-size: inherit;
+                }
             </style>
             <div class="panel" role="status" aria-live="polite" aria-atomic="true"><div class="message"><slot></slot></div><div class="actions"><cap-button shape="square" size="small"></cap-button></div><cap-button class="close" variant="ghost" shape="square" size="small">${iconHtml('close', 14)}</cap-button></div>
         `;

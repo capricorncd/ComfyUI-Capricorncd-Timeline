@@ -19,6 +19,8 @@ Open the editor from the node launcher (fullscreen shell). Edits sync back into 
 
 ### Media library (left)
 
+- Import trims asset names and replaces each run of punctuation, symbols or internal whitespace with `_`. Name collisions get suffixes such as `_2` and `_3`. File paths are unchanged.
+- Asset names accept letters, numbers and underscores. Names are case-sensitive and shared across images, videos and audio. Duplicate names show an error below the field. Only successful renames update `@mentions`.
 - Tabs: **Image** / **Video** / **Audio**
 - Lists files uploaded under ComfyUI `input/capricorncd-timeline/`
 - Refresh rescans the upload directory

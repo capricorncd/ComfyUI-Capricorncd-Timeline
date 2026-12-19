@@ -72,6 +72,8 @@ Project settings no longer expose or persist a project-directory field. Old `pro
 
 Use `js/components/StatusMessage.js` for bordered operation-status messages. Project export and video composition both use this component.
 
+For a short validation error below a field, add `inline` and call `setStatus(message, "error")`. This uses the theme's error color without a panel border. Set `aria-invalid` on the corresponding input.
+
 Add `toast` for global feedback that must not shift page content, such as project-save results. Toasts are fixed at the top center, constrained to the viewport, and keep the existing close button and live-region semantics. Success/info messages dismiss after 3.5 seconds; errors/warnings remain closable. Each new message replaces the old timer. Inline field validation stays in normal flow without `toast`.
 
 ```js

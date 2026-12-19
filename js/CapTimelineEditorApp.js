@@ -5,7 +5,7 @@ import "./components/SkillPicker.js";
 import './components/RefModBrowser.js';
 import { refModT } from './components/RefModBrowser.js';
 import { refModAssets, refModPlaybackRate, REFMOD_PREVIEW_RATE_KEY } from './editor/RefMods.js';
-import { renameAssetMentions } from './prompt_asset_rename.js';
+import { normalizeAssetName, renameAssetMentions, uniqueAssetName } from './prompt_asset_rename.js';
 import { cleanRunPrompts, syncPromptMediaIds } from './editor/RunPromptCleanup.js';
 import { copyPromptSkills, enabledPromptSkills } from './components/PromptSkills.js';
 import { H3DraftVersions, draftT, draftCountLabel } from "./editor/H3DraftVersions.js";
@@ -4462,7 +4462,8 @@ export class CapTimelineEditorApp {
                   <div class="cat-te-media-preview-meta-grid">
                     <label class="cat-te-media-preview-meta-row">
                       <span>${T("name_label")}</span>
-                      <input class="cat-te-media-preview-name" type="text" />
+                      <input class="cat-te-media-preview-name" type="text" aria-label="${T("name_label")}" />
+                      <cap-status-message class="cat-te-media-name-error" inline hidden></cap-status-message>
                     </label>
                     <label class="cat-te-media-preview-meta-row">
                       <span>${T("type_label")}</span>
@@ -5430,6 +5431,10 @@ export class CapTimelineEditorApp {
         this.mediaPreviewHint = el.querySelector(".cat-te-media-preview-hint");
         this.mediaGenerationPrompt = el.querySelector(".cat-te-media-generation-prompt");
         this.mediaPreviewName = el.querySelector(".cat-te-media-preview-name");
+        this.mediaNameError = el.querySelector(".cat-te-media-name-error");
+        this.mediaPreviewName.addEventListener("input", event => {
+            if (!event.isComposing) this._validateMediaPreviewName();
+        });
         this.mediaPreviewName.addEventListener("change", () => this._saveMediaPreviewMeta());
         this.mediaSettingDescription = el.querySelector(".cat-te-media-setting-description");
         attachRichPromptHandler(this.mediaGenerationPrompt, { mode: "widget" });
@@ -6890,7 +6895,8 @@ export class CapTimelineEditorApp {
         kind = mediaKindFromFilename(file, kind);
         if (!kind || !file || !["image", "video", "audio"].includes(kind)) return null;
         let row = this._findMedia(kind, file);
-        if (!row) {
+        const isNew = !row;
+        if (isNew) {
             const local = this._parseMediaMeta(this._mediaStarsByDir?.[this._mediaStarsId(kind, file)]);
             row = {
                 id: mediaUid(),
@@ -6906,11 +6912,15 @@ export class CapTimelineEditorApp {
                 tags: Array.isArray(local.tags) ? [...local.tags] : [],
             };
             if (local.stars) row.stars = local.stars;
-            this._projectResources.push(row);
         }
         if (!row.id) row.id = mediaUid();
         row.location = "input";
         if (extras && typeof extras === "object") Object.assign(row, extras);
+        if (isNew) {
+            // Restored projects keep their original names so existing @mentions still resolve.
+            row.name = uniqueAssetName(row.name, this._projectResources);
+            this._projectResources.push(row);
+        }
         const list = kind === "audio" ? this._audioFiles : kind === "video" ? this._videoFiles : this._imgFiles;
         if (!list.includes(file)) list.push(file);
         this._mediaStatus.set(`${kind}:${file}`, { location: "input" });
@@ -17659,7 +17669,7 @@ export class CapTimelineEditorApp {
                     generationPrompt: meta.generationPrompt || info.prompt || "",
                     settingDescription: meta.settingDescription || info.description || "",
                 });
-                this._fillMediaPreviewMeta(item.kind, item.file);
+                this._fillMediaPreviewMeta(item.kind, item.file, { preserveName: true });
                 this._saveToWidgets();
             }
             target.replaceChildren();
@@ -17692,10 +17702,13 @@ export class CapTimelineEditorApp {
         }
     }
 
-    _fillMediaPreviewMeta(kind, file) {
+    _fillMediaPreviewMeta(kind, file, { preserveName = false } = {}) {
         const meta = this._getMediaMeta(kind, file);
         const known = MEDIA_ASSET_TYPES.some((t) => t.id === meta.mediaType);
-        if (this.mediaPreviewName) this.mediaPreviewName.value = meta.name || this._defaultMediaName(file);
+        if (!preserveName) {
+            this.mediaPreviewName.value = meta.name || this._defaultMediaName(file);
+            this._validateMediaPreviewName();
+        }
         if (this.mediaGenerationPrompt) setRichPromptValue(this.mediaGenerationPrompt, meta.generationPrompt || "", true);
         if (this.mediaSettingDescription) setRichPromptValue(this.mediaSettingDescription, meta.settingDescription || "", true);
         if (this.mediaPreviewType) {
@@ -17727,6 +17740,24 @@ export class CapTimelineEditorApp {
         this._saveMediaPreviewMeta();
     }
 
+    _validateMediaPreviewName() {
+        const item = this._mediaPreviewItem();
+        if (!item) return false;
+        const input = this.mediaPreviewName;
+        const name = input.value.trim();
+        const current = this._findMedia(item.kind, item.file);
+        let error = "";
+        if (!name) error = T("media_name_required");
+        else if (name !== current?.name && name !== normalizeAssetName(name)) error = T("media_name_invalid");
+        else if (this._projectResources.some(row => row !== current && row.name?.trim() === name)) {
+            error = T("media_name_exists");
+        }
+        input.setCustomValidity(error);
+        input.setAttribute("aria-invalid", String(!!error));
+        this.mediaNameError.setStatus(error, "error");
+        return !error;
+    }
+
     _saveMediaPreviewMeta() {
         const item = this._mediaPreviewItem();
         if (!item) return;
@@ -17736,11 +17767,14 @@ export class CapTimelineEditorApp {
         if (mediaType === "other") {
             mediaType = String(this.mediaPreviewTypeCustom?.value || "").trim() || "other";
         }
-        const name = this.mediaPreviewName?.value.trim() || file.split(/[\\/]/).pop() || file;
+        const oldName = prev.name || this._defaultMediaName(file);
+        this.mediaPreviewName.value = this.mediaPreviewName.value.trim();
+        // Other fields autosave independently. An invalid edit must never rewrite @mentions.
+        const name = this._validateMediaPreviewName() ? this.mediaPreviewName.value : oldName;
         const settingDescription = String(this.mediaSettingDescription?.value || "");
         const gridPanels = Number(this.mediaPreviewGridPanels?.value) || 0;
         const flipHorizontal = this.mediaPreviewFlip?.checked === true;
-        if (name !== (prev.name || file.split(/[\\/]/).pop() || file) || mediaType !== prev.mediaType || gridPanels !== (prev.gridPanels || 0) || flipHorizontal !== (prev.flipHorizontal === true)) this._recordUndo();
+        if (name !== oldName || mediaType !== prev.mediaType || gridPanels !== (prev.gridPanels || 0) || flipHorizontal !== (prev.flipHorizontal === true)) this._recordUndo();
         this._writeMediaMeta(kind, file, {
             ...prev,
             name,
@@ -17751,8 +17785,8 @@ export class CapTimelineEditorApp {
             flipHorizontal,
             tags: this._parseTagList(this.mediaPreviewTags?.value),
         });
-        if (name !== (prev.name || file.split(/[\\/]/).pop() || file)) {
-            this._renameMediaPromptReferences(prev.name || file.split(/[\\/]/).pop() || file, name);
+        if (name !== oldName) {
+            this._renameMediaPromptReferences(oldName, name);
         } else if (settingDescription !== prev.settingDescription) {
             this._refreshFinalPromptDisplay();
         }

@@ -152,16 +152,22 @@ assert.equal(scheduled.at(-1)[7], 0.6, 'Reference volume automation uses the sam
 assert.equal(meta.volume, 0);
 assert.equal(meta.muted, true);
 
+const samples = [new Float32Array([0.25,0,0,0,0]), new Float32Array([0,0,0,0,-1])];
+const stereo = {length:5, numberOfChannels:2, getChannelData:i=>samples[i]};
+assert.deepEqual([...method('_audioBufferToPeaks')(stereo, 2)], [0.25, 1], 'Keep the last right-channel peak');
+assert.equal(method('_audioBufferToPeaks')(stereo).length, 5, 'Short audio has no padded silence');
+
 const waveformClip = { startTime: 10, duration: 4, _refreshWaveRow() {} };
 const waveformApp = {
   _collectGeneratedVideoAudioJobs: () => [{ file: 'video', location: 'output', tin: 1,
     absStart: 11, absEnd: 13, volume: 2, volumePoints: [{gain: 0.5}] }],
   _ensureGenVideoAudioBuffer: async () => ({ duration: 4 }),
-  _audioBufferToPeaks: () => [[0.1, 0.2, 0.3, 0.4]],
-  _ensureClipMeta: () => ({}), _clipUsesGeneratedPreview: () => true,
+  _audioBufferToPeaks: () => [0.1, 0.2, 0.3, 0.4],
+  _ensureClipMeta: () => ({volume:0.75}), _clipUsesGeneratedPreview: () => true,
 };
 await method('_syncGeneratedClipWaveform').call(waveformApp, waveformClip);
 assert.equal(waveformClip.hasAudio, true);
+assert.equal(waveformClip.waveformVolume, 0.75);
 assert.equal(waveformClip.waveformPeaks[0], 0);
 assert(Math.abs(waveformClip.waveformPeaks[2000] - 0.2) < 1e-6);
 assert(Math.abs(waveformClip.waveformPeaks[4000] - 0.3) < 1e-6);

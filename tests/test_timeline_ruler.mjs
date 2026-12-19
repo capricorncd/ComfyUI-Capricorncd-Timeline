@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 const utils = readFileSync(new URL('../js/timeline/utils.js', import.meta.url), 'utf8');
 const intervalStart = utils.indexOf('export function getRulerInterval');
-const intervalEnd = utils.indexOf('\n/** Generate', intervalStart);
+const intervalEnd = utils.indexOf('\n}', intervalStart) + 2;
 const getRulerInterval = new Function(utils.slice(intervalStart, intervalEnd).replace('export ', '') + '; return getRulerInterval;')();
 const formatStart = utils.indexOf('export const formatTime');
 const formatEnd = utils.indexOf('\n};', formatStart) + 3;

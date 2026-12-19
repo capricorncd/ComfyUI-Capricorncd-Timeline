@@ -2005,7 +2005,6 @@ export class CapTimelineEditorApp {
             clip._audioBuffer = source._audioBuffer;
             clip.waveformVolume = source.waveformVolume;
             clip.waveformWindow = structuredClone(source.waveformWindow);
-            clip.waveformAbsoluteScale = source.waveformAbsoluteScale;
             this._meta.set(clip.id, meta);
             this._decorateClip(clip);
         }
@@ -10477,7 +10476,7 @@ export class CapTimelineEditorApp {
                     c.hasAudio = true;
                     c._audioBuffer = buffer;
                     if (!Number.isFinite(c.sourceDuration)) c.sourceDuration = buffer.duration;
-                    c.waveformPeaks = this._audioBufferToPeaks(buffer)[0];
+                    c.waveformPeaks = this._audioBufferToPeaks(buffer);
                 });
             }
         }
@@ -10535,7 +10534,7 @@ export class CapTimelineEditorApp {
                 if (url) {
                     void this._fetchPeaks(url).then((r) => {
                         if (!c.el?.isConnected) return;
-                        c.waveformPeaks = r.peaks?.[0] || null;
+                        c.waveformPeaks = r.peaks;
                         c._audioBuffer = r.buffer || null;
                         c.sourceDuration = r.duration || c.sourceDuration;
                         if (typeof c._refreshWaveRow === "function") c._refreshWaveRow();
@@ -12601,7 +12600,7 @@ export class CapTimelineEditorApp {
             if (url) {
                 try {
                     const r = await this._fetchPeaks(url);
-                    peaks = r.peaks[0];
+                    peaks = r.peaks;
                     if (!(Number.isFinite(full) && full > 0) && Number.isFinite(r.duration)) {
                         gen.duration_sec = r.duration;
                     }
@@ -13788,7 +13787,6 @@ export class CapTimelineEditorApp {
 
     _syncClipPrimaryAppearance(clip, { refreshVideo = true } = {}) {
         clip.waveformWindow = null;
-        clip.waveformAbsoluteScale = false;
         clip._waveformRequest = null;
         const m = this._ensureClipMeta(clip);
         this._normalizeVisualMeta(clip, m);
@@ -13837,7 +13835,7 @@ export class CapTimelineEditorApp {
                         clip.sourceDuration = r.duration || clip.sourceDuration;
                     }
                     clip.waveformVolume = normalizeClipVolume(this._ensureClipMeta(clip).volume);
-                    clip.waveformPeaks = r.peaks[0];
+                    clip.waveformPeaks = r.peaks;
                     clip.hasAudio = true;
                     clip._audioBuffer = r.buffer;
                     this._refreshClipAppearance(clip);
@@ -13867,7 +13865,7 @@ export class CapTimelineEditorApp {
             if (clip._waveformRequest !== token || !this._clipUsesGeneratedPreview(this._ensureClipMeta(clip))) return;
             if (!buffer) continue;
             hasAudio = true;
-            const source = this._audioBufferToPeaks(buffer)[0];
+            const source = this._audioBufferToPeaks(buffer);
             const start = Math.max(0, Math.floor((job.absStart - clip.startTime) / clip.duration * peaks.length));
             const end = Math.min(peaks.length, Math.ceil((job.absEnd - clip.startTime) / clip.duration * peaks.length));
             for (let i = start; i < end; i++) {
@@ -13879,8 +13877,7 @@ export class CapTimelineEditorApp {
         if (clip._waveformRequest !== token) return;
         clip.hasAudio = hasAudio;
         clip.waveformWindow = { sourceOffset: 0, sourceDuration: clip.duration, playbackRate: 1 };
-        clip.waveformVolume = 1;
-        clip.waveformAbsoluteScale = true;
+        clip.waveformVolume = normalizeClipVolume(this._ensureClipMeta(clip).volume);
         clip.waveformPeaks = peaks;
         clip._refreshWaveRow();
     }
@@ -15573,7 +15570,7 @@ export class CapTimelineEditorApp {
         let buffer = null;
         try {
             const r = await this._fetchPeaks(url);
-            peaks = r.peaks[0];
+            peaks = r.peaks;
             sourceDur = r.duration;
             buffer = r.buffer;
         } catch {
@@ -15633,7 +15630,7 @@ export class CapTimelineEditorApp {
         let buffer = null;
         try {
             const r = await this._fetchPeaks(url);
-            peaks = r.peaks[0];
+            peaks = r.peaks;
             hasAudio = true;
             buffer = r.buffer;
         } catch { hasAudio = false; }
@@ -15788,26 +15785,21 @@ export class CapTimelineEditorApp {
         return p;
     }
 
+    /** A single waveform must retain peaks in any channel, including the last partial bin. */
     _audioBufferToPeaks(buf, max = 8000) {
-        const ch = Math.min(2, buf.numberOfChannels || 1);
-        const peaks = [];
-        for (let c = 0; c < ch; c++) {
-            const d = buf.getChannelData(c);
-            const chunk = Math.max(1, Math.floor(d.length / max));
-            const list = [];
-            for (let i = 0; i < max; i++) {
-                const s = i * chunk;
-                const end = Math.min(s + chunk, d.length);
-                let m = 0;
-                for (let j = s; j < end; j++) {
-                    const v = Math.abs(d[j]);
-                    if (v > m) m = v;
-                }
-                list.push(m);
+        const bins = Math.min(max, buf.length);
+        const peaks = new Float32Array(bins);
+        for (let c = 0; c < buf.numberOfChannels; c++) {
+            const samples = buf.getChannelData(c);
+            let start = 0;
+            for (let i = 0; i < bins; i++) {
+                const end = Math.floor((i + 1) * samples.length / bins);
+                let peak = peaks[i];
+                for (let j = start; j < end; j++) peak = Math.max(peak, Math.abs(samples[j]));
+                peaks[i] = peak;
+                start = end;
             }
-            peaks.push(list);
         }
-        if (peaks.length === 1) peaks.push(peaks[0].slice());
         return peaks;
     }
 
@@ -16605,7 +16597,7 @@ export class CapTimelineEditorApp {
             if (af) {
                 try {
                     const r = await this._fetchPeaks(this._audioUrl(af));
-                    peaks = r.peaks[0];
+                    peaks = r.peaks;
                     buffer = r.buffer;
                 } catch { /* placeholder */ }
             }
@@ -16813,7 +16805,7 @@ export class CapTimelineEditorApp {
                 try { thumbnail = await this._grabVideoThumbnail(url); } catch { /* no preview */ }
                 try {
                     const r = await this._fetchPeaks(url);
-                    peaks = r.peaks[0];
+                    peaks = r.peaks;
                     hasAudio = true;
                     buffer = r.buffer;
                 } catch { hasAudio = false; }
@@ -17051,6 +17043,7 @@ export class CapTimelineEditorApp {
         this._directorKeyframes?.sync(clip);
         const m = this._ensureClipMeta(clip);
         if (clip.audioEnvelope) {
+            clip.waveformVolume = normalizeClipVolume(m.volume);
             clip.audioEnvelope.points = normalizeVolumePoints(m.volumePoints);
             clip.audioEnvelope.selected = null;
             clip.audioEnvelope.render();
@@ -18399,7 +18392,7 @@ export class CapTimelineEditorApp {
                     clip._audioBuffer = null;
                     if (mediaId && meta) meta.mediaId = mediaId;
                     void this._fetchPeaks(this._audioUrl(newFile)).then((r) => {
-                        clip.waveformPeaks = r.peaks[0];
+                        clip.waveformPeaks = r.peaks;
                         clip._audioBuffer = r.buffer;
                         clip.sourceDuration = r.duration;
                         if (meta) {
@@ -19464,7 +19457,7 @@ export class CapTimelineEditorApp {
                 this._refreshClipAppearance(clip);
             }).catch(() => this._refreshClipAppearance(clip));
             void this._fetchPeaks(url).then(r => {
-                clip.waveformPeaks = r.peaks[0];
+                clip.waveformPeaks = r.peaks;
                 clip.hasAudio = true;
                 clip._audioBuffer = r.buffer;
                 this._refreshClipAppearance(clip);

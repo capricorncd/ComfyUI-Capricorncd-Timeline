@@ -1,8 +1,11 @@
 import { EventEmitter } from './EventEmitter.js';
-import { generateId, clamp, generateWaveform, bindDragSession, normalizePlaybackRate } from './utils.js';
+import { generateId, clamp, bindDragSession, normalizePlaybackRate } from './utils.js';
 import { AudioEnvelope, volumeAt } from './AudioEnvelope.js';
 
 const MIN_DURATION = 0.05; // seconds
+const WAVE_WARNING_PEAK = 10 ** (-6 / 20); // -6 dBFS
+const waveHeight = peak => 0.92 * (peak <= 0.02 ? peak * 0.35 : Math.min(1, peak) ** 0.72);
+const WAVE_WARNING_HEIGHT = waveHeight(WAVE_WARNING_PEAK);
 
 export class Clip extends EventEmitter {
   constructor(track, data) {
@@ -31,9 +34,7 @@ export class Clip extends EventEmitter {
     // waveform row; plain images never do.
     this.hasAudio = !!data.hasAudio;
     // Full-source peak overview; draw shows the trim window only.
-    this._waveform = data.waveformPeaks?.length
-      ? data.waveformPeaks
-      : generateWaveform(this.id.charCodeAt(5) || 42);
+    this._waveform = data.waveformPeaks ?? [];
     this._waveSvg = null;
     this.el = this._build();
   }
@@ -45,9 +46,7 @@ export class Clip extends EventEmitter {
   }
 
   set waveformPeaks(peaks) {
-    this._waveform = peaks?.length
-      ? peaks
-      : generateWaveform(this.id.charCodeAt(5) || 42);
+    this._waveform = peaks ?? [];
     this._syncWaveformView();
   }
 
@@ -251,7 +250,7 @@ export class Clip extends EventEmitter {
     return svg;
   }
 
-  /** Vertical peak bars — loud = tall, quiet = flat, trim window only. */
+  /** Use post-gain sample peaks for warnings. Normalizing per file would flag quiet recordings. */
   _paintWaveform(svg = this._waveSvg) {
     if (!svg) return;
     const peaks = this._visibleWavePeaks(this._waveBarCount());
@@ -259,29 +258,32 @@ export class Clip extends EventEmitter {
     svg.setAttribute('viewBox', `0 0 ${n} 1`);
     svg.replaceChildren();
 
-    // Absolute scale from full-source peaks so quiet stays quiet after trim.
-    let fullMax = 0;
-    for (const v of this._waveform || []) {
-      if (v > fullMax) fullMax = v;
-    }
-    if (!(fullMax > 1e-6)) fullMax = 1;
-    if (this.waveformAbsoluteScale) fullMax = 1;
+    if (!peaks.length) return;
 
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     g.setAttribute('class', 'tl-clip-waveform-bars');
-    const segments = [];
+    const bars = [], warnings = [], clipped = [];
+    const points = this.audioEnvelope?.points || [];
     for (let i = 0; i < peaks.length; i++) {
-      // Mild lift for mid levels; silence stays near-zero.
       const sourceMs = (this.sourceOffset + (i + 0.5) / n * this.duration * this.playbackRate) * 1000;
-      const gain = volumeAt(this.audioEnvelope?.points || [], sourceMs) * (this.waveformVolume ?? 1);
-      const raw = Math.min(1, Math.max(0, peaks[i] / fullMax * gain));
-      const amp = raw <= 0.02 ? raw * 0.35 : Math.pow(raw, 0.72);
-      const h = amp * 0.92;
-      segments.push(`M${i + 0.5},1v${-h}`);
+      const peak = peaks[i] * volumeAt(points, sourceMs) * (this.waveformVolume ?? 1);
+      const h = waveHeight(peak);
+      const x = i + 0.5;
+      bars.push(`M${x},1v${-Math.min(h, WAVE_WARNING_HEIGHT)}`);
+      if (peak >= WAVE_WARNING_PEAK) {
+        // Keep a visible tip even just above the threshold on the short video waveform.
+        const top = peak >= 1 ? 0.13 : 1 - Math.max(h, WAVE_WARNING_HEIGHT + 0.05);
+        warnings.push(`M${x},${1 - WAVE_WARNING_HEIGHT}V${top}`);
+        if (peak >= 1) clipped.push(`M${x},0.13V0.01`);
+      }
     }
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', segments.join(''));
-    g.appendChild(path);
+    for (const [segments, name] of [[bars, 'base'], [warnings, 'warning'], [clipped, 'clip']]) {
+      if (!segments.length) continue;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('class', `tl-wave-${name}`);
+      path.setAttribute('d', segments.join(''));
+      g.appendChild(path);
+    }
     svg.appendChild(g);
   }
 

@@ -14,7 +14,7 @@ for (const type of ['image', 'video']) {
     const editor = {
         _meta: new Map(), _videoUrl: file => file, _probeVideoDuration: async () => 12,
         _mentionDroppedMedia: mention, _stripPromptComments: value => value,
-        _grabVideoThumbnail: async () => null, _fetchPeaks: async () => ({peaks: [[]], buffer: {}}),
+        _grabVideoThumbnail: async () => null, _fetchPeaks: async () => ({peaks: [], buffer: {}}),
         _ensureTimelineLength() {}, _recordUndo() {}, _ensureMedia: () => ({id: 'media', kind: 'video', file: 'reference.mp4'}),
         _pickInsertMediaTrack: () => track, _pickInsertImageTrack: () => track,
         _trackHasRoom: () => true,

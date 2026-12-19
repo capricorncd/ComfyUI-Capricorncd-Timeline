@@ -87,7 +87,7 @@ console.log('Director mute survives project JSON save and restore for empty, ima
         _currentVersion: () => 1, _currentSchemaVersion: () => 1, _serializeMediaCatalog: () => [media], _w: () => null,
         _jsonClipMediaRows: () => [media], _resolveTrackForClip: () => track,
         _addRestoredClip: (target, data) => (restored = data), _audioUrl: file => file,
-        _fetchPeaks: async () => ({ peaks: [[]] }), _decorateClip() {},
+        _fetchPeaks: async () => ({ peaks: [] }), _decorateClip() {},
     };
     const saved = JSON.parse(JSON.stringify(method('_buildProject').call(app)));
     assert.equal(saved.tracks[0].clips[0].name, clip.name);

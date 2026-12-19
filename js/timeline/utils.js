@@ -102,18 +102,6 @@ export function getRulerInterval(pps, fps = null) {
   return { major, minor };
 }
 
-/** Generate a seeded pseudo-random waveform array (0..1) of given length. */
-export function generateWaveform(seed, len = 80) {
-  let x = seed;
-  const rand = () => { x = (x * 1664525 + 1013904223) & 0xffffffff; return (x >>> 0) / 0xffffffff; };
-  const raw = Array.from({ length: len }, () => 0.15 + rand() * 0.85);
-  // simple smoothing pass
-  return raw.map((v, i) => {
-    const a = raw[i - 1] ?? v, b = raw[i + 1] ?? v;
-    return (a + v * 2 + b) / 4;
-  });
-}
-
 /**
  * Bind a drag session that ends reliably even when the pointer is released
  * over overlays (sidebar, media panel, etc.) outside the timeline.

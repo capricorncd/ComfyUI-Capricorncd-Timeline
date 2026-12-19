@@ -128,6 +128,31 @@ wave.audioEnvelope.points = [{ source_ms: 2000, gain: 0 }];
 Clip.prototype._paintWaveform.call(wave, svg);
 assert(barHeight() === 0, 'silence must sit on the baseline');
 
+const levels = [0.1, 10 ** (-6.1 / 20), 10 ** (-6 / 20), 0.99, 1, 1.2];
+wave._waveform = levels;
+wave._visibleWavePeaks = () => wave._waveform;
+wave.audioEnvelope.points = [];
+const coloredBars = name => {
+  const path = svg.children[0].children.find(p => p.class === name);
+  return Array.from((path?.d || '').matchAll(/M([\d.]+),/g), match => Number(match[1]) - 0.5);
+};
+Clip.prototype._paintWaveform.call(wave, svg);
+assert.deepEqual(coloredBars('tl-wave-warning'), [2,3,4,5], 'Highlight the portion from -6 dBFS');
+assert.deepEqual(coloredBars('tl-wave-clip'), [4,5], 'Mark peaks at or above full scale');
+wave.waveformVolume = 0.4;
+Clip.prototype._paintWaveform.call(wave, svg);
+assert.deepEqual(coloredBars('tl-wave-warning'), [], 'Clip attenuation clears the highlight');
+wave._waveform = [0.25];
+wave.waveformVolume = 1;
+Clip.prototype._paintWaveform.call(wave, svg);
+assert.deepEqual(coloredBars('tl-wave-warning'), [], 'Quiet sources stay quiet even at their maximum');
+wave.audioEnvelope.points = [{source_ms:2000, gain:4}];
+Clip.prototype._paintWaveform.call(wave, svg);
+assert.deepEqual(coloredBars('tl-wave-clip'), [0], 'Envelope boosts can reach full scale');
+wave._waveform = [];
+Clip.prototype._paintWaveform.call(wave, svg);
+assert.equal(svg.children.length, 0, 'Undecoded audio cannot display fictitious peaks');
+
 const overview = { _waveform: [0, 0.8, 0, 0], sourceDuration: 4, sourceOffset: 0, duration: 4, playbackRate: 1 };
 assert.deepEqual(Clip.prototype._visibleWavePeaks.call(overview, 8), [0, 0, 0.8, 0.8, 0, 0, 0, 0]);
 assert.deepEqual(Clip.prototype._visibleWavePeaks.call(overview, 2), [0.8, 0]);

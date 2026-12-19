@@ -21,7 +21,7 @@ class Editor extends CapTimelineEditorApp {
     _syncScalarsToProjectJson() {}
     _recordUndo() { this.undos++; }
     _uploadMaterialItem(item) { return item; }
-    _renderMediaGrid() {}
+    async _getVideoThumbnail() { return null; }
 }
 try {
     const e = new Editor({});
@@ -33,6 +33,9 @@ try {
     const [image,video,audio] = e._projectResources;
     assert(image.name === '若曦_舞蹈' && video.name === '若曦_舞蹈_2' && audio.name === '若曦_舞蹈_3', 'unique across kinds');
     assert(image.file === file && e._ensureMedia('image', file) === image, 'stable file and media ID');
+    const labels = () => Array.from(e.mediaGrid.querySelectorAll('.cat-te-media-name'), node => node.textContent);
+    assert(labels().join() === [image.name, video.name, audio.name].join(), 'grid shows unique asset names across kinds');
+    const card = e.mediaGrid.querySelector('.cat-te-media-image');
     const meta = {prompt:'',video_shots:{points:[{description:'<ff>@若曦_舞蹈.'}]}};
     e._mentionDroppedMedia(meta, image);
     e._mentionDroppedMedia(meta, video);
@@ -73,16 +76,23 @@ try {
         assert(!input.checkValidity() && image.name === '若曦_舞蹈' && !error.hidden, 'invalid edit retained');
     }
     assert(e.undos === undos && meta.prompt === '@若曦_舞蹈\n@若曦_舞蹈_2', 'invalid edits leave history and prompts alone');
+    assert(labels()[0] === image.name, 'rejected names stay out of the library');
     edit('  新_若曦  ');
     assert(input.value === '新_若曦' && input.checkValidity() && error.hidden, 'valid edit clears the error');
     assert(image.name === input.value && meta.prompt === '@新_若曦\n@若曦_舞蹈_2', 'only the renamed asset changes');
+    assert(card.isConnected && labels()[0] === image.name && card.title.startsWith(image.name), 'rename updates the card and tooltip in place');
+    assert(e._makeMediaDragGhost(card).textContent === image.name && image.file === file, 'drag shows the new name without changing the file');
     assert(meta.video_shots.points[0].description === '<ff>@新_若曦.', 'keyframe follows rename');
     edit(audio.name);
     e._openMediaPreview(video.file,video.kind);
     assert(error.hidden && input.value === video.name && image.name === '新_若曦', 'switch discards rejected name');
     const restored = e._serializeMediaCatalog();
     restored[0].name = '旧 名称-A';
+    delete restored[2].name;
     e._applyMediaCatalogFromProject({media:restored});
+    e._mediaListView = true;
+    e._renderMediaGrid();
+    assert(labels().join() === '旧 名称-A,若曦_舞蹈_2,若曦-舞蹈', 'list shows saved names and uses the file stem for unnamed assets');
     assert(e._ensureMedia('image', file).name === '旧 名称-A', 'reopening preserves existing names');
     document.querySelector('#result').textContent = 'PASS: import, clear, duplicates, inline validation, rename, switching and legacy assets';
 } catch (error) {

@@ -20,12 +20,12 @@ for(const host of document.querySelectorAll('.sample')) {
  const usage={used:new Set(['video:使用中.mp4']),referenced:new Set(['video:裁剪原视频.mp4'])};
  const app={mediaStarFilterHost:host.querySelector('.cat-te-media-header-actions'),_mediaBatchMode:false,_mediaListView:false,_mediaBatchSelected:new Set(),_mediaStatus:new Map(),
  _activeMediaFilterCount:()=>0,_mediaBatchKey:(kind,file)=>kind+':'+file,_getVideoThumbnail:async()=>null,
- _bindMediaPointerDrag(){},_unreferencedProjectMedia:()=>[{id:'unused'}],_clearUnreferencedProjectMedia(){},
+ _bindMediaPointerDrag(){},_setMediaItemName:method('_setMediaItemName'),_unreferencedProjectMedia:()=>[{id:'unused'}],_clearUnreferencedProjectMedia(){},
  _removeCtxMenu(){document.querySelector('cap-context-menu')?.remove();},
  _buildCtxMenu:method('_buildCtxMenu')};
  method('_renderMediaStarFilter').call(app);
  const grid=host.querySelector('.cat-te-media-grid');
- for(const file of ['使用中.mp4','裁剪原视频.mp4','无标记.mp4'])grid.append(method('_makeMediaItem').call(app,file,'video',usage));
+ for(const name of ['使用中','裁剪原视频','无标记'])grid.append(method('_makeMediaItem').call(app,name+'.mp4','video',usage,name));
  assert(grid.querySelectorAll('cap-tag').length===2,'only used and referenced assets get labels');
  assert(grid.querySelectorAll('.cat-te-media-item')[2].querySelector('cap-tag')===null,'unused stays unmarked');
  const more=host.querySelector('cap-dropdown-button');
@@ -42,10 +42,10 @@ for(const host of document.querySelectorAll('.sample')) {
  grid.classList.toggle('cat-te-media-grid-list',app._mediaListView);
  const make=method('_makeMediaItem');
  const file='素材 [1] (新).mp4';
- for(let i=0;i<12;i++)grid.append(make.call(app,i+'.mp4','video',usage));
- const target=make.call(app,file,'video',usage);
+ for(let i=0;i<12;i++)grid.append(make.call(app,i+'.mp4','video',usage,'视频'+i));
+ const target=make.call(app,file,'video',usage,'拖入素材');
  grid.append(target);
- for(let i=0;i<12;i++)grid.append(make.call(app,i+'.wav','audio',usage));
+ for(let i=0;i<12;i++)grid.append(make.call(app,i+'.wav','audio',usage,'音频'+i));
  const pageTop=window.scrollY;
  method('_revealDroppedMedia').call(app,{file,kind:'video'});
  await new Promise(resolve=>requestAnimationFrame(resolve));

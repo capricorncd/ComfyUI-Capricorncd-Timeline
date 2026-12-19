@@ -14787,8 +14787,15 @@ export class CapTimelineEditorApp {
             return;
         }
         const usage = this._projectMediaUsage();
+        // Match _findMedia's first entry for shared files without scanning the catalog per card.
+        const names = new Map();
+        for (const { kind, file, name } of this._projectResources) {
+            const key = this._mediaBatchKey(kind, file);
+            if (!names.has(key)) names.set(key, name);
+        }
         for (const { file, kind } of files) {
-            this.mediaGrid.appendChild(this._makeMediaItem(file, kind, usage));
+            const name = names.get(this._mediaBatchKey(kind, file)) || this._defaultMediaName(file);
+            this.mediaGrid.appendChild(this._makeMediaItem(file, kind, usage, name));
         }
         requestAnimationFrame(() => this._relayoutMediaListThumbs());
     }
@@ -14810,7 +14817,12 @@ export class CapTimelineEditorApp {
         }));
     }
 
-    _makeMediaItem(file, kind, usage) {
+    _setMediaItemName(item, name) {
+        item.querySelector(".cat-te-media-name").textContent = name;
+        item.title = T(this._mediaBatchMode ? "media_item_title_batch" : "media_item_title_normal", { file: name });
+    }
+
+    _makeMediaItem(file, kind, usage, name) {
         const item = document.createElement("div");
         const status = this._mediaStatus.get(`${kind}:${file}`) || { location: "input" };
         const batchKey = this._mediaBatchKey(kind, file);
@@ -14820,9 +14832,6 @@ export class CapTimelineEditorApp {
         item.classList.toggle("cat-te-media-preview-selected", preview?.file === file && preview?.kind === kind);
         item.classList.toggle("cat-te-media-missing", status.location === "missing");
         item.classList.toggle("cat-te-media-selected", this._mediaBatchSelected.has(batchKey));
-        item.title = this._mediaBatchMode
-            ? T("media_item_title_batch", { file })
-            : T("media_item_title_normal", { file });
         // Native HTML5 DnD is unreliable in Tauri/WebView2 (no drag ghost /
         // drop disabled). Use pointer-driven drag instead; keep the attribute
         // off so the webview doesn't swallow the gesture.
@@ -14884,11 +14893,11 @@ export class CapTimelineEditorApp {
         }
         const nm = document.createElement("div");
         nm.className = "cat-te-media-name";
-        nm.textContent = file.split(/[\\/]/).pop();
         const dragHint = document.createElement("div");
         dragHint.className = "cat-te-media-drag-hint";
         dragHint.textContent = "⋮⋮";
         item.append(nm, dragHint);
+        this._setMediaItemName(item, name);
         item.addEventListener("click", () => {
             if (item._catTeSuppressClick) {
                 item._catTeSuppressClick = false;
@@ -14994,7 +15003,7 @@ export class CapTimelineEditorApp {
                     item._catTeSuppressClick = true;
                     this._dndMedia = { kind, file };
                     item.classList.add("dragging");
-                    ghost = this._makeMediaDragGhost(item, file);
+                    ghost = this._makeMediaDragGhost(item);
                     document.body.appendChild(ghost);
                     document.body.classList.add("cat-te-media-dnd");
                     placeGhost(ev.clientX, ev.clientY);
@@ -15038,10 +15047,10 @@ export class CapTimelineEditorApp {
         });
     }
 
-    _makeMediaDragGhost(item, file) {
+    _makeMediaDragGhost(item) {
         const ghost = document.createElement("div");
         ghost.className = "cat-te-media-drag-ghost";
-        ghost.textContent = file.split(/[\\/]/).pop() || T("asset_fallback_name");
+        ghost.textContent = item.querySelector(".cat-te-media-name")?.textContent || T("asset_fallback_name");
         const thumb = item.querySelector("img");
         if (thumb?.src) ghost.style.backgroundImage = `url(${thumb.src})`;
         return ghost;
@@ -17778,6 +17787,9 @@ export class CapTimelineEditorApp {
             tags: this._parseTagList(this.mediaPreviewTags?.value),
         });
         if (name !== oldName) {
+            const key = CSS.escape(this._mediaBatchKey(kind, file));
+            const card = this.mediaGrid.querySelector(`[data-media-key="${key}"]`);
+            if (card) this._setMediaItemName(card, name);
             this._renameMediaPromptReferences(oldName, name);
         } else if (settingDescription !== prev.settingDescription) {
             this._refreshFinalPromptDisplay();

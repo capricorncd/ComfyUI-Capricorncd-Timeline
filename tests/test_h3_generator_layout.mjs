@@ -106,6 +106,30 @@ pending.splice(0).forEach(cb => cb());
 expected.forEach(name => assert.equal(node.widgets.find(w => w.name === name).value, values[name]));
 
 const windowWidgets = ['long_video_mode', 'context_length', 'context_overlap', 'sequential_steps', 'carry_frames'];
+class OverlapWindowNode {
+    id = 7;
+    widgets = [...windowWidgets, 'enabled'].map(name => ({name}));
+    configure(info) {
+        this.inputs = structuredClone(info.inputs);
+        info.widgets_values.forEach((value, i) => this.widgets[i].value = value);
+    }
+}
+await extension.beforeRegisterNodeDef(OverlapWindowNode, {name: 'CAP_H3OverlapWindowConfig'});
+for (const enabled of [true, false]) {
+    const config = new OverlapWindowNode();
+    const inputs = ['enabled', ...windowWidgets].map((name, link) => ({name, link}));
+    const links = inputs.map(({link}) => ({target_id: config.id, target_slot: link}));
+    const params = ['sequential', 158, 56, 4, 22];
+    config.configure({inputs, widgets_values: [enabled, ...params]});
+    config.graph = {getLink: id => links[id]};
+    pending.splice(0).forEach(cb => cb());
+    assert.deepEqual(config.inputs.map(input => input.name), [...windowWidgets, 'enabled']);
+    for (const input of inputs) assert.equal(config.inputs[links[input.link].target_slot].name, input.name);
+    assert.deepEqual(config.widgets.map(w => w.value), [...params, enabled]);
+    config.configure({inputs: config.inputs, widgets_values: [...params, enabled]});
+    assert.deepEqual(config.widgets.map(w => w.value), [...params, enabled]);
+}
+
 const oldOrder = [...expected.slice(0, 2), ...windowWidgets, ...expected.slice(2)];
 for (const hasInlineWindows of [true, false]) {
     const generator = new Node();

@@ -20,7 +20,6 @@ class CAP_H3OverlapWindowConfig(io.ComfyNode):
             category="Capricorncd/MiniMaxH3",
             description="Connect to H3 Video Generator. When enabled, each Clip or selected keyframe interval is sampled at full length, using overlapping windows above the window length.",
             inputs=[
-                io.Boolean.Input("enabled", default=True),
                 io.Combo.Input("long_video_mode", options=["joint", "sequential"], default="joint",
                                tooltip="Joint fuses overlapping windows at each denoising step. Sequential starts with window-by-window steps and carries frames forward."),
                 io.Int.Input("context_length", default=124, min=22, max=MAX_RESOLUTION, step=17,
@@ -31,6 +30,7 @@ class CAP_H3OverlapWindowConfig(io.ComfyNode):
                              tooltip="Initial denoising steps run window by window in sequential mode."),
                 io.Int.Input("carry_frames", default=5, min=5, max=MAX_RESOLUTION, step=17, advanced=True,
                              tooltip="Video frames carried from the previous window during sequential steps (17n+5)."),
+                io.Boolean.Input("enabled", default=True),
             ],
             outputs=[io.Custom("CAP_H3_OVERLAP_WINDOW_CONFIG").Output(display_name="overlap_window_config")],
         )

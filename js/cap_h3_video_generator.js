@@ -16,6 +16,14 @@ const rank = name => {
     return index < 0 ? INPUT_ORDER.length : index;
 };
 
+function arrangeInputs(node, inputRank) {
+    node.inputs?.sort((a, b) => inputRank(a.name) - inputRank(b.name));
+    node.inputs?.forEach((input, slot) => {
+        const link = node.graph?.getLink(input.link);
+        if (link && String(link.target_id) === String(node.id)) link.target_slot = slot;
+    });
+}
+
 function arrange(node) {
     // Saved graphs can still have links to the former inline window widgets.
     for (let slot = (node.inputs?.length ?? 0) - 1; slot >= 0; slot--) {
@@ -24,11 +32,7 @@ function arrange(node) {
             node.removeInput(slot);
         }
     }
-    node.inputs?.sort((a, b) => rank(a.name) - rank(b.name));
-    node.inputs?.forEach((input, slot) => {
-        const link = node.graph?.getLink(input.link);
-        if (link && String(link.target_id) === String(node.id)) link.target_slot = slot;
-    });
+    arrangeInputs(node, rank);
     node.widgets?.sort((a, b) => rank(a.name) - rank(b.name));
     node.setDirtyCanvas?.(true, true);
 }
@@ -36,6 +40,24 @@ function arrange(node) {
 app.registerExtension({
     name: "Capricorncd.H3VideoGeneratorLayout",
     async beforeRegisterNodeDef(nodeType, nodeData) {
+        if (nodeData.name === "CAP_H3OverlapWindowConfig") {
+            const configure = nodeType.prototype.configure;
+            nodeType.prototype.configure = function (info) {
+                if (this.widgets[0]?.name === "enabled") return configure.call(this, info);
+                // Older graphs saved enabled first. The new first value is the sampling mode.
+                const values = info.widgets_values;
+                if (Array.isArray(values) && typeof values[0] === "boolean") {
+                    info = {...info, widgets_values: [...values.slice(1), values[0]]};
+                }
+                const result = configure.call(this, info);
+                if (this.inputs?.[0]?.name === "enabled") {
+                    // Paste and graph loading install links after configure returns.
+                    requestAnimationFrame(() => arrangeInputs(this, name => Number(name === "enabled")));
+                }
+                return result;
+            };
+            return;
+        }
         if (nodeData.name !== "CAP_H3VideoGenerator") return;
         const schemaOrder = [
             ...Object.keys(nodeData.input?.required ?? {}),

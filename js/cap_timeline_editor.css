@@ -4248,11 +4248,6 @@ cap-clip-settings > .cat-te-clip-setting-row[hidden],
 .cat-te-h3-alignment { --cap-dialog-width: 760px; --cap-dialog-min-width: 360px; --cap-dialog-min-height: 240px; }
 .cat-te-h3-calculator { --cap-dialog-width: 320px; --cap-dialog-height: fit-content; --cap-dialog-min-width: 245px; --cap-dialog-min-height: 180px; }
 .cat-te-h3-calculator label { display: grid; gap: 4px; color: var(--cat-muted); }
-.cat-te-h3-calculator-input { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
-.cat-te-h3-calculator-input label { display: contents; }
-.cat-te-h3-calculator-input cap-input { grid-area: 2 / 1; }
-.cat-te-h3-calculator-input input { padding-inline-end: 38px; }
-.cat-te-h3-calculator-input [data-clear] { grid-area: 2 / 1; place-self: center end; margin-inline-end: 4px; }
 .cat-te-h3-calculator-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .cat-te-h3-calculator output { color: var(--cat-text); font-size: 1.25em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .cat-te-h3-alignment-body { padding: 20px 28px; }

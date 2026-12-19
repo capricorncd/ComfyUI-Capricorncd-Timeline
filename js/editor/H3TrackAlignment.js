@@ -32,7 +32,6 @@ export function secondsFrames(frames, fps, digits = 2) {
 export function bindH3FrameCalculator(dialog, getFps) {
     const storageKey = 'capricorncd.timeline.h3CalculatorSeconds';
     const input = dialog.querySelector('input');
-    const clear = dialog.querySelector('[data-clear]');
     let lastSeconds = input.defaultValue;
     input.addEventListener('input', () => {
         if (input.validity.patternMismatch) {
@@ -43,23 +42,17 @@ export function bindH3FrameCalculator(dialog, getFps) {
         localStorage.setItem(storageKey, lastSeconds);
         updateH3FrameCalculator(dialog, getFps());
     });
-    const setSeconds = value => {
-        input.value = value;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-    };
     input.addEventListener('keydown', event => {
         if (event.isComposing || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
         const seconds = Math.max(0, Number(input.value) + (event.key === 'ArrowUp' ? 1 : -1));
-        if (Number.isSafeInteger(seconds)) setSeconds(String(seconds));
-    });
-    clear.addEventListener('click', () => {
-        setSeconds('');
-        input.focus();
+        if (!Number.isSafeInteger(seconds)) return;
+        input.value = String(seconds);
+        input.dispatchEvent(new Event('input', {bubbles: true}));
     });
     return () => {
-        input.value = localStorage.getItem(storageKey) ?? input.defaultValue;
+        dialog.querySelector('cap-input').value = localStorage.getItem(storageKey) ?? input.defaultValue;
         if (input.validity.patternMismatch) input.value = input.defaultValue;
         lastSeconds = input.value;
         updateH3FrameCalculator(dialog, getFps());
@@ -70,7 +63,6 @@ export function bindH3FrameCalculator(dialog, getFps) {
 
 export function updateH3FrameCalculator(dialog, fps) {
     const input = dialog.querySelector('input');
-    dialog.querySelector('[data-clear]').disabled = !input.value;
     const seconds = Number(input.value);
     const bounds = input.value && Number.isSafeInteger(seconds * fps) ? h3DurationOptions(seconds, fps) : {};
     for (const output of dialog.querySelectorAll('output')) {

@@ -1,3 +1,6 @@
+import './Button.js';
+import { iconHtml } from '../cap_icons.js';
+
 /** Native form controls stay in light DOM so labels, form.elements and events keep working. */
 class FormControl extends HTMLElement {
     constructor() {
@@ -21,6 +24,10 @@ class FormControl extends HTMLElement {
             ::slotted(:disabled) { opacity: .45; cursor: not-allowed; }
             ::slotted([aria-invalid="true"]) { border-color: var(--cat-danger, #e56676); }
             :host([size="small"]) ::slotted(input), :host([size="small"]) ::slotted(select) { min-height: 28px; padding: 4px 8px; font-size: calc(var(--cat-font-size, 1rem) * 0.857143); }
+            :host([clear-label]) { position: relative; }
+            :host([clear-label]) ::slotted(input) { padding-inline-end: 36px !important; }
+            :host([clear-label][size="small"]) ::slotted(input) { padding-inline-end: 30px !important; }
+            cap-button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
         </style><slot></slot>`;
     }
 
@@ -34,7 +41,40 @@ class FormControl extends HTMLElement {
     reportValidity() { return this.control?.reportValidity() ?? true; }
 }
 
-export class Input extends FormControl {}
+export class Input extends FormControl {
+    connectedCallback() {
+        const label = this.getAttribute('clear-label');
+        if (!label || this.clearButton) return;
+        const button = this.clearButton = document.createElement('cap-button');
+        button.setAttribute('shape', 'square');
+        button.setAttribute('variant', 'ghost');
+        if (this.getAttribute('size') === 'small') button.setAttribute('size', 'small');
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.innerHTML = iconHtml('close', 14);
+        // Keep focus in the field so clearing cannot commit a pending rename on blur.
+        button.addEventListener('mousedown', event => event.preventDefault());
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            const input = this.control;
+            if (input.disabled || input.readOnly) return;
+            input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.focus();
+        });
+        this.shadowRoot.append(button);
+        const sync = () => { button.hidden = !this.value; };
+        this.addEventListener('input', sync);
+        this.addEventListener('change', sync);
+        sync();
+    }
+
+    get value() { return super.value; }
+    set value(value) {
+        super.value = value;
+        if (this.clearButton) this.clearButton.hidden = !this.value;
+    }
+}
 export class Select extends FormControl {
     setOptions(options, label) {
         const select = this.control || document.createElement('select');

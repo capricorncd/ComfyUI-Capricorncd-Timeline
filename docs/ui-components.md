@@ -275,11 +275,13 @@ Run `node tests/test_context_menu.mjs` and `node tests/test_context_menu_dismiss
 `FormControls.js` provides `<cap-input>`, `<cap-select>`, `<cap-textarea>` and `<cap-switch>`. Each wraps a native control in light DOM, preserving labels, `form.elements`, validation and native events. Apply `name`, `required`, `disabled`, number constraints and accessibility attributes to the native control. Wrappers expose `value`, `disabled`, `focus()`, `checkValidity()` and `reportValidity()`; switches also expose `checked`. Input/select support `size="small"`.
 
 ```html
-<label>Clip name<cap-input><input name="title" required></cap-input></label>
+<label>Clip name<cap-input clear-label="Clear"><input name="title" required></cap-input></label>
 <label>Camera<cap-select><select name="camera"><option>Fixed</option></select></cap-select></label>
 <label>Prompt<cap-textarea><textarea name="prompt" rows="4"></textarea></cap-textarea></label>
 <label><cap-switch><input type="checkbox" name="snap"></cap-switch>Snap</label>
 ```
+
+Set a localized `clear-label` on `cap-input` to show a trailing clear button when the field has text. Clearing emits one bubbling `input` event and keeps focus in the field. Set the wrapper's `value` when filling it from code so the button stays in sync. See `tests/media_names.browser.html`.
 
 Buttons support `size="regular"` (36px), existing compact/large sizes, and `variant="card"` for selectable content. Presentation stays in the shared component. Storyboard cards display a bounded summary (the `summary:` section when available); the inspector retains the full prompt.
 

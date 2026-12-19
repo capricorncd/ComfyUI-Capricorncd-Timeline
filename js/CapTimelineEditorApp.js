@@ -4461,7 +4461,9 @@ export class CapTimelineEditorApp {
                   <div class="cat-te-media-preview-meta-grid">
                     <label class="cat-te-media-preview-meta-row">
                       <span>${T("name_label")}</span>
-                      <input class="cat-te-media-preview-name" type="text" aria-label="${T("name_label")}" />
+                      <cap-input size="small" clear-label="${T("clear_btn")}">
+                        <input class="cat-te-media-preview-name" type="text" aria-label="${T("name_label")}" />
+                      </cap-input>
                       <cap-status-message class="cat-te-media-name-error" inline hidden></cap-status-message>
                     </label>
                     <label class="cat-te-media-preview-meta-row">
@@ -5148,12 +5150,9 @@ export class CapTimelineEditorApp {
           <cap-dialog class="cat-te-h3-calculator" aria-label="${alignmentT("calculator")}" close-label="${T("close_title")}">
             <span slot="title">${alignmentT("calculator")}</span>
             <div class="cat-te-modal-body">
-              <div class="cat-te-h3-calculator-input">
-                <label><span>${T("insert_clip_seconds")} · <small></small></span>
-                  <cap-input><input type="text" inputmode="numeric" pattern="[0-9]*" value="8" autofocus></cap-input>
-                </label>
-                <cap-button data-clear shape="square" variant="ghost" title="${T("clear_btn")}" aria-label="${T("clear_btn")}">${iconHtml("close", 14)}</cap-button>
-              </div>
+              <label><span>${T("insert_clip_seconds")} · <small></small></span>
+                <cap-input clear-label="${T("clear_btn")}"><input type="text" inputmode="numeric" pattern="[0-9]*" value="8" autofocus></cap-input>
+              </label>
               <div class="cat-te-h3-calculator-results">
                 <label>${alignmentT("lower")}<output name="down"></output></label>
                 <label>${alignmentT("upper")}<output name="up"></output></label>
@@ -17699,7 +17698,7 @@ export class CapTimelineEditorApp {
         const meta = this._getMediaMeta(kind, file);
         const known = MEDIA_ASSET_TYPES.some((t) => t.id === meta.mediaType);
         if (!preserveName) {
-            this.mediaPreviewName.value = meta.name || this._defaultMediaName(file);
+            this.mediaPreviewName.closest("cap-input").value = meta.name || this._defaultMediaName(file);
             this._validateMediaPreviewName();
         }
         if (this.mediaGenerationPrompt) setRichPromptValue(this.mediaGenerationPrompt, meta.generationPrompt || "", true);

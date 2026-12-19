@@ -40,6 +40,12 @@ try {
     e._openMediaPreview(file,'image');
     const input = e.mediaPreviewName;
     const error = e.mediaNameError;
+    const clear = input.closest('cap-input').clearButton;
+    const originalPrompt = meta.prompt;
+    clear.click();
+    assert(input.value === '' && document.activeElement === input && clear.hidden, 'clear keeps focus in the empty field');
+    assert(!input.checkValidity() && error.textContent === '请输入名称', 'clear validates the empty name');
+    assert(image.name === '若曦_舞蹈' && meta.prompt === originalPrompt, 'clear preserves saved name and mentions');
     const edit = value => {
         input.focus();
         input.value = value;
@@ -53,7 +59,10 @@ try {
         assert(input.value === video.name && input.getAttribute('aria-invalid') === 'true' && !input.checkValidity(), 'duplicate blocked');
         assert(!error.hidden && error.textContent === '名称已存在', 'short duplicate error');
         const field = input.getBoundingClientRect(), hint = error.getBoundingClientRect();
+        const button = clear.getBoundingClientRect();
+        assert(button.width && button.right <= field.right && button.left >= field.right - parseFloat(getComputedStyle(input).paddingRight), 'clear stays inside the reserved space');
         assert(field.width && hint.height && hint.top >= field.bottom, 'message below field');
+        for (const animation of input.getAnimations()) animation.finish();
         assert(getComputedStyle(input).borderColor === (theme === 'dark' ? 'rgb(255, 135, 149)' : 'rgb(180, 35, 57)'), 'red border in ' + theme);
     }
     e.mediaPreviewFlip.click();
@@ -75,7 +84,7 @@ try {
     restored[0].name = '旧 名称-A';
     e._applyMediaCatalogFromProject({media:restored});
     assert(e._ensureMedia('image', file).name === '旧 名称-A', 'reopening preserves existing names');
-    document.querySelector('#result').textContent = 'PASS: import, duplicates, inline validation, rename, switching and legacy assets';
+    document.querySelector('#result').textContent = 'PASS: import, clear, duplicates, inline validation, rename, switching and legacy assets';
 } catch (error) {
     document.querySelector('#result').textContent = 'FAIL: ' + error.stack;
 }

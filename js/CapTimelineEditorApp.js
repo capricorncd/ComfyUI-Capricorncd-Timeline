@@ -5153,7 +5153,7 @@ export class CapTimelineEditorApp {
                 <label><span>${T("insert_clip_seconds")} · <small></small></span>
                   <cap-input><input type="text" inputmode="numeric" pattern="[0-9]*" value="8" autofocus></cap-input>
                 </label>
-                <cap-button data-clear shape="square" size="regular" variant="danger" title="${T("clear_btn")}" aria-label="${T("clear_btn")}">${iconHtml("close", 14)}</cap-button>
+                <cap-button data-clear shape="square" variant="ghost" title="${T("clear_btn")}" aria-label="${T("clear_btn")}">${iconHtml("close", 14)}</cap-button>
               </div>
               <div class="cat-te-h3-calculator-results">
                 <label>${alignmentT("lower")}<output name="down"></output></label>

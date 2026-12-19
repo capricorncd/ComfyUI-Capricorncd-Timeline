@@ -43,9 +43,19 @@ export function bindH3FrameCalculator(dialog, getFps) {
         localStorage.setItem(storageKey, lastSeconds);
         updateH3FrameCalculator(dialog, getFps());
     });
-    clear.addEventListener('click', () => {
-        input.value = '';
+    const setSeconds = value => {
+        input.value = value;
         input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    input.addEventListener('keydown', event => {
+        if (event.isComposing || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const seconds = Math.max(0, Number(input.value) + (event.key === 'ArrowUp' ? 1 : -1));
+        if (Number.isSafeInteger(seconds)) setSeconds(String(seconds));
+    });
+    clear.addEventListener('click', () => {
+        setSeconds('');
         input.focus();
     });
     return () => {

@@ -1847,14 +1847,26 @@ body.cat-te-media-dnd-over-tl {
     min-height: 28px;
 }
 .cat-te-gen-edit-speed-field { flex: 0 0 auto; }
-.cat-te-gen-edit-prompt-field { flex: 1 0 180px; }
+.cat-te-gen-edit-prompt-field { flex: none; }
+.cat-te-gen-edit-prompt-field > .cat-te-prompt-copy-host {
+    height: 200px;
+    min-height: 140px;
+    padding-bottom: 0;
+    resize: vertical;
+}
+.cat-te-gen-edit-prompt-field cap-prompt-history-actions {
+    position: static;
+    flex: none;
+    flex-wrap: wrap;
+    column-gap: 3px;
+    margin: 4px 14px 4px 4px;
+}
 .cat-te-gen-edit-tl-host .tl-track-muted .tl-clip-row-wave .tl-clip-waveform { visibility: hidden; }
 .cat-te-gen-edit-volume-control { width: 100%; }
 .cat-te-gen-edit-volume-value { float: right; font-variant-numeric: tabular-nums; }
 .cat-te-gen-edit-prompt {
     flex: 1;
-    min-height: 120px;
-    resize: vertical;
+    min-height: 0;
     width: 100%;
     box-sizing: border-box;
 }

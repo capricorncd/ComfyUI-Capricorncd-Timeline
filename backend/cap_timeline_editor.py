@@ -164,6 +164,7 @@ def _material_row(row: dict, resolve_media) -> dict | None:
         "prompt": _strip_comment_lines(row.get("prompt") or ""),
         "generation_prompt": str(row.get("generation_prompt") or ""),
         "setting_description": str(row.get("setting_description") or ""),
+        **({"reconstructed_prompt": row["reconstructed_prompt"]} if "reconstructed_prompt" in row else {}),
         "media_type": str(row.get("media_type") or "").strip(),
         "grid_panels": row.get("grid_panels", 0),
         "flip_horizontal": row.get("flip_horizontal") is True,

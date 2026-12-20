@@ -471,6 +471,8 @@ def _migrate_schema_1_to_2(project: dict) -> None:
                     row["generation_prompt"] = generation_prompt
                 if isinstance(setting_description, str):
                     row["setting_description"] = setting_description
+                if "reconstructed_prompt" in resource:
+                    row["reconstructed_prompt"] = resource["reconstructed_prompt"]
                 if isinstance(media_type, str):
                     row["media_type"] = media_type.strip()
                 if isinstance(tags, list):
@@ -553,6 +555,7 @@ def _normalize_media_catalog(project: dict) -> None:
             "prompt": str(row.get("prompt") or ""),
             "generation_prompt": str(row.get("generation_prompt") or row.get("generationPrompt") or ""),
             "setting_description": str(row.get("setting_description") or row.get("settingDescription") or ""),
+            **({"reconstructed_prompt": row["reconstructed_prompt"]} if "reconstructed_prompt" in row else {}),
             "media_type": str(row.get("media_type") or row.get("mediaType") or "").strip(),
             **({"voice_audio_id": str(row["voice_audio_id"])} if row.get("voice_audio_id") else {}),
             **({"voice_language": str(row["voice_language"])} if row.get("voice_language") else {}),

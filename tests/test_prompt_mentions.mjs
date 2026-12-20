@@ -25,6 +25,18 @@ app._writeMediaMeta('image',row.file,{name:'新角色',settingDescription:'Descr
 assert.equal(row.name,'新角色');assert.equal(app._getMediaMeta('image',row.file).name,'新角色');
 assert.equal(app._parseMediaMeta(JSON.parse(JSON.stringify(app._mediaStarsByDir.hero))).name,'新角色');
 assert.equal(row.setting_description,'Description');
+const split = new Function(appSource.slice(appSource.indexOf('function languageParts('), appSource.indexOf('const MEDIA_ASSET_TYPES')) + 'return languageParts;')();
+const tagged = '[lang::zh] 中文\n第二行\n[lang::en] First\n[lang::ja] 日本語\n[lang::en] Second\n[lang::zh-Hant] 繁體';
+const parts = split(tagged);
+assert.deepEqual(parts.map(p => p.text), ['中文\n第二行', 'First', '日本語', 'Second', '繁體']);
+assert.deepEqual(split('plain [lang::fr] text'), [{tag:'', text:'plain [lang::fr] text'}]);
+parts[3].text = 'Edited';
+const inputs = parts.map(p => ({dataset:{tag:p.tag}, value:p.text}));
+const edited = method('_mediaTextValue').call({mediaTextFields:{querySelectorAll:()=>inputs}}, 'reconstructed_prompt');
+assert.equal(edited, tagged.replace('Second', 'Edited'));
+app._writeMediaMeta('image', row.file, {...app._getMediaMeta('image', row.file), reconstructed_prompt: edited});
+assert.equal(app._getMediaMeta('image', row.file).reconstructed_prompt, edited);
+assert.equal(row.setting_description, 'Description');
 app._writeMediaMeta('image',row.file,{name:'  '});assert.equal(row.name,'hero');
 const dbl=appSource.slice(appSource.indexOf('tl._tracksEl?.addEventListener("dblclick"'),appSource.indexOf('const scroll = tl.scrollEl;',appSource.indexOf('tl._tracksEl?.addEventListener("dblclick"')));
 assert(dbl.includes('_openAiOptimizeModal(clip)'));assert(!dbl.includes('_directorKeyframes.add'));

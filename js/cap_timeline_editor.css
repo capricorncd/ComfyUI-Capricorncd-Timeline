@@ -2924,6 +2924,7 @@ cap-clip-settings > .cat-te-clip-setting-row[hidden],
     flex-direction: column;
     gap: 8px;
 }
+.cat-te-media-text-fields, .cat-te-media-text-fields > div { display: contents; }
 .cat-te-media-preview-meta-row {
     display: flex;
     flex-direction: column;

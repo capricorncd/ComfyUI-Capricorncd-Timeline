@@ -63,6 +63,7 @@ def read_image_metadata(path):
         (info[key] for key in ("Description", "description", "ImageDescription") if info.get(key)),
         exif.get(270, ""))
     return {"prompt": _text(prompt), "description": _text(description),
+            "reconstructed_prompt": _text(record.get("reconstructed_prompt")),
             "raw": json.dumps(raw, ensure_ascii=False, indent=2)}
 
 

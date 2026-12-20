@@ -184,6 +184,16 @@ const DEFAULT_AI_PROMPT_CONTEXT = {
     audio_data: true,
     generated_video_data: false,
 };
+function languageParts(value = "") {
+    const parts = [];
+    for (const line of value.split(/\r\n?|\n/)) {
+        const tag = line.match(/^\[lang::[a-z0-9_-]+\][ \t]*/i)?.[0] ?? '';
+        if (tag || !parts.length) parts.push({ tag, text: line.slice(tag.length) });
+        else parts[parts.length - 1].text += '\n' + line;
+    }
+    return parts;
+}
+
 const MEDIA_ASSET_TYPES = [
     { id: "grid_storyboard", get label() { return T("asset_type_grid_storyboard"); } },
     { id: "character", get label() { return T("asset_type_character"); } },
@@ -4499,12 +4509,7 @@ export class CapTimelineEditorApp {
                       <input class="cat-te-media-preview-tags" type="text" placeholder="${T("tags_placeholder")}" />
                     </label>
                   </div>
-                  <div class="cat-te-media-preview-meta-row cat-te-media-preview-desc-row">
-                    <span class="cat-te-media-preview-desc-label">${T("media_asset_description")}</span>
-                    <div class="cat-te-media-preview-desc-wrap">
-                      <textarea class="cat-te-media-setting-description" rows="5" placeholder="${T("media_asset_description_placeholder")}"></textarea>
-                    </div>
-                  </div>
+                  <div class="cat-te-media-text-fields"></div>
                   <div class="cat-te-character-voice" hidden></div>
                   <div class="cat-te-media-preview-meta-row cat-te-media-preview-desc-row">
                     <span class="cat-te-media-preview-desc-label">${T("media_generation_prompt")}</span>
@@ -5434,9 +5439,8 @@ export class CapTimelineEditorApp {
             if (!event.isComposing) this._validateMediaPreviewName();
         });
         this.mediaPreviewName.addEventListener("change", () => this._saveMediaPreviewMeta());
-        this.mediaSettingDescription = el.querySelector(".cat-te-media-setting-description");
+        this.mediaTextFields = el.querySelector(".cat-te-media-text-fields");
         attachRichPromptHandler(this.mediaGenerationPrompt, { mode: "widget" });
-        attachRichPromptHandler(this.mediaSettingDescription, { mode: "widget" });
         this.mediaPreviewGridRow = el.querySelector(".cat-te-media-preview-grid-row");
         this.mediaPreviewGridPanels = el.querySelector(".cat-te-media-preview-grid-panels");
         this.mediaPreviewType = el.querySelector(".cat-te-media-preview-type");
@@ -6905,6 +6909,7 @@ export class CapTimelineEditorApp {
                 prompt: local.prompt || "",
                 generation_prompt: local.generationPrompt || "",
                 setting_description: local.settingDescription || "",
+                ...("reconstructed_prompt" in local ? { reconstructed_prompt: local.reconstructed_prompt } : {}),
                 media_type: local.mediaType || "",
                 grid_panels: local.gridPanels || 0,
                 tags: Array.isArray(local.tags) ? [...local.tags] : [],
@@ -6944,6 +6949,7 @@ export class CapTimelineEditorApp {
                 prompt: String(row.prompt || ""),
                 generation_prompt: String(row.generation_prompt || ""),
                 setting_description: String(row.setting_description || ""),
+                ...("reconstructed_prompt" in row ? { reconstructed_prompt: row.reconstructed_prompt } : {}),
                 media_type: String(row.media_type || "").trim(),
                 flip_horizontal: row.flip_horizontal === true,
                 grid_panels: [4, 6, 9].includes(Number(row.grid_panels)) ? Number(row.grid_panels) : 0,
@@ -7050,6 +7056,7 @@ export class CapTimelineEditorApp {
                 prompt: String(row.prompt || local.prompt || ""),
                 generation_prompt: String(row.generation_prompt || row.generationPrompt || local.generationPrompt || ""),
                 setting_description: String(row.setting_description || row.settingDescription || local.settingDescription || ""),
+                ...("reconstructed_prompt" in row ? { reconstructed_prompt: row.reconstructed_prompt } : {}),
                 flip_horizontal: row.flip_horizontal === true,
                 media_type: String(row.media_type || row.mediaType || local.mediaType || "").trim(),
                 grid_panels: [4, 6, 9].includes(Number(row.grid_panels ?? local.gridPanels)) ? Number(row.grid_panels ?? local.gridPanels) : 0,
@@ -7343,6 +7350,7 @@ export class CapTimelineEditorApp {
         else if (typeof raw.generation_prompt === "string") out.generationPrompt = raw.generation_prompt;
         if (typeof raw.settingDescription === "string") out.settingDescription = raw.settingDescription;
         else if (typeof raw.setting_description === "string") out.settingDescription = raw.setting_description;
+        if (typeof raw.reconstructed_prompt === "string") out.reconstructed_prompt = raw.reconstructed_prompt;
         out.flipHorizontal = raw.flipHorizontal === true;
         const gridPanels = Number(raw.gridPanels ?? raw.grid_panels);
         out.gridPanels = [4, 6, 9].includes(gridPanels) ? gridPanels : 0;
@@ -7363,6 +7371,7 @@ export class CapTimelineEditorApp {
                 prompt: String(row.prompt || ""),
                 generationPrompt: String(row.generation_prompt || ""),
                 settingDescription: String(row.setting_description || ""),
+                ...("reconstructed_prompt" in row ? { reconstructed_prompt: row.reconstructed_prompt } : {}),
                 mediaType: String(row.media_type || "").trim(),
                 flipHorizontal: row.flip_horizontal === true,
                 gridPanels: Number(row.grid_panels) || 0,
@@ -7380,6 +7389,7 @@ export class CapTimelineEditorApp {
             row.prompt = next.prompt || "";
             row.generation_prompt = next.generationPrompt || "";
             row.setting_description = next.settingDescription || "";
+            if ("reconstructed_prompt" in next) row.reconstructed_prompt = next.reconstructed_prompt;
             row.media_type = next.mediaType || "";
             row.grid_panels = next.gridPanels || 0;
             row.flip_horizontal = next.flipHorizontal === true;
@@ -7388,7 +7398,7 @@ export class CapTimelineEditorApp {
             else delete row.stars;
         }
         const id = this._mediaStarsId(kind, file);
-        if (!next.flipHorizontal && !next.name && !next.stars && !next.prompt && !next.generationPrompt && !next.settingDescription && !next.mediaType && !(next.tags?.length)) {
+        if (!next.flipHorizontal && !next.name && !next.stars && !next.prompt && !next.generationPrompt && !next.settingDescription && !next.reconstructed_prompt && !next.mediaType && !(next.tags?.length)) {
             delete this._mediaStarsByDir[id];
         } else {
             this._mediaStarsByDir[id] = next;
@@ -17464,12 +17474,13 @@ export class CapTimelineEditorApp {
         const name = file.split(/[\\/]/).pop() || T("asset_preview_fallback_name");
         this.mediaPreviewTitle.textContent = n > 1 ? `${index + 1} / ${n}  ${name}` : name;
         this._renderMediaPreviewStars(kind, file);
-        this._fillMediaPreviewMeta(kind, file);
+        const meta = this._fillMediaPreviewMeta(kind, file);
         this._mediaInfoRequest = null;
         this._mediaRawRequest = null;
         this.mediaInfoPanel.replaceChildren();
         if (this.rawMetaText) this.rawMetaText.textContent = "";
-        if (!this.mediaInfoPanel.hidden) void this._loadMediaFileInfo();
+        const needsImageText = kind === "image" && !("reconstructed_prompt" in meta);
+        if (!this.mediaInfoPanel.hidden || needsImageText) void this._loadMediaFileInfo();
         if (this.rawMetaModal && !this.rawMetaModal.hidden) void this._loadMediaFileInfo(true);
         this._updateMediaPreviewNav();
         this._syncClipPanelFromMediaPreview(index);
@@ -17664,30 +17675,43 @@ export class CapTimelineEditorApp {
                 return;
             }
             const meta = this._getMediaMeta(item.kind, item.file);
-            if ((!meta.generationPrompt && info.prompt) || (!meta.settingDescription && info.description)) {
-                this._writeMediaMeta(item.kind, item.file, {
-                    ...meta,
-                    generationPrompt: meta.generationPrompt || info.prompt || "",
-                    settingDescription: meta.settingDescription || info.description || "",
-                });
-                this._fillMediaPreviewMeta(item.kind, item.file, { preserveName: true });
+            let changed = false;
+            if (!meta.settingDescription && info.description && !this._mediaTextValue("settingDescription")) {
+                meta.settingDescription = info.description;
+                this._renderMediaText("settingDescription", info.description);
+                changed = true;
+            }
+            if (!("reconstructed_prompt" in meta) && typeof info.reconstructed_prompt === "string" && !this._mediaTextValue("reconstructed_prompt")) {
+                meta.reconstructed_prompt = info.reconstructed_prompt;
+                this._renderMediaText("reconstructed_prompt", info.reconstructed_prompt);
+                changed = true;
+            }
+            if (!target.hidden && !meta.generationPrompt && !this.mediaGenerationPrompt.value && info.prompt) {
+                meta.generationPrompt = info.prompt;
+                setRichPromptValue(this.mediaGenerationPrompt, info.prompt, true);
+                changed = true;
+            }
+            if (changed) {
+                this._writeMediaMeta(item.kind, item.file, meta);
                 this._saveToWidgets();
             }
+            if (target.hidden) return;
             target.replaceChildren();
             const date = (value) => value ? new Date(value).toLocaleString() : "";
             const fields = [
                 ["media_generation_prompt", info.prompt],
-                ["media_asset_description", info.description],
+                ...languageParts(info.description).map(part => ["media_asset_description", part.text, part.tag]),
+                ...(item.kind === "image" ? languageParts(info.reconstructed_prompt).map(part => ["media_reconstructed_prompt", part.text, part.tag]) : []),
                 ["media_created_at", date(info.created_at)],
                 ["media_modified_at", date(info.modified_at)],
                 ["media_file_path", info.path],
                 ["media_file_size", `${Number(info.size_bytes).toLocaleString()} bytes`],
             ];
-            for (const [label, value] of fields) {
+            for (const [label, value, tag] of fields) {
                 const row = document.createElement("div");
                 row.className = "cat-te-media-file-field";
                 const title = document.createElement("span");
-                title.textContent = T(label);
+                title.textContent = tag ? T(label) + " " + tag.trim() : T(label);
                 const text = document.createElement("div");
                 text.textContent = value || T("media_not_recorded");
                 row.append(title, text);
@@ -17703,6 +17727,43 @@ export class CapTimelineEditorApp {
         }
     }
 
+    _renderMediaText(key, value) {
+        let group = this.mediaTextFields.querySelector(`[data-media-text="${key}"]`);
+        if (!group) {
+            group = document.createElement("div");
+            group.dataset.mediaText = key;
+            this.mediaTextFields.append(group);
+        }
+        const label = T(key === "settingDescription" ? "media_asset_description" : "media_reconstructed_prompt");
+        group.replaceChildren();
+        for (const { tag, text } of languageParts(value)) {
+            const row = document.createElement("div");
+            row.className = "cat-te-media-preview-meta-row cat-te-media-preview-desc-row";
+            const title = document.createElement("span");
+            title.className = "cat-te-media-preview-desc-label";
+            title.textContent = (label + " " + tag).trim();
+            const wrap = document.createElement("div");
+            wrap.className = "cat-te-media-preview-desc-wrap";
+            const input = document.createElement("textarea");
+            input.className = "cat-te-media-setting-description";
+            input.rows = 5;
+            input.dataset.tag = tag;
+            input.setAttribute("aria-label", title.textContent);
+            input.value = text;
+            wrap.append(input);
+            row.append(title, wrap);
+            group.append(row);
+            attachRichPromptHandler(input, { mode: "widget" });
+        }
+        this._attachPromptCopyButtons(group);
+        this._attachPromptMentions(group);
+    }
+
+    _mediaTextValue(key) {
+        const inputs = this.mediaTextFields.querySelectorAll(`[data-media-text="${key}"] textarea[data-tag]`);
+        return Array.from(inputs, input => input.dataset.tag + input.value).join("\n");
+    }
+
     _fillMediaPreviewMeta(kind, file, { preserveName = false } = {}) {
         const meta = this._getMediaMeta(kind, file);
         const known = MEDIA_ASSET_TYPES.some((t) => t.id === meta.mediaType);
@@ -17711,7 +17772,9 @@ export class CapTimelineEditorApp {
             this._validateMediaPreviewName();
         }
         if (this.mediaGenerationPrompt) setRichPromptValue(this.mediaGenerationPrompt, meta.generationPrompt || "", true);
-        if (this.mediaSettingDescription) setRichPromptValue(this.mediaSettingDescription, meta.settingDescription || "", true);
+        this.mediaTextFields.replaceChildren();
+        this._renderMediaText("settingDescription", meta.settingDescription || "");
+        if (kind === "image") this._renderMediaText("reconstructed_prompt", meta.reconstructed_prompt || "");
         if (this.mediaPreviewType) {
             this.mediaPreviewType.value = !meta.mediaType ? "" : (known ? meta.mediaType : "other");
         }
@@ -17731,6 +17794,7 @@ export class CapTimelineEditorApp {
         }
         if (this.mediaPreviewTags) this.mediaPreviewTags.value = (meta.tags || []).join(", ");
         this._characterVoice?.refresh();
+        return meta;
     }
 
     _onMediaPreviewTypeChange() {
@@ -17772,7 +17836,8 @@ export class CapTimelineEditorApp {
         this.mediaPreviewName.value = this.mediaPreviewName.value.trim();
         // Other fields autosave independently. An invalid edit must never rewrite @mentions.
         const name = this._validateMediaPreviewName() ? this.mediaPreviewName.value : oldName;
-        const settingDescription = String(this.mediaSettingDescription?.value || "");
+        const settingDescription = this._mediaTextValue("settingDescription");
+        const reconstructed = this._mediaTextValue("reconstructed_prompt");
         const gridPanels = Number(this.mediaPreviewGridPanels?.value) || 0;
         const flipHorizontal = this.mediaPreviewFlip?.checked === true;
         if (name !== oldName || mediaType !== prev.mediaType || gridPanels !== (prev.gridPanels || 0) || flipHorizontal !== (prev.flipHorizontal === true)) this._recordUndo();
@@ -17780,6 +17845,7 @@ export class CapTimelineEditorApp {
             ...prev,
             name,
             generationPrompt: String(this.mediaGenerationPrompt?.value || ""),
+            ...(kind === "image" && (reconstructed || "reconstructed_prompt" in prev) ? { reconstructed_prompt: reconstructed } : {}),
             settingDescription,
             mediaType,
             gridPanels,
@@ -18206,6 +18272,7 @@ export class CapTimelineEditorApp {
             location: result.location,
             generation_prompt: result.generation_prompt || "",
             setting_description: result.setting_description || "",
+            ...("reconstructed_prompt" in result ? { reconstructed_prompt: result.reconstructed_prompt } : {}),
         };
     }
 
@@ -18299,6 +18366,7 @@ export class CapTimelineEditorApp {
         this._ensureMedia(kind, file, {
             generation_prompt: String(metadata.generation_prompt || ""),
             setting_description: String(metadata.setting_description || ""),
+            ...("reconstructed_prompt" in metadata ? { reconstructed_prompt: metadata.reconstructed_prompt } : {}),
         });
     }
 
@@ -18345,6 +18413,8 @@ export class CapTimelineEditorApp {
             row.location = "input";
             row.generation_prompt = String(metadata.generation_prompt || "");
             row.setting_description = String(metadata.setting_description || "");
+            if ("reconstructed_prompt" in metadata) row.reconstructed_prompt = metadata.reconstructed_prompt;
+            else delete row.reconstructed_prompt;
             // Legacy descriptions must not restore the replaced asset's text on reload.
             row.prompt = row.setting_description;
             if (dup && dup !== row) {
@@ -18381,6 +18451,7 @@ export class CapTimelineEditorApp {
             this._ensureMedia(kind, newFile, {
                 generation_prompt: String(metadata.generation_prompt || ""),
                 setting_description: String(metadata.setting_description || ""),
+                ...("reconstructed_prompt" in metadata ? { reconstructed_prompt: metadata.reconstructed_prompt } : {}),
                 prompt: String(metadata.setting_description || ""),
             });
         }

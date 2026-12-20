@@ -624,6 +624,7 @@ def _register_routes():
                 "location": location,
                 "generation_prompt": metadata.get("prompt", ""),
                 "setting_description": metadata.get("description", ""),
+                **({"reconstructed_prompt": metadata["reconstructed_prompt"]} if "reconstructed_prompt" in metadata else {}),
             })
         except Exception as exc:
             logging.exception("[CapricorncdTools] import_asset error")

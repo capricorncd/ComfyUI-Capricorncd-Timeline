@@ -37,7 +37,7 @@ const app = {
     _drawCover: () => true, _drawMediaLayer: () => true,
 };
 for (const name of ['_ensurePreviewVideo', '_seekPreviewVideo', '_syncPreviewVideo',
-    '_previewVideoCanDraw', '_drawPreviewLayersOnce', '_pauseUnusedPreviewVideos']) app[name] = method(name);
+    '_previewVideoCanDraw', '_drawPreviewLayersOnce', '_pauseUnusedPreviewVideos', '_warmPreviewLayer']) app[name] = method(name);
 const ctx = { save() {}, restore() {}, globalAlpha: 1 };
 const layers = ['clip_2_mtldozjw', 'clip_5_mtlfif01'].map(id => ({
     kind: 'generated', file: 'shared.mp4', clip: { id, startTime: 21 },
@@ -87,4 +87,43 @@ for (const video of videos) if (video.seeking) video.finishSeek();
 assert.equal(draw(30.08), true);
 app._warmNextPreviewVideo(29, used);
 assert.equal(videos[3].paused, false, 'prefetch does not pause a decoder already used by the current frame');
+
+// A cut with a persistent watermark and two new video layers, one with a trimmed in-point.
+const incoming = { ...future, clip: {id: 'incoming', startTime: 37, endTime: 42}, trimInSec: 14/24 };
+const overlay = {kind: 'video', mediaTrack: true, clip: {id: 'overlay', startTime: 37, endTime: 42},
+    item: {file: 'overlay.mp4'}, meta: {}, itemIndex: 0};
+const distant = {id: 'distant', startTime: 90, endTime: 94};
+app._allRenderableTracks = () => [{type: 'director', clips: [future.clip, incoming.clip, distant]}];
+app._meta.set('incoming', {});
+app._meta.set('distant', {distant: true});
+app._clipUsesGeneratedPreview = meta => {
+    assert(!meta.distant, 'do not normalize distant takes every frame');
+    return false;
+};
+app._collectPreviewLayers = () => [incoming, overlay, {kind: 'image'}];
+app.getFps = () => 24;
+app._warmNextPreviewVideo(36, new Set());
+assert.equal(videos.length, 6, 'both videos under the watermark are warmed');
+const [main, top] = videos.slice(-2);
+assert.equal(main.currentTime, 14/24);
+main.finishSeek();
+assert(main.paused && top.paused);
+for (const t of [36.97, 36.99]) {
+    app._warmNextPreviewVideo(t, new Set());
+    assert(!main.paused && !top.paused && main.muted && top.muted);
+    assert(!main.seeking && !top.seeking, 'preroll does not restart the prepared seek');
+}
+layers.splice(0, layers.length, incoming, overlay);
+let ready;
+main.requestVideoFrameCallback = callback => { ready = callback; return 1; };
+assert(draw(37.01), 'the first tick after the cut uses the already decoded frames');
+app._programFrameKey = '24:888';
+ready();
+assert.equal(app._programFrameKey, null, 'a decoded frame can arrive between project ticks');
+app._timeline._playing = false;
+assert(draw(37));
+assert(main.paused && top.paused);
+app._timeline._playing = true;
+assert(draw(37.02), 'resume reuses the paused frame');
+assert(!draw(38.75) && main.seeking, 'a large jump still seeks');
 console.log('PASS: overlapping generated clips keep independent preview positions');

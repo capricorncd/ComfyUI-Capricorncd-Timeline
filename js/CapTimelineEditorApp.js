@@ -20021,6 +20021,7 @@ export class CapTimelineEditorApp {
     _syncPreviewVideo(entry, mediaTime, { audible = false, playing = null, segmentKey = null, reverse = false } = {}) {
         if (!entry?.el) return;
         if (segmentKey !== null && entry._segmentKey !== segmentKey) {
+            if (entry.active) entry._warmTime = null;
             entry._segmentKey = segmentKey;
             entry._playSynced = false;
             entry._reverseFrameReady = false;
@@ -20040,7 +20041,9 @@ export class CapTimelineEditorApp {
             : !!playing;
         // Canvas decoder videos must stay muted. HTML5 unmute + seek/sync
         // produces crackle/noise; real audio is played via Web Audio.
-        v.muted = true;
+        if (!v.muted) v.muted = true;
+        const warmTime = entry._warmTime;
+        entry._warmTime = null;
         if (isPlaying) {
             if (reverse) {
                 if (!v.paused) v.pause();
@@ -20050,6 +20053,13 @@ export class CapTimelineEditorApp {
                 return;
             }
             const drift = Math.abs((v.currentTime || 0) - clamped);
+            // The first animation tick usually falls just after the cut. Re-seeking
+            // within that frame discards the in-point the decoder already prepared.
+            if (warmTime != null && v.readyState >= 2 && !v.seeking
+                && (!v.paused || Math.abs(v.currentTime - warmTime) <= 0.001)
+                && drift < v.playbackRate / this.getFps()) {
+                entry._playSynced = true;
+            }
             // Once positioned, allow the decoder to deliver its first frame before
             // correcting small drift; otherwise each render tick starts another seek.
             const needSync = !entry._playSynced || (entry._hasDrawn && drift > 1.0);
@@ -20060,11 +20070,20 @@ export class CapTimelineEditorApp {
             if (v.paused && (entry.ready || v.readyState >= 2)) {
                 void v.play().catch(() => {});
             }
+            // Video and project frames need not arrive in phase. Let the next timeline
+            // tick paint a new decoded frame even within the same project frame.
+            if (this._timeline?._playing && !v.paused && v.requestVideoFrameCallback && entry._frameCallback == null) {
+                entry._frameCallback = v.requestVideoFrameCallback(() => {
+                    entry._frameCallback = null;
+                    if (entry.active && entry._playSynced) this._programFrameKey = null;
+                });
+            }
             return;
         }
         entry._playSynced = false;
         if (!v.paused) v.pause();
         this._seekPreviewVideo(entry, clamped, { force: !entry._hasDrawn });
+        entry._warmTime = entry.wantTime;
     }
 
     _previewVideoCanDraw(entry) {
@@ -20079,7 +20098,9 @@ export class CapTimelineEditorApp {
     _pauseUnusedPreviewVideos(usedKeys) {
         for (const [key, entry] of this._previewVideos) {
             if (usedKeys.has(key)) continue;
+            if (!entry.active && entry._warmTime == null && entry.el.paused) continue;
             entry.active = false;
+            entry._warmTime = null;
             entry._playSynced = false;
             entry._hasDrawn = false;
             entry.seeking = false;
@@ -20095,11 +20116,14 @@ export class CapTimelineEditorApp {
         for (const track of this._allRenderableTracks()) {
             if (track.visible === false) continue;
             for (const clip of track.clips) {
+                if (clip.endTime <= t + 1e-6 || clip.startTime > t + horizon) continue;
                 const m = this._meta.get(clip.id) ?? defaultImageMeta();
                 if (m.disabled || m.visible === false) continue;
-                for (const edge of [clip.startTime, clip.endTime]) {
-                    if (edge > t + 1e-6 && edge < nextTime) nextTime = edge;
+                if (clip.startTime > t + 1e-6) {
+                    nextTime = Math.min(nextTime, clip.startTime);
+                    continue;
                 }
+                nextTime = Math.min(nextTime, clip.endTime);
                 if (isDirectorTrackType(track.type) && this._clipUsesGeneratedPreview(m)) {
                     for (const gen of this._clipGeneratedVideos(m)) {
                         if (gen.enabled === false) continue;
@@ -20110,20 +20134,28 @@ export class CapTimelineEditorApp {
             }
         }
         if (!Number.isFinite(nextTime) || nextTime - t > horizon) return;
-        let layers = this._collectPreviewLayers(nextTime + 0.5 / Math.max(1, this.getFps()));
-        if (layers.some((layer) => layer.kind === "generated")) layers = layers.slice(-1);
-        const layer = layers.at(-1);
-        if (!layer || (layer.kind !== "generated" && layer.kind !== "video")) return;
+        // A watermark can be the top layer. The frame needs all incoming videos ready.
+        const frame = 1 / this.getFps();
+        for (const layer of this._collectPreviewLayers(nextTime + frame / 2)) {
+            if (layer.kind === "generated" || layer.kind === "video") {
+                this._warmPreviewLayer(layer, nextTime, usedKeys, nextTime - t <= frame);
+            }
+        }
+    }
+
+    _warmPreviewLayer(layer, nextTime, usedKeys, preroll) {
         const file = layer.kind === "generated" ? layer.file : (layer.item?.file || layer.clip.src);
         const location = layer.kind === "generated" ? (layer.location || "output") : "input";
         const slot = JSON.stringify([layer.clip.id, layer.kind === "generated" ? layer.transform?.id : layer.itemIndex]);
         const entry = this._ensurePreviewVideo(file, location, slot);
         if (!entry || usedKeys.has(entry.key)) return;
+        usedKeys.add(entry.key);
+        const reverse = layer.mediaTrack && layer.meta?.reverseVideo === true;
         let mediaTime = (layer.clip.sourceOffset || 0) + (nextTime - layer.clip.startTime) * (layer.clip.playbackRate || 1);
         if (layer.kind === "generated") {
             mediaTime = Math.max(0, Number(layer.trimInSec) || 0)
                 + Math.max(0, nextTime - layer.clip.startTime - (Number(layer.editStartSec) || 0)) * (layer.playbackRate || 1);
-        } else if (layer.mediaTrack && layer.meta?.reverseVideo === true) {
+        } else if (reverse) {
             const rate = layer.clip.playbackRate || 1;
             const localTime = Math.max(0, nextTime - layer.clip.startTime);
             const slice = layer.clip.duration / layer.items.length;
@@ -20136,11 +20168,20 @@ export class CapTimelineEditorApp {
             mediaTime = (layer.items.length > 1 ? 0 : layer.clip.sourceOffset || 0)
                 + Math.max(0, (segmentDuration - segmentElapsed) * rate - 1 / this.getFps());
         }
+        const v = entry.el;
+        if (preroll && !reverse && !v.paused && entry._warmTime === mediaTime) return;
         entry.active = false;
-        entry.el.muted = true;
-        if (!entry.el.paused) entry.el.pause();
+        entry._playSynced = false;
+        if (!v.muted) v.muted = true;
+        if (!v.paused) v.pause();
         this._seekPreviewVideo(entry, mediaTime, { force: true });
-        usedKeys.add(entry.key);
+        entry._warmTime = entry.wantTime;
+        // Give the muted decoder one frame to start. Compositing and audio still
+        // switch at the actual cut, and reverse playback stays seek-driven.
+        if (preroll && !reverse && this._previewVideoCanDraw(entry)) {
+            v.playbackRate = layer.playbackRate || layer.clip.playbackRate || 1;
+            void v.play().catch(() => {});
+        }
     }
 
     _drawCover(ctx, media, cw, ch) {
@@ -20333,10 +20374,10 @@ export class CapTimelineEditorApp {
                     const slice = layer.clip.duration / items.length;
                     mediaTime = Math.max(0, (t - layer.clip.startTime) - (layer.itemIndex || 0) * slice) * (layer.clip.playbackRate || 1);
                 }
-                entry.el.playbackRate = layer.kind === "generated" ? (layer.playbackRate || 1) : layer.mediaTrack ? (layer.clip.playbackRate || 1) : 1;
+                const rate = layer.kind === "generated" ? (layer.playbackRate || 1) : layer.mediaTrack ? (layer.clip.playbackRate || 1) : 1;
+                if (entry.el.playbackRate !== rate) entry.el.playbackRate = rate;
                 const reverse = layer.kind === "video" && layer.mediaTrack && layer.meta?.reverseVideo === true;
                 if (reverse) {
-                    const rate = layer.clip.playbackRate || 1;
                     const localTime = Math.max(0, t - layer.clip.startTime);
                     const slice = layer.clip.duration / items.length;
                     const segmentDuration = items.length > 1
@@ -20469,6 +20510,7 @@ export class CapTimelineEditorApp {
         const usedVideoKeys = new Set();
 
         if (!layers.length) {
+            if (playing) this._warmNextPreviewVideo(t, usedVideoKeys);
             this._pauseUnusedPreviewVideos(usedVideoKeys);
             // During playback, keep the last good frame across tiny gaps / load
             // holes between abutting clips instead of flashing black.
@@ -21881,7 +21923,8 @@ export class CapTimelineEditorApp {
         if (this.h3CalculatorDialog?.open && this.h3CalculatorDialog.dataset.fps !== fpsText) {
             updateH3FrameCalculator(this.h3CalculatorDialog, this.getFps());
         }
-        if (this.programMeta) this.programMeta.textContent = `${sizeText} · ${fpsLabel}`;
+        const label = `${sizeText} · ${fpsLabel}`;
+        if (this.programMeta && this.programMeta.textContent !== label) this.programMeta.textContent = label;
         if (this._storyboardMode) this._configureStoryboardPage();
     }
 

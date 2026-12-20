@@ -44,7 +44,7 @@ const ctx = { save() {}, restore() {}, translate(...args) { calls.push(['transla
 method('_drawMediaLayer').call({ _drawContain: () => true }, ctx, {}, 1000, 500,
     { mediaScale: 75, mediaOffsetX: 10, mediaOffsetY: -20 });
 assert.deepEqual(calls, [['translate', 600, 150], ['scale', 0.75, 0.75], ['translate', -500, -250]]);
-const layers = method('_collectGenEditPreviewLayers').call({ _genEditState: { draft: [row] },
+const layers = method('_collectGenEditPreviewLayers').call({ _meta: new Map(), _genEditState: { draft: [row] },
     _genEditParentDuration: () => 5, _findClipById: () => ({ name: 'Clip' }), _genEffectiveDurationSec: () => 5 }, 1);
 assert.equal(layers[0].transform, row);
 assert(source.includes('media_scale: v.media_scale ?? 100'));

@@ -1107,6 +1107,27 @@ class GeneratorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "director"):
             self.run_node([{"id": "a", "clip_type": "video", "start_ms": 0, "end_ms": 5000}])
 
+    def test_pika_flex_uses_lcm_and_fixed_schedule(self):
+        original_call = self.scope["_call"]
+
+        def call(name, records, **kw):
+            result = original_call(name, records, **kw)
+            return (list(map(float, kw["sigmas"].split(","))),) if name == "ManualSigmas" else result
+
+        self.scope["_call"] = call
+        self.run_node(pika_flex=True, second_sampling=True, upscaler_model="up", refine_sigmas="ignored")
+        schedule = [1, .972973, .923077, .8, .571429, .333333, 0]
+        self.assertEqual([kw["sampler_name"] for name, kw in self.calls if name == "KSamplerSelect"], ["lcm"])
+        sampled = [kw for name, kw in self.calls if name == "SamplerCustomAdvanced"]
+        self.assertEqual([kw["sigmas"] for kw in sampled], [schedule, schedule[2:]])
+        self.assertTrue(all(kw["guider"] == "BasicGuider_output" for kw in sampled))
+        metadata = json.loads(self.saved[0][1]["metadata"])["sampling_config"]
+        self.assertEqual((metadata["steps"], metadata["cfg"]), (6, 1.0))
+
+    def test_pika_flex_conflicts_with_enabled_hyperflow(self):
+        with self.assertRaisesRegex(ValueError, "Disable HyperFlow"):
+            self.run_node(pika_flex=True, sampling_config=dict(kind="hyperflow", steps=6, refine_start_step=2))
+
     def test_hyperflow_overrides_legacy_steps_and_uses_sampling_model(self):
         self.run_node(sampling_config=dict(kind="hyperflow", steps=6, refine_start_step=2))
         self.assertFalse(any(name in ("BasicScheduler", "ManualSigmas") for name, _ in self.calls))

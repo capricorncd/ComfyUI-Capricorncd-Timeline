@@ -5,6 +5,7 @@ from comfy_api.latest import io
 
 
 class H3Sampling:
+    sampler_name = "euler"
     nodes = ("BasicScheduler",)
     refine_nodes = ("ManualSigmas",)
     audio_refine_requires_base = False
@@ -34,9 +35,39 @@ class H3Sampling:
         return sigmas
 
 
-class HyperFlowSampling(H3Sampling):
-    nodes = ("HyperFlowSigmas",)
+class FixedScheduleSampling(H3Sampling):
     refine_nodes = ()
+
+    def validate_refine(self):
+        # Refinement reuses the schedule tail instead of user-provided sigmas.
+        pass
+
+    def refine_sigmas(self, call, records, model):
+        return self.primary_sigmas(call, records, model)[self.refine_start_step:]
+
+    def face_sigmas(self, call, records, model, denoise):
+        count = max(1, math.ceil(self.steps * denoise))
+        return self.primary_sigmas(call, records, model)[-count - 1:]
+
+
+class PikaFlexSampling(FixedScheduleSampling):
+    sampler_name = "lcm"
+    nodes = ("ManualSigmas",)
+    steps = 6
+    refine_start_step = 2
+    sigmas = "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
+
+    def __init__(self):
+        self.settings = dict(kind="pika_flex", steps=self.steps, sampler=self.sampler_name, cfg=1.0,
+                             sigmas=self.sigmas, refine_start_step=self.refine_start_step)
+
+    def primary_sigmas(self, call, records, model, base_model=None):
+        sigmas, = call("ManualSigmas", records, sigmas=self.sigmas)
+        return sigmas
+
+
+class HyperFlowSampling(FixedScheduleSampling):
+    nodes = ("HyperFlowSigmas",)
     audio_refine_requires_base = True
 
     def __init__(self, steps=6, refine_start_step=2):
@@ -48,23 +79,16 @@ class HyperFlowSampling(H3Sampling):
         self.refine_start_step = refine_start_step
         self.settings = dict(kind="hyperflow", steps=steps, refine_start_step=refine_start_step)
 
-    def validate_refine(self):
-        # The second pass uses a tail of the upstream schedule, never manual H3 sigmas.
-        pass
-
     def primary_sigmas(self, call, records, model, base_model=None):
         sigmas, = call("HyperFlowSigmas", records, model=model, steps=self.steps)
         return sigmas
 
-    def refine_sigmas(self, call, records, model):
-        return self.primary_sigmas(call, records, model)[self.refine_start_step:]
 
-    def face_sigmas(self, call, records, model, denoise):
-        count = max(1, math.ceil(self.steps * denoise))
-        return self.primary_sigmas(call, records, model)[-count - 1:]
-
-
-def sampling_strategy(config, steps, refine_sigmas):
+def sampling_strategy(config, steps, refine_sigmas, pika_flex=False):
+    if pika_flex:
+        if config is not None:
+            raise ValueError("Disable HyperFlow to use Pika Flex 6 Steps.")
+        return PikaFlexSampling()
     if config is None:
         return H3Sampling(steps, refine_sigmas)
     if not isinstance(config, dict) or set(config) != {"kind", "steps", "refine_start_step"} or config["kind"] != "hyperflow":

@@ -946,6 +946,7 @@
         "name": "分段最大时长（秒）",
         "tooltip": "默认 15 秒。超过此时长的视频参考 Clip 和关键帧区间会分段续接生成；与二采独立。"
       },
+      "pika_flex": {"name": "Pika Flex 6 Steps", "tooltip": "启用后使用 LCM、固定 6 步 Sigmas 和 CFG 1.0。请加载对应的 Pika Flex LoRA（强度 1.0），关闭 HyperFlow，勿叠加 Turbo 或 Lightning。"},
       "overlap_window_config": {"name": "重叠窗口配置", "tooltip": "连接并启用时使用重叠窗口。未连接或关闭时按最大片段时长分段。"},
       "auto_prompt_config": {
         "name": "H3 自动提示词配置"

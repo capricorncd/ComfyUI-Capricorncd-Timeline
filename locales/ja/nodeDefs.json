@@ -893,6 +893,7 @@
         "name": "最大分割時間（秒）",
         "tooltip": "既定値は15秒。長い動画参照Clipとキーフレーム区間を分割して連続生成します。二段階サンプリングとは独立しています。"
       },
+      "pika_flex": {"name": "Pika Flex 6 Steps", "tooltip": "LCM、固定の6ステップのシグマ、CFG 1.0 を使用します。対応する Pika Flex LoRA を強度 1.0 で読み込み、HyperFlow を無効にしてください。Turbo や Lightning との併用は避けてください。"},
       "overlap_window_config": {"name": "重複ウィンドウ設定", "tooltip": "接続して有効にすると重複ウィンドウを使用します。未接続または無効のときは最大セグメント長で分割します。"}
     }
   },

@@ -7,10 +7,10 @@ const INPUT_ORDER = [
     "second_sampling", "first_pass_megapixels", "preview_sampling_batch", "upscaler_model", "refine_sigmas",
     "sampling_preview", "preview_tiny_vae",
     "generate_audio", "chain_all_clips",
-    "compose_final", "concat_full_videos",
+    "compose_final", "concat_full_videos", "pika_flex",
 ];
 const WIDGET_ORDER = INPUT_ORDER.slice(INPUT_ORDER.indexOf("steps"));
-const MIGRATION_DEFAULTS = {chain_all_clips: false, preview_sampling_batch: 1, max_segment_seconds: 15, ref_image_size: "match"};
+const MIGRATION_DEFAULTS = {chain_all_clips: false, preview_sampling_batch: 1, max_segment_seconds: 15, ref_image_size: "match", pika_flex: false};
 const rank = name => {
     const index = INPUT_ORDER.indexOf(name);
     return index < 0 ? INPUT_ORDER.length : index;
@@ -75,7 +75,7 @@ app.registerExtension({
             // LiteGraph saves widget values positionally; restore by the saved names.
             const inputWidgets = info.inputs?.filter(input => input.widget?.name)
                 .map(input => input.widget.name) ?? [];
-            const legacyOrder = schemaOrder.filter(name => !["preview_sampling_batch", "concat_full_videos", "ref_image_size", "max_segment_seconds"].includes(name))
+            const legacyOrder = schemaOrder.filter(name => !["preview_sampling_batch", "concat_full_videos", "ref_image_size", "max_segment_seconds", "pika_flex"].includes(name))
                 .map(name => name === "chain_all_clips" ? "normalize_audio" : name);
             if (!info.properties?.cap_h3_widget_order && info.widgets_values?.length >= legacyOrder.length + 1) {
                 legacyOrder.splice(legacyOrder.indexOf("normalize_audio"), 0, "audio_refine", "audio_refine_steps");

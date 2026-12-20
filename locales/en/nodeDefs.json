@@ -884,6 +884,7 @@
         "name": "Maximum segment duration (seconds)",
         "tooltip": "Defaults to 15 seconds. Longer video-reference Clips and keyframe intervals use latent continuation. Independent of second sampling."
       },
+      "pika_flex": {"name": "Pika Flex 6 Steps", "tooltip": "Use LCM, fixed six-step sigmas and CFG 1.0. Load the matching Pika Flex LoRA at 1.0 without Turbo or Lightning. Disable HyperFlow."},
       "overlap_window_config": {"name": "Overlap window config", "tooltip": "Use overlapping windows when connected and enabled. Otherwise use the maximum segment duration."},
       "auto_prompt_config": {
         "name": "H3 Auto Prompt Config"

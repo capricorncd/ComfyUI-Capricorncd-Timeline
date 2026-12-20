@@ -170,17 +170,19 @@ const names = Object.keys(h3Values);
 const withoutLimit = names.filter(name => name !== 'max_segment_seconds');
 const beforeExtraction = [...withoutLimit.slice(0, 3), ...windowWidgets, ...withoutLimit.slice(3)];
 const generator = new Node();
-generator.widgets = names.map(name => ({name, value: undefined}));
+generator.widgets = ['pika_flex', ...names].map(name => ({name, value: undefined}));
 generator.onNodeCreated();
+assert.equal(generator.widgets.at(-1).name, 'pika_flex');
 generator.skipSegmentSlot = true;
 for (const [order, positional, named, limit] of [
+    [[...names, 'pika_flex'], [...Object.values(h3Values), true], undefined, 12.5],
     [names, Object.values(h3Values), undefined, 12.5],
     [names, withoutLimit.map(name => h3Values[name]), undefined, 15],
     [beforeExtraction, beforeExtraction.map(name => h3Values[name] ?? 'old'), undefined, 15],
     [names, [...Object.values(h3Values).slice(0, 3), ...withoutLimit.slice(3).map(n => h3Values[n]), null], h3Values, 12.5],
 ]) {
     const assertValues = () => assert.deepEqual(Object.fromEntries(generator.widgets.map(w => [w.name, w.value])),
-        {...h3Values, max_segment_seconds: limit});
+        {...h3Values, max_segment_seconds: limit, pika_flex: order.includes('pika_flex')});
     generator.configure({properties: {cap_h3_widget_order: order}, widgets_values: positional, widgets_values_named: named});
     assertValues();
     const saved = {widgets_values: generator.widgets.map(w => w.value)};

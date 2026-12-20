@@ -353,6 +353,7 @@ class CAP_H3VideoGenerator:
                 "ref_image_size": (["match", "max"], {"default": "match", "tooltip": "Reference image sizing. match downsizes to each sampling pass's pixel area; max keeps more detail, downscaling only above a 2048px short edge. Neither upscales small images. max uses more memory and sampling time. First/last frame anchors still use the output canvas size."}),
                 "sampling_config": ("CAP_H3_SAMPLING_CONFIG", {"tooltip": "Optional sampling strategy. Connect H3 HyperFlow Config for a model loaded by HyperFlow Loader; disconnected uses the existing H3 steps/refine_sigmas."}),
                 "overlap_window_config": ("CAP_H3_OVERLAP_WINDOW_CONFIG", {"tooltip": "Connect and enable H3 Overlap Window Config to use overlapping windows instead of duration-based segmentation."}),
+                "pika_flex": ("BOOLEAN", {"default": False, "tooltip": "Use LCM, fixed six-step sigmas and CFG 1.0. Load the matching Pika Flex LoRA at 1.0 without Turbo or Lightning. Disable HyperFlow."}),
             },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO", "unique_id": "UNIQUE_ID", "dynprompt": "DYNPROMPT"},
         }
@@ -368,7 +369,7 @@ class CAP_H3VideoGenerator:
                  prompt=None, extra_pnginfo=None,
                  unique_id=None, dynprompt=None, compose_final=True, sampling_preview=True, preview_tiny_vae="none", generate_audio=True, base_model=None,
                  face_refine_config=None,
-                 interpolation_config=None, audio_refine_config=None, preview_sampling_batch=1, concat_full_videos=False, auto_prompt_config=None, max_segment_seconds=15, ref_image_size="match", sampling_config=None, overlap_window_config=None):
+                 interpolation_config=None, audio_refine_config=None, preview_sampling_batch=1, concat_full_videos=False, auto_prompt_config=None, max_segment_seconds=15, ref_image_size="match", sampling_config=None, overlap_window_config=None, pika_flex=False):
         """Run clips in sequence using duration-based continuation or the connected window configuration."""
         data = json.loads(data_json)
         width, height, fps = _validate(data)
@@ -429,7 +430,7 @@ class CAP_H3VideoGenerator:
         audio_refine = bool(generate_audio and audio_refine)
         if all(row.get("clip_role") == "digital_human" for row in data["clips"]):
             audio_refine = face_refine = False
-        sampling = sampling_strategy(sampling_config, steps, refine_sigmas)
+        sampling = sampling_strategy(sampling_config, steps, refine_sigmas, pika_flex)
         steps = sampling.steps
         if audio_refine and sampling.audio_refine_requires_base and base_model is None:
             raise ValueError("HyperFlow audio repair requires a standard H3 base_model. Connect one or disable audio repair.")
@@ -693,7 +694,7 @@ class CAP_H3VideoGenerator:
                             workflow_id=(extra_pnginfo or {}).get("workflow", {}).get("id"), preview_id=preview_id, clip_id=(row.get("keyframe_segment") or {}).get("clip_id", cid))
         records["h3_clip_prompt"] = {"class_type": "MiniMaxH3ImageToVideo" if strict_keyframes else "MiniMaxH3ReferenceToVideo",
                                    "inputs": {"prompt": composed_prompt, "width": low_width, "height": low_height, "length": frame_count}}
-        sampler, = _call("KSamplerSelect", records, sampler_name="euler")
+        sampler, = _call("KSamplerSelect", records, sampler_name=sampling.sampler_name)
         sigmas = sampling.primary_sigmas(_call, records, model, base_model)
         noise, = _call("RandomNoise", records, noise_seed=seed)
         if progress and stage != "refine":
@@ -893,7 +894,7 @@ class CAP_H3VideoGenerator:
             sampling = sampling_strategy(None, steps, REFINE_SIGMAS)
         sigmas = sampling.face_sigmas(_call, records, model, config["denoise"])
         guider, = _call("BasicGuider", records, model=model, conditioning=conditioning)
-        sampler, = _call("KSamplerSelect", records, sampler_name="euler")
+        sampler, = _call("KSamplerSelect", records, sampler_name=sampling.sampler_name)
         refined, denoised = _call("SamplerCustomAdvanced", records, noise=noise, guider=guider,
             sampler=sampler, sigmas=sigmas, latent_image=latent)
         del denoised, latent, guider

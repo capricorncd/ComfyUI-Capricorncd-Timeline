@@ -14,7 +14,8 @@ def _mention_pattern(names):
 
 
 # A closing </d> before the next <d> marks H3 dialogue.
-_DESCRIPTION = re.compile(r'<d>(?!(?:(?!<d>).)*</d>)', re.I | re.S)
+_DESCRIPTION = re.compile(r'<d>(?:(?!<d>).)*?</d>|<desc(?::([a-z0-9_-]+))?>|<d>', re.I | re.S)
+_LANGUAGE = re.compile(r'^\[lang::?([a-z0-9_-]+)\][ \t]*', re.I | re.M)
 _NEXT_MENTION = re.compile(r'(?<![A-Za-z0-9_@])@(?=\S)')
 _FRAME_MARKER = re.compile(r'<(ff|ef)>[^\S\r\n]*(?=@)', re.I)
 _VIDEO_MARKER = re.compile(r'<(sv|rv)>[^\S\r\n]*(?=@)', re.I)
@@ -91,7 +92,7 @@ def strip_video_markers(prompt):
 
 
 def expand_description_markers(prompt, rows, *, description_for):
-    if '<d>' not in prompt.lower():
+    if '<d' not in prompt.lower():
         return prompt
     assets = {}
     for row in rows:
@@ -105,6 +106,8 @@ def expand_description_markers(prompt, rows, *, description_for):
     descriptions = {}
 
     def expand(marker):
+        if marker[0].lower().endswith('</d>'):
+            return marker[0]
         before = prompt[prompt.rfind('\n', 0, marker.start()) + 1:marker.start()]
         mentions = list(pattern.finditer(before))
         if not mentions:
@@ -116,8 +119,14 @@ def expand_description_markers(prompt, rows, *, description_for):
             return marker[0]
         if last[1] not in descriptions:
             text = strip_comment_lines(description_for(row))
-            descriptions[last[1]] = ' '.join(part.strip() for part in text.split('\n') if part.strip())
-        description = descriptions[last[1]]
+            parts = _LANGUAGE.split(text)
+            languages = {}
+            for code, body in zip(parts[1::2], parts[2::2]):
+                languages.setdefault(code.lower(), body)
+            descriptions[last[1]] = (languages, parts[2] if languages else text)
+        languages, default = descriptions[last[1]]
+        selected = languages.get((marker[1] or '').lower(), default)
+        description = ' '.join(part.strip() for part in selected.split('\n') if part.strip())
         if last.end() == len(before) and re.match(r'\w', description or prompt[marker.end():marker.end() + 1]):
             return ' ' + description
         return description

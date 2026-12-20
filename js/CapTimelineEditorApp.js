@@ -22023,20 +22023,24 @@ export class CapTimelineEditorApp {
         let prompt = parts.join("\n\n");
         if (m.clipRole === "first_last") prompt = prompt.replace(/<(?:ff|ef)>[^\S\r\n]*(?=@)/gi, "");
         if (m.agent === "Bernini") prompt = prompt.replace(/<(?:sv|rv)>[^\S\r\n]*(?=@)/gi, "");
-        if (!prompt.includes("@") || !/<d>/i.test(prompt)) return prompt;
+        if (!prompt.includes("@") || !/<d/i.test(prompt)) return prompt;
 
         const disabled = new Set(this._clipItems(m).filter(item => item.enabled === false).map(item => item.id));
         const assets = this._projectResources.map(row => ({
             name: String(row.name || row.file.split(/[\\/]/).pop()).trim(), row,
         })).filter(asset => prompt.includes("@" + asset.name));
         // Paired H3 dialogue can span mentions and line breaks.
-        return prompt.replace(/<d>(?!(?:(?!<d>).)*<\/d>)/gis, (marker, offset) => {
+        return prompt.replace(/<d>(?:(?!<d>).)*?<\/d>|<desc(?::([a-z0-9_-]+))?>|<d>/gis, (marker, code, offset) => {
+            if (marker.toLowerCase().endsWith("</d>")) return marker;
             const before = prompt.slice(prompt.lastIndexOf("\n", offset) + 1, offset);
             const last = assetMentionRanges(before, assets).at(-1);
             if (last?.assets.length !== 1 || NEXT_MENTION.test(before.slice(last.end))) return marker;
             const {row} = last.assets[0];
             if (disabled.has(row.id)) return marker;
-            const description = this._stripPromptComments(row.setting_description)
+            const text = this._stripPromptComments(row.setting_description);
+            const tagged = languageParts(text).filter(part => part.tag);
+            const match = code && tagged.find(part => part.tag.trim().slice(6, -1).toLowerCase() === code.toLowerCase());
+            const description = (match || tagged[0] || { text }).text
                 .split("\n").map(part => part.trim()).filter(Boolean).join(" ");
             // Keep @name recognizable when the marker touches it.
             const adjacent = last.end === before.length && /^[\p{L}\p{N}_]/u.test(description || prompt[offset + marker.length] || "");

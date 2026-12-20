@@ -123,7 +123,8 @@ Timeline Editor 保存**按轨道嵌套的 `project_json`**，并输出精简的
 
 在 Clip 或关键帧的任意一行用 `@素材名` 引用素材。优先使用时间轴素材设置中保存的**素材描述**。后台生成时，如果没有这段文字，才读取图片元数据中的描述。
 
-- 在 `@素材名` 后输入 `<d>` 或 `<D>`，也可从「插入参考素材描述」菜单选择「`<d>` 素材描述占位符」。每个占位符只取同行前方最近的素材。例如 `@若曦 看向 @音沐（<d>）。` 只在括号内插入音沐的描述。成对的 `<d>…</d>` 仍用于对白和歌词。
+- 在 `@素材名` 后输入 `<desc>`，取同行前方最近素材的第一个语言段。`@若曦 <desc:en>` 取第一个 `[lang:en]` 段。未找到指定语言时取首个标签段，没有标签时取全部描述。语言代码不区分大小写。
+- 在素材描述或反推提示词旁点击 `+` 新增语言段，点击 `−` 移除，至少保留一段。点击标签只需输入 `zh`、`en` 等代码。旧的 `[lang::zh]` 仍可读取。旧工程的独立 `<d>` 仍可替换，成对的 `<d>…</d>` 用于对白和歌词。
 - 未写占位符的引用保持原样，`<Subject N>` 定义行也一样。生成时，先展开描述，再按模型规则替换引用名，例如 Bernini 的 `image0`。
 
 富文本提示词框中，未选中文本时 **Ctrl+C** 复制光标所在整行；粘贴这种整行内容且没有选区时，插入到当前行下方。选中文字复制或从其他应用复制的普通文本，粘贴到光标位置；有选区时始终替换选区。按实际换行分行，不按视觉折行；Agent 提示词和 Prompt Skill 输入框同样支持 Ctrl+/ 切换 `//` 注释，生成时过滤注释行，Markdown 标题正常保留。
@@ -348,7 +349,7 @@ H3 普通参考生成时，`@素材名` 在提交前按实际加载顺序替换�
 | `prompt_includes` | `["clip"]` 启用 Clip 提示词，`[]` 跳过 Clip 提示词 |
 | `use_prepend_prompt` | 是否在该 Clip 的提示词内容之前拼接工程 `prepend_prompt`（默认 `true`） |
 | `use_append_prompt` | 是否在该 Clip 的提示词内容之后拼接工程 `append_prompt`（默认 `true`） |
-| `use_media_prompts` | 与 `media_ids` 对应的布尔值列表，仅控制提供给提示词 Agent 的素材描述，不影响 `<d>` 替换 |
+| `use_media_prompts` | 与 `media_ids` 对应的布尔值列表，仅控制提供给提示词 Agent 的素材描述，不影响 `<desc>` 替换 |
 | `media_enabled` | 与 `media_ids` 等长的 bool[]：该槽位是否启用 |
 | `second_sample` | 生成相关开关 |
 | `clip_role` | `multi_ref` / `first_last` / `t2v` / `video_ref` / `video_edit` / `other` |
@@ -397,7 +398,7 @@ MV、漫剧项目生成器必须按以下方式拆分每个 MiniMax H3 结果：
 - `prompt`：保存完整的 Clip 提示词；MiniMax H3 内容包含带标题的 `subject_definitions`、`summary`、`retention_analysis` 与 `detailed_description`。
 - `settings.append_prompt`：在后置内容中完整保存两个声音段落，先写 `overall_soundscape: ...`，再写 `non_diegetic_music: ...`，之后写负面约束。
 - 依次拼接已启用的 `prepend_prompt`、Clip 提示词和 `append_prompt`。
-- 只在独立的 `<d>` 或 `<D>` 占位符处插入素材描述。旧工程的 `resource` 和 `media` 选项会被忽略。
+- 只在独立的 `<desc>` 或 `<desc:en>` 占位符处插入素材描述。旧工程的 `resource` 和 `media` 选项会被忽略。
 
 ### 示例（schema 3，字段示意）
 

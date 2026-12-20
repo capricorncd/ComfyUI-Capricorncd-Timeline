@@ -99,7 +99,7 @@ export class PromptTemplateActions extends HTMLElement {
             if (!isPromptComment(line)) {
                 const last = assetMentionRanges(line, assets).at(-1);
                 if (last?.assets.length === 1 && !last.assets[0].refmod && !NEXT_MENTION.test(line.slice(last.end))) {
-                    items.unshift({label: t('description_marker'), icon: 'insert', fn: () => insert('<d>')}, {separator: true});
+                    items.unshift({label: t('description_marker'), icon: 'insert', fn: () => insert('<desc>')}, {separator: true});
                 }
             }
             if (!items.length) items.push({label: t('empty'), disabled: true});

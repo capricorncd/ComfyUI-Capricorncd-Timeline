@@ -38,19 +38,19 @@
     const openMenu = () => actions.openMenu(references, 'references');
     ta.selectionStart = ta.selectionEnd = ta.value.length;
     const ordinary = openMenu().shadowRoot.querySelector('cap-button');
-    if (!ordinary.textContent.includes('<d>')) throw new Error('Marker missing in ordinary text');
+    if (!ordinary.textContent.includes('<desc>')) throw new Error('Marker missing in ordinary text');
     ordinary.click();
-    if (!ta.value.endsWith('表演。<d>')) throw new Error('Marker missing at the caret');
+    if (!ta.value.endsWith('表演。<desc>')) throw new Error('Marker missing at the caret');
     ta.value = '@角色长发\n新行';
     ta.selectionStart = ta.selectionEnd = ta.value.length;
     const newline = openMenu();
-    if (newline.shadowRoot.textContent.includes('<d>')) throw new Error('Marker crossed a line break');
+    if (newline.shadowRoot.textContent.includes('<desc>')) throw new Error('Marker crossed a line break');
     newline.remove();
     ta.value = '<Subject 1>: @角色长发. 看向窗外。';
     ta.selectionStart = ta.selectionEnd = ta.value.indexOf(' 看向');
     const marker = openMenu().shadowRoot.querySelector('cap-button');
-    if (!marker.textContent.includes('<d>')) throw new Error('Image description marker missing');
+    if (!marker.textContent.includes('<desc>')) throw new Error('Image description marker missing');
     marker.click();
-    if (ta.value !== '<Subject 1>: @角色长发.<d> 看向窗外。') throw new Error('Marker must be inserted at the caret');
+    if (ta.value !== '<Subject 1>: @角色长发.<desc> 看向窗外。') throw new Error('Marker must be inserted at the caret');
     document.querySelector('#result').textContent='PASS: help hover, focus, Escape and Subject description menu';
 </script>

@@ -19,6 +19,15 @@ h3 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(h3)
 
 class MentionTests(unittest.TestCase):
+    def test_description_languages_and_dialogue(self):
+        row = {'name': 'Hero'}
+        read = Mock(return_value='[lang:ja] 主人公\n[lang::en] Hero\nin blue\n[lang:en] Second')
+        prompt = '@Hero <desc> <DESC:EN> <desc:fr> <d>Hi <desc:en></d> <d>'
+        self.assertEqual(h3.expand_description_markers(prompt, [row], description_for=read),
+                         '@Hero 主人公 Hero in blue 主人公 <d>Hi <desc:en></d> 主人公')
+        read.assert_called_once_with(row)
+        self.assertEqual(h3.expand_description_markers('@Hero <desc:en>', [row], description_for=lambda _: 'A\nB'), '@Hero A B')
+
     def make_parser(self, read_metadata=None):
         tree = ast.parse((path.parent / 'cap_data_json_parser.py').read_text(encoding='utf-8'))
         parser = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'CAP_DataJsonClipParser')
@@ -137,7 +146,7 @@ class MentionTests(unittest.TestCase):
             compiled = h3.compile_h3_mentions(full, [(assets['a'], '<Picture 2>'), (assets['b'], '<Picture 1>')])
             self.assertEqual(compiled, expected.replace('@若曦', '<Picture 2>').replace('@音沐', '<Picture 1>'))
         clip.update(prompt='<Subject 2>: @若曦<D> <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>', prompt_includes=['clip'])
-        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), '<Subject 2>: @若曦 黑发。 <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>')
+        self.assertEqual(compose(clip, '', assets, prepend_prompt=''), '<Subject 2>: @若曦 黑发。 <描述> <description> 黑发。 <d>[Chinese]你好</d> @不存在.<d>')
 
     def test_plain_text_uses_only_the_nearest_asset_on_the_same_line(self):
         compose = self.make_parser()._compose_prompt

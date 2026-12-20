@@ -93,7 +93,8 @@ Use **Settings → Include Prompts** to select the global prefix, Clip prompt an
 
 Reference an asset with `@name` on any line of a Clip or keyframe prompt. The description saved in the timeline asset settings takes priority. Background generation reads the description from image metadata only when the saved text is missing.
 
-- Type `<d>` or `<D>` after `@name`, or choose **`<d>` Asset description placeholder** from **Insert reference description**. Each marker uses the closest preceding mention on the same line. In `@Alice turns toward @Bob (<d>).`, only Bob’s description appears in parentheses. Paired `<d>…</d>` tags still mark dialogue and lyrics.
+- Use `<desc>` for the first language section of the nearest preceding `@asset` on the same line. `@Alice <desc:en>` selects the first `[lang:en]` section, ignoring case. Missing languages fall back to the first tagged section. Untagged descriptions are used in full.
+- Use `+` and `−` to add or remove description and reconstructed prompt sections. Each field keeps at least one section. Click a tag and enter just the code, such as `zh` or `en`. Legacy `[lang::zh]` and standalone `<d>` remain supported. Paired `<d>…</d>` marks dialogue and lyrics.
 - Mentions without a marker keep their original text even in `<Subject N>` lines. Descriptions expand before the model replaces names with reference tags such as Bernini’s `image0`.
 
 Rich prompt fields: with no text selected, **Ctrl+C** copies the current logical line; pasting that line with no selection inserts it below the current line. Text copied from a selection or another application pastes at the cursor. Pasting over a selection replaces it normally. Agent Prompt and Prompt Skill fields use the same editor: Ctrl+/ toggles `//` comments, which are omitted when generating. Markdown headings remain active text.
@@ -318,7 +319,7 @@ Times are milliseconds snapped to the project `fps` frame grid: `start_ms` / `du
 | `prompt_includes` | `["clip"]` includes the Clip prompt. `[]` skips it. |
 | `use_prepend_prompt` | Whether to place the project `prepend_prompt` before this Clip’s prompt parts (default `true`) |
 | `use_append_prompt` | Whether to place the project `append_prompt` after this Clip’s prompt parts (default `true`) |
-| `use_media_prompts` | Boolean list aligned with `media_ids` for the prompt Agent’s asset context. It has no effect on `<d>`. |
+| `use_media_prompts` | Boolean list aligned with `media_ids` for the prompt Agent’s asset context. It has no effect on `<desc>`. |
 | `media_enabled` | bool[] aligned with `media_ids` |
 | `second_sample` | Generation flags |
 | `clip_role` | `multi_ref` / `first_last` / `t2v` / `video_ref` / `video_edit` / `other` |
@@ -367,7 +368,7 @@ MV and motion-comic project generators must split each MiniMax H3 result as foll
 - `prompt`: stores the complete Clip prompt. For MiniMax H3 this includes `subject_definitions`, `summary`, `retention_analysis`, and `detailed_description` with their headings.
 - `settings.append_prompt`: keep both complete sound sections in the appended value: `overall_soundscape: ...`, then `non_diegetic_music: ...`; negative constraints follow them.
 - Enabled prompt sections appear in the order `prepend_prompt`, Clip prompt, `append_prompt`.
-- Only standalone `<d>` or `<D>` markers insert a description. Older `resource` and `media` selections are ignored.
+- Only standalone `<desc>` or `<desc:en>` markers insert a description. Older `resource` and `media` selections are ignored.
 
 ### Example (schema 3, illustrative)
 

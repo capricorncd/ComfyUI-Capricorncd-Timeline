@@ -12,7 +12,7 @@ const method = name => {
     const start = source.indexOf(`    ${name}(`);
     assert(start >= 0, name);
     return new Function('assetMentionRanges', 'NEXT_MENTION', 'stripPromptComments', 'SETTING_PROMPT_KEYS', 'normalizePromptIncludes', 'setRichPromptValue',
-        `return ({${source.slice(start, source.indexOf('\n    }', start) + 6)}}).${name}`)(
+        source.slice(source.indexOf("function languageParts("), source.indexOf("const MEDIA_ASSET_TYPES")) + `return ({${source.slice(start, source.indexOf('\n    }', start) + 6)}}).${name}`)(
         ranges, NEXT_MENTION, stripPromptComments, ['prepend_prompt', 'append_prompt'], normalizePromptIncludes, (input, text) => { input.value = text; });
 };
 const clip = { id: 'managed' }, other = { id: 'sidebar' };
@@ -76,6 +76,11 @@ for (const promptIncludes of [['clip'], ['clip', 'resource'], ['media', 'clip']]
     assert.equal(app._composeFinalPrompt(clip, input), 'Style\n\n' + explicit + '\n\nSound');
     assert.equal(input.prompt, mixed);
 }
+const multilang = {id:'lang', name:'Hero', setting_description:'[lang:ja] 主人公\n[lang::en] Hero\nin blue\n[lang:en] Second'};
+app._projectResources.push(multilang);
+assert.equal(app._composeFinalPrompt(clip, {...meta, prompt:'@Hero <desc> <DESC:EN> <desc:fr> <d>Hi <desc:en></d>'}),
+    'Style\n\n@Hero 主人公 Hero in blue 主人公 <d>Hi <desc:en></d>\n\nSound');
+app._projectResources.pop();
 const prose = '@若曦 走到 @若曦 A 身旁，<d>，<D> @舞蹈 <d>\n<d> @若曦<d> @未知 <d>\n@若曦 说 <d>[Chinese]你好</d>';
 assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: prose, agent: 'Bernini', promptIncludes: ['clip']}),
     'Style\n\n@若曦 走到 @若曦 A 身旁，短发。，短发。 @舞蹈 video\n<d> @若曦 黑发。 白衣。 @未知 <d>\n@若曦 说 <d>[Chinese]你好</d>\n\nSound');
@@ -89,7 +94,7 @@ assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: repeated}),
     'Style\n\n' + repeated + '\n\nSound');
 const exact = '<Subject 3>: @若曦<D> <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>';
 assert.equal(app._composeFinalPrompt(clip, {...meta, prompt: exact, promptIncludes: ['clip']}),
-    'Style\n\n<Subject 3>: @若曦 黑发。 白衣。 <描述> <description> <desc> <d>[Chinese]你好</d> @不存在.<d>\n\nSound');
+    'Style\n\n<Subject 3>: @若曦 黑发。 白衣。 <描述> <description> 黑发。 白衣。 <d>[Chinese]你好</d> @不存在.<d>\n\nSound');
 app._projectResources[0].setting_description = '新描述';
 assert.equal(app._promptManagerValue('final', clip), 'Style\n\n' + raw + '\n\nSound');
 meta.prompt = '@若曦 <d>';

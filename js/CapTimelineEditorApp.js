@@ -187,8 +187,8 @@ const DEFAULT_AI_PROMPT_CONTEXT = {
 function languageParts(value = "") {
     const parts = [];
     for (const line of value.split(/\r\n?|\n/)) {
-        const tag = line.match(/^\[lang::[a-z0-9_-]+\][ \t]*/i)?.[0] ?? '';
-        if (tag || !parts.length) parts.push({ tag, text: line.slice(tag.length) });
+        const tag = line.match(/^\[lang::?[a-z0-9_-]+\][ \t]*/i)?.[0] ?? '';
+        if (tag || !parts.length) parts.push({ tag: tag.replace('::', ':'), text: line.slice(tag.length) });
         else parts[parts.length - 1].text += '\n' + line;
     }
     return parts;
@@ -17727,6 +17727,48 @@ export class CapTimelineEditorApp {
         }
     }
 
+    _editMediaLanguage(code, apply) {
+        const dialog = document.createElement("cap-dialog");
+        const title = T("media_language_code");
+        dialog.setAttribute("aria-label", title);
+        dialog.setAttribute("close-label", T("close_title"));
+        dialog.width = 330;
+        dialog.height = "fit-content";
+        dialog.minWidth = 250;
+        dialog.minHeight = 145;
+        dialog.innerHTML = `<span slot="title">${title}</span>
+            <div class="cat-te-modal-body">
+                <cap-input clear-label="${T("clear_btn")}"><input type="text" aria-label="${title}" placeholder="zh, en, ja, zh-Hant" autofocus></cap-input>
+            </div>
+            <div slot="footer" class="cat-te-confirm-actions">
+                <cap-button data-cancel>${T("cancel_btn")}</cap-button>
+                <cap-button data-confirm variant="accent">${T("confirm_btn")}</cap-button>
+            </div>`;
+        const input = dialog.querySelector("input");
+        const confirm = dialog.querySelector("[data-confirm]");
+        input.value = code;
+        const validate = () => { confirm.disabled = !/^[a-z0-9_-]+$/i.test(input.value.trim()); };
+        input.oninput = validate;
+        input.onkeydown = event => {
+            if (event.key === "Enter" && !event.isComposing) {
+                event.preventDefault();
+                confirm.click();
+            }
+        };
+        confirm.onclick = () => {
+            validate();
+            if (confirm.disabled) return;
+            dialog.close();
+            apply(input.value.trim());
+        };
+        dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        this._overlay.append(dialog);
+        validate();
+        dialog.showModal();
+        input.select();
+    }
+
     _renderMediaText(key, value) {
         let group = this.mediaTextFields.querySelector(`[data-media-text="${key}"]`);
         if (!group) {
@@ -17736,19 +17778,47 @@ export class CapTimelineEditorApp {
         }
         const label = T(key === "settingDescription" ? "media_asset_description" : "media_reconstructed_prompt");
         group.replaceChildren();
-        for (const { tag, text } of languageParts(value)) {
+        const parts = languageParts(value);
+        const change = (index, action, code) => {
+            if (!group.isConnected) return;
+            const inputs = group.querySelectorAll("textarea[data-tag]");
+            const current = Array.from(inputs, input => ({ tag: input.dataset.tag, text: input.value }));
+            if (action === "remove") {
+                if (current.length <= 1) return;
+                current.splice(index, 1);
+            } else if (action === "add") {
+                current.splice(index + 1, 0, { tag: `[lang:${code}] `, text: "" });
+            } else {
+                current[index].tag = `[lang:${code}] `;
+            }
+            this._renderMediaText(key, current.map(part => part.tag + part.text).join("\n"));
+            this._saveMediaPreviewMeta();
+            const next = group.querySelectorAll("textarea[data-tag]");
+            next[Math.min(index + Number(action === "add"), next.length - 1)]?.focus();
+        };
+        for (const [index, { tag, text }] of parts.entries()) {
             const row = document.createElement("div");
             row.className = "cat-te-media-preview-meta-row cat-te-media-preview-desc-row";
             const title = document.createElement("span");
             title.className = "cat-te-media-preview-desc-label";
-            title.textContent = (label + " " + tag).trim();
+            title.innerHTML = `<span>${label}</span>
+                <cap-button size="small" data-tag-edit title="${T("media_language_code")}" aria-haspopup="dialog"></cap-button>
+                <cap-button size="small" shape="square" data-remove aria-label="${T("media_language_remove")}" title="${T("media_language_remove")}">${iconHtml("minus", 14)}</cap-button>
+                <cap-button size="small" shape="square" data-add aria-label="${T("media_language_add")}" title="${T("media_language_add")}">${iconHtml("plus", 14)}</cap-button>`;
+            const edit = title.querySelector("[data-tag-edit]");
+            edit.textContent = tag.trim() || "[lang:…]";
+            edit.onclick = () => this._editMediaLanguage(tag.trim().slice(6, -1), code => change(index, "edit", code));
+            const remove = title.querySelector("[data-remove]");
+            remove.disabled = parts.length === 1;
+            remove.onclick = () => change(index, "remove");
+            title.querySelector("[data-add]").onclick = () => this._editMediaLanguage("", code => change(index, "add", code));
             const wrap = document.createElement("div");
             wrap.className = "cat-te-media-preview-desc-wrap";
             const input = document.createElement("textarea");
             input.className = "cat-te-media-setting-description";
             input.rows = 5;
             input.dataset.tag = tag;
-            input.setAttribute("aria-label", title.textContent);
+            input.setAttribute("aria-label", (label + " " + tag).trim());
             input.value = text;
             wrap.append(input);
             row.append(title, wrap);

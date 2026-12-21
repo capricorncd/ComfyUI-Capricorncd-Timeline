@@ -198,6 +198,16 @@ layers.length = 0;
 app._timeline.currentTime += 0.1;
 await render.call(app);
 assert.deepEqual(commits, ['frame', 'black'], 'lyrics must not freeze over an instrumental break');
+commits.length = 0;
+app._inReferenceGap = method('_inReferenceGap');
+app._allImageTracks = () => [{clips:[{id:'audio-only', startTime:2, endTime:4}]}];
+app._meta = new Map([['audio-only', {referenceTimeline:{videos:[],audios:[{file:'song.wav'}]}}]]);
+app._clipUsesGeneratedPreview = () => false;
+app._programHadKaraoke = false;
+app._programHadFrame = true;
+app._timeline.currentTime = 2.5;
+await render.call(app);
+assert.deepEqual(commits, ['black'], 'an audio-only reference must not leave the preceding picture on screen');
 app._timeline._playing = false;
 
 // The trimming modal uses the same decoder and complete-frame drawing path.

@@ -20247,17 +20247,17 @@ export class CapTimelineEditorApp {
                 if (!(t >= clip.startTime - 1e-6 && t < clip.endTime - 1e-9)) continue;
                 const m = this._meta.get(clip.id) ?? defaultImageMeta();
                 if (m.disabled || m.visible === false) continue;
-                const drafts = this._draftPreviewMode && !onlyClip && isDirectorTrackType(track.type);
-                const generated = isDirectorTrackType(track.type) && (drafts || onlyClip || this._clipUsesGeneratedPreview(m));
-                const items = generated ? [] : this._enabledClipItems(m, clip);
-                const refs = !generated && m.referenceTimeline?.videos?.length
-                    ? referenceTimeline(this, clip).videos.filter(row => row.enabled !== false
-                        && items.some(item => item.kind === "video" && item.id === row.media_id)) : [];
-                if (generated || refs.length) {
-                    const gens = refs.length ? refs
+                const director = isDirectorTrackType(track.type);
+                const drafts = this._draftPreviewMode && !onlyClip && director;
+                const generated = director && (drafts || onlyClip || this._clipUsesGeneratedPreview(m));
+                // Use the same rows as the trim editor, including manually placed media.
+                // An audio-only timeline or a gap in a video is not an image slideshow.
+                const refs = director && !generated ? referenceTimeline(this, clip) : null;
+                if (generated || refs?.videos.length || refs?.audios.length) {
+                    const gens = refs ? refs.videos.filter(row => row.enabled !== false && row.file)
                         : drafts ? this._draftPreviewVideos(m, clip) : this._clipGeneratedVideos(m).filter((g) => g.enabled !== false);
                     if (!gens.length) {
-                        layers.push({ kind: "package", clip, meta: m, mediaTrack: false });
+                        if (generated) layers.push({ kind: "package", clip, meta: m, mediaTrack: false });
                         continue;
                     }
                     const localT = Math.max(0, t - clip.startTime);
@@ -20279,7 +20279,7 @@ export class CapTimelineEditorApp {
                             transform: gen,
                             playbackRate: normalizePlaybackRate(gen.playback_rate),
                             file: gen.file,
-                            location: refs.length ? gen.location || "input" : "output",
+                            location: refs ? gen.location || "input" : "output",
                             muted: gen.muted === true || !!track.muted || !!m.muted,
                             trimInSec: Math.max(0, Number(gen.trim_in_sec) || 0),
                             editStartSec: start,
@@ -20288,6 +20288,8 @@ export class CapTimelineEditorApp {
                     }
                     continue;
                 }
+                const enabled = this._enabledClipItems(m, clip);
+                const items = director ? enabled.filter(item => item.kind === "image") : enabled;
                 if (!items.length) {
                     layers.push({ kind: "package", clip, meta: m, mediaTrack: isMediaTrackType(track.type) });
                     continue;
@@ -20514,8 +20516,9 @@ export class CapTimelineEditorApp {
             this._pauseUnusedPreviewVideos(usedVideoKeys);
             // During playback, keep the last good frame across tiny gaps / load
             // holes between abutting clips instead of flashing black.
-            // Do not hold the last lyric across an instrumental break.
-            if (playing && this._programHadFrame && !this._programHadKaraoke) {
+            // Do not hold the last lyric or a previous picture over an intentional
+            // blank interval in the active reference timeline.
+            if (playing && this._programHadFrame && !this._programHadKaraoke && !this._inReferenceGap(t)) {
                 this._scheduleProgramPreview();
                 if (this.programEmpty) this.programEmpty.hidden = true;
                 return;
@@ -20566,6 +20569,17 @@ export class CapTimelineEditorApp {
             this._programHadFrame = false;
         }
         if (this.programEmpty) this.programEmpty.hidden = this._programHadFrame;
+    }
+
+    _inReferenceGap(t) {
+        if (this._draftPreviewMode) return false;
+        return this._allImageTracks().some(track => track.visible !== false && track.clips.some(clip => {
+            if (t < clip.startTime - 1e-6 || t >= clip.endTime - 1e-9) return false;
+            const m = this._meta.get(clip.id);
+            if (!m || m.disabled || m.visible === false || this._clipUsesGeneratedPreview(m)) return false;
+            return m.referenceTimeline?.videos.length || m.referenceTimeline?.audios.length
+                || this._clipPreviewMediaEntries(clip).some(item => item.kind === "audio" || item.kind === "video");
+        }));
     }
 
     _mountProgramPlayback() {

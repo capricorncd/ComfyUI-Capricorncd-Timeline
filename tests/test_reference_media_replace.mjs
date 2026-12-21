@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source = readFileSync(new URL('../js/CapTimelineEditorApp.js', import.meta.url), 'utf8');
 const start = source.indexOf('    _replaceMediaReference(');
-const replace = new Function('isDirectorTrackType', `return ({${source.slice(start, source.indexOf('\n    }', start) + 6)}})._replaceMediaReference`)(type => type === 'image');
+const refCode = readFileSync(new URL('../js/editor/ReferenceTimeline.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+const replace = new Function('isDirectorTrackType', refCode + `\nreturn ({${source.slice(start, source.indexOf('\n    }', start) + 6)}})._replaceMediaReference`)(type => type === 'image');
 for (const type of ['image', 'video']) {
     const media = {id: 'media', kind: 'video', file: 'old.mp4', prompt: 'Old description', reconstructed_prompt: 'Old reconstruction', setting_description: 'Old description', generation_prompt: 'Old prompt'};
     const duplicate = {id: 'duplicate', kind: 'video', file: 'new.mp4'};
@@ -10,8 +12,8 @@ for (const type of ['image', 'video']) {
     const edits = {edit_start_sec: 2, trim_in_sec: 3, trim_out_sec: 9, playback_rate: 0.5,
         scale: 1.3, offset_x: 0.2, muted: false, volume: 0.7};
     const meta = {items: [{id: 'media', kind: 'video', file: 'old.mp4'}],
-        referenceTimeline: {videos: [{id: 'ref_media', media_id: 'media', file: 'old.mp4', ...edits},
-            {id: 'ref_duplicate', media_id: 'duplicate', file: 'new.mp4', ...edits}], audios: []}};
+        referenceTimeline: {videos: [{id: 'ref_media', media_id: 'media', file: 'old.mp4', duration_sec: 12, ...edits},
+            {id: 'ref_duplicate', media_id: 'duplicate', track_id:'ref-track-ref_duplicate', file: 'new.mp4', ...edits}], audios: []}};
     let probes = 0;
     const app = {_timeline: {tracks: [{type, clips: [clip]}]}, _meta: new Map([['clip', meta]]),
         _projectResources: [media, duplicate], _recordUndo() {},
@@ -30,6 +32,8 @@ for (const type of ['image', 'video']) {
     assert.equal(clip.duration, type === 'image' ? 12 : 5);
     assert.equal(probes, type === 'image' ? 0 : 1);
     assert.equal(app._projectResources.length, 1);
+    assert.equal(meta.referenceTimeline.videos[0].duration_sec, undefined);
+    assert.equal(meta.referenceTimeline.videos[1].track_id, 'ref-track-ref_media');
     for (const reference of meta.referenceTimeline.videos) {
         assert.equal(reference.media_id, 'media');
         assert.equal(reference.file, 'new.mp4');

@@ -21,6 +21,8 @@ const resources = new Map([['original', {id: 'original', kind: 'video', file: 'o
 const meta = new Map();
 const app = {
     _ensureClipMeta: clip => meta.get(clip.id), _clipItems: m => m.items.map(row => ({...row})),
+    _clipPreviewMediaEntries: clip => meta.get(clip.id).items, _mentionDroppedMedia: method('_mentionDroppedMedia'),
+    _stripPromptComments: text => text,
     _findMediaById: id => resources.get(id), _ensureMedia: (kind, file) => {
         const row = {id: file, file, kind}; resources.set(file, row); return row;
     },
@@ -43,6 +45,7 @@ for (const [i, clip] of originals.entries()) {
     assert.equal(meta.get(clip.id).items[0].file, 'original.mp4');
     assert.equal(clip.src, undefined);
     const video = meta.get(clip.id).referenceTimeline.videos[0];
+    assert.equal(meta.get(clip.id).prompt, '@original.mp4');
     assert.equal(video.file, 'original.mp4'); assert.equal(video.media_id, 'original');
     assert.equal(video.trim_in_sec, i * 5); assert.equal(video.trim_out_sec, (i + 1) * 5);
 }

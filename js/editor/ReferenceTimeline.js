@@ -1,41 +1,57 @@
 import {t as T} from '../i18n/timeline_editor.js';
 import '../components/ProjectVideoList.js';
 
+/** Resolve @ references on read. The stored Clip items can still describe a previous prompt. */
 export function referenceTimeline(app, clip) {
-    const meta = app._ensureClipMeta(clip);
-    if (meta.referenceTimeline) {
-        const timeline = structuredClone(meta.referenceTimeline);
-        const items = app._clipItems(meta).filter(item => ['video', 'audio'].includes(item.kind));
-        const ids = new Set(items.map(item => item.id));
-        for (const key of ['videos', 'audios']) {
-            timeline[key] = timeline[key].filter(row => row.id !== `ref_${row.media_id}` || ids.has(row.media_id));
+    const saved = app._ensureClipMeta(clip).referenceTimeline;
+    const timeline = saved ? structuredClone(saved) : {videos: [], audios: [], per_track: false};
+    const items = app._clipPreviewMediaEntries(clip);
+    for (const kind of ['video', 'audio']) {
+        const key = kind + 's';
+        const rows = timeline[key];
+        const assets = new Map(items.filter(item => item.kind === kind).map(item => [item.id, item]));
+        const missing = [...assets.values()].filter(item => !rows.some(row => row.media_id === item.id));
+        // Split segments keep the original track ID. Independently placed rows have their own IDs.
+        const removed = rows.filter(row => !assets.has(row.media_id) && (row.id === `ref_${row.media_id}`
+            || row.track_id === `ref-track-ref_${row.media_id}` || row.track_id === `ref_${row.media_id}`));
+        // Only transfer edits when there is exactly one unambiguous replacement of this kind.
+        if (missing.length === 1 && removed.length && removed.every(row => row.media_id === removed[0].media_id)) {
+            const item = missing.pop();
+            for (const row of removed) updateReferenceMedia(row, item);
+        } else if (removed.length) {
+            timeline[key] = rows.filter(row => !removed.includes(row));
         }
-        for (const item of items) {
-            const rows = item.kind === 'video' ? timeline.videos : timeline.audios;
-            if (rows.some(row => row.media_id === item.id)) continue;
-            const row = {id: `ref_${item.id}`, media_id:item.id, file:item.file,
-                enabled:item.enabled !== false, muted:false, volume:1, edit_start_sec:0};
-            rows.push(item.kind === 'video'
-                ? {...row, trim_in_sec:0, trim_out_sec:null, playback_rate:1}
-                : {...row, track_id:row.id, duration:clip.duration, source_offset:0});
+        for (const item of missing) {
+            const row = {id: `ref_${item.id}`, media_id: item.id, file: item.file, location: item.location || 'input',
+                enabled: item.enabled !== false, muted: false, volume: 1, edit_start_sec: 0};
+            timeline[key].push(kind === 'video'
+                ? {...row, trim_in_sec: 0, trim_out_sec: null, playback_rate: 1}
+                : {...row, track_id: row.id, duration: clip.duration, source_offset: 0});
         }
-        for (const row of [...timeline.videos, ...timeline.audios]) {
+        for (const row of timeline[key]) {
             const media = app._findMediaById(row.media_id);
-            if (media) { row.file = media.file; row.location = media.location || 'input'; }
+            if (media) updateReferenceMedia(row, media);
+            if (assets.get(row.media_id)?.enabled === false) row.enabled = false;
         }
-        return timeline;
     }
-    const videos = [], audios = [];
-    for (const item of app._clipItems(meta)) {
-        if (!['video', 'audio'].includes(item.kind)) continue;
-        const media = app._findMediaById(item.id);
-        const row = {id: `ref_${item.id}`, media_id: item.id, file: item.file,
-            location: media?.location || 'input', enabled: item.enabled !== false,
-            muted: false, volume: 1, edit_start_sec: 0};
-        if (item.kind === 'video') videos.push({...row, trim_in_sec: 0, trim_out_sec: null, playback_rate: 1});
-        else audios.push({...row, track_id: row.id, duration: clip.duration, source_offset: 0});
+    return timeline;
+}
+
+/** A full-length trim follows the new file's end. Keep deliberate in/out cuts and track edits. */
+export function updateReferenceMedia(row, {id = row.media_id, file, location = 'input'}) {
+    if (row.media_id !== id) {
+        if (row.id === `ref_${row.media_id}`) row.id = `ref_${id}`;
+        if (row.track_id === `ref-track-ref_${row.media_id}`) row.track_id = `ref-track-ref_${id}`;
+        if (row.track_id === `ref_${row.media_id}`) row.track_id = `ref_${id}`;
+        row.media_id = id;
     }
-    return {videos, audios, per_track: false};
+    if (row.file !== file || (row.location || 'input') !== location) {
+        if (row.duration_sec && row.trim_out_sec === row.duration_sec) row.trim_out_sec = null;
+        delete row.duration_sec;
+        delete row.source_duration;
+    }
+    row.file = file;
+    row.location = location;
 }
 
 export function sliceReferenceTimeline(timeline, start, duration) {

@@ -14,7 +14,8 @@ for (const stored of [false, true]) {
     const meta = {items:structuredClone(catalog), mediaIds:['v','a','p']};
     const clip = {id:'clip',duration:10,track:{locked:false}};
     let undos = 0, saves = 0, refreshes = 0;
-    const app = {_ensureClipMeta:()=>meta, _clipItems:m=>m.items, _findMediaById:id=>catalog.find(row=>row.id===id),
+    const app = {_ensureClipMeta:()=>meta, _clipItems:m=>m.items, _clipPreviewMediaEntries:()=>meta.items,
+        _findMediaById:id=>catalog.find(row=>row.id===id),
         _findClipById:()=>clip, _normalizeGenEditAudioDraft:structuredClone,
         _recordUndo:()=>undos++, _saveToWidgets:()=>saves++, _scheduleProgramPreview(){},
         _syncClipPrimaryAppearance(){}, _refreshClipResourceViews:()=>refreshes++};

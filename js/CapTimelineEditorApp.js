@@ -24,7 +24,7 @@ import "./components/CopyButton.js";
 import { CLIP_AGENTS, CLIP_ROLES } from "./components/ClipSettings.js";
 import {adjustT} from "./components/ClipAdjustments.js";
 import {normalizeClipAdjustments} from "./editor/ClipAdjustments.js";
-import { referenceTimeline, referenceTimelineControls, sliceReferenceTimeline } from './editor/ReferenceTimeline.js';
+import { referenceTimeline, referenceTimelineControls, sliceReferenceTimeline, updateReferenceMedia } from './editor/ReferenceTimeline.js';
 import './components/PanelDivider.js';
 import { mergeReferenceProject } from './editor/MergeReferenceProject.js';
 import "./components/ProjectVideoList.js";
@@ -15970,6 +15970,7 @@ export class CapTimelineEditorApp {
                     // via Web Audio (canvas <video> stays muted).
                     if (this._draftPreviewMode && isDirectorTrackType(track.type)) continue;
                     if (this._clipUsesGeneratedPreview(m)) continue;
+                    // Cached audio belongs to the original strip, even after its @ reference was removed.
                     if (m?.referenceTimeline || (isDirectorTrackType(track.type)
                         && this._clipItems(m).some(item => ['video', 'audio'].includes(item.kind)))) continue;
                 }
@@ -15993,10 +15994,10 @@ export class CapTimelineEditorApp {
                 if (onlyClip && clip !== onlyClip) continue;
                 const m = this._meta.get(clip.id) ?? defaultImageMeta();
                 if (!onlyClip && (m.disabled || m.visible === false || m.muted)) continue;
-                const refs = !drafts && !onlyClip && !this._clipUsesGeneratedPreview(m)
-                    && (m.referenceTimeline || (isDirectorTrackType(track.type)
-                        && this._clipItems(m).some(item => ['video', 'audio'].includes(item.kind))))
+                const timeline = !drafts && !onlyClip && !this._clipUsesGeneratedPreview(m)
+                    && (m.referenceTimeline || isDirectorTrackType(track.type))
                     ? referenceTimeline(this, clip) : null;
+                const refs = timeline?.videos.length || timeline?.audios.length ? timeline : null;
                 const gens = drafts ? this._draftPreviewVideos(m, clip) : refs ? refs.videos
                     : onlyClip || this._clipUsesGeneratedPreview(m)
                         ? this._clipGeneratedVideos(m) : [];
@@ -18507,8 +18508,7 @@ export class CapTimelineEditorApp {
                         }
                         for (const reference of [...(meta.referenceTimeline?.videos || []), ...(meta.referenceTimeline?.audios || [])]) {
                             if (reference.media_id !== dup.id) continue;
-                            if (reference.id === `ref_${dup.id}`) reference.id = `ref_${row.id}`;
-                            reference.media_id = row.id;
+                            updateReferenceMedia(reference, row);
                         }
                     }
                 }
@@ -18531,8 +18531,7 @@ export class CapTimelineEditorApp {
                 const meta = this._meta.get(clip.id);
                 for (const reference of [...(meta?.referenceTimeline?.videos || []), ...(meta?.referenceTimeline?.audios || [])]) {
                     if (reference.media_id !== mediaId && reference.file !== oldFile) continue;
-                    reference.file = newFile;
-                    reference.location = "input";
+                    updateReferenceMedia(reference, {file: newFile});
                 }
                 const uses = track.type === "audio" || kind === "audio"
                     ? ((mediaId && meta?.mediaId === mediaId) || clip.src === oldFile)
@@ -18922,7 +18921,7 @@ export class CapTimelineEditorApp {
             );
             if (clip.hasAudio || this._clipGeneratedVideos(m).length || m.genEditAudios?.length
                 || m.referenceTimeline?.audios?.some(row => row.enabled !== false)
-                || this._clipItems(m).some(item => item.kind === "audio" && item.enabled !== false)) audio.push({
+                || this._clipPreviewMediaEntries(clip).some(item => item.kind === "audio" && item.enabled !== false)) audio.push({
                 icon: m.muted ? "volume" : "volumeOff", label: m.muted ? T("unmute_label") : T("mute_label"), fn: () => this._setDirectorClipMuted(clip, !m.muted),
             });
             if (m.audioSeparated || this._clipDenoiseSources(clip, true).length) audio.push({
@@ -18978,6 +18977,9 @@ export class CapTimelineEditorApp {
         if (meta.referenceTimeline || !this._clipItems(meta).some(item => ['video', 'audio'].includes(item.kind))) return;
         const refs = referenceTimeline(this, clip);
         for (const video of refs.videos) {
+            // A converted media Clip must continue to reference its source as a director Clip.
+            const media = this._findMediaById(video.media_id);
+            if (media) this._mentionDroppedMedia(meta, media);
             video.trim_in_sec = clip.sourceOffset || 0;
             video.playback_rate = clip.playbackRate || 1;
             video.trim_out_sec = video.trim_in_sec + clip.duration * video.playback_rate;
@@ -19679,9 +19681,8 @@ export class CapTimelineEditorApp {
         const isAudio = track.type === "audio";
         const baseMeta = this._meta.get(clip.id)
             ?? (isAudio ? defaultAudioMeta() : defaultImageMeta());
-        const refs = isDirectorTrackType(track.type)
-            && (baseMeta.referenceTimeline || this._clipItems(baseMeta).some(item => ['video', 'audio'].includes(item.kind)))
-            ? referenceTimeline(this, clip) : null;
+        const timeline = isDirectorTrackType(track.type) ? referenceTimeline(this, clip) : null;
+        const refs = timeline?.videos.length || timeline?.audios.length ? timeline : null;
         const keyframeTarget = this._directorKeyframes?.target(clip);
         const localPoints = refs && keyframeTarget && !keyframeTarget.local
             ? this._directorKeyframes.points(keyframeTarget).map(point => ({

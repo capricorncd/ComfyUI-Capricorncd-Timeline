@@ -129,7 +129,17 @@ Use `variant="thumbnail" shape="circle" size="small"` for compact icon actions o
 
 `js/components/CopyButton.js` defines `<cap-copy-button>`. Set localized `aria-label` and `copied-label` attributes. Call `await button.copy(text)` with the full value. Success displays a check mark for 1.2 seconds. Handle clipboard errors in the caller's status panel.
 
-`<cap-preset-library>` displays text styles and filters in a scrollable thumbnail grid with a fixed toolbar. The filter toolbar combines name search with a Favorites toggle and an import icon button. Search emits `preset-search` so the editor can restore the query when switching tabs. Filter names include active effects and color regions, which are also searchable. Blur and Sharpen can each be inserted as a standalone filter clip. Each card has separate favorite and insert actions. The editor supplies the preview canvas or image, stores favorites by preset ID, and handles insertion into the timeline.
+`LibraryBrowser.js` provides `<cap-library-browser>` for Media, Text, Effects and Filters. Call `configure(category, groups, {group, query, favoritesOnly})` with group IDs mapped to translation keys. The left column scrolls independently. The right column keeps search, clear, favorites and the `tools` slot above the default results slot. The editor remembers `library-change` details per tab. `selectGroup(id)` also supports revealing imported media. Both tab lists use `bindTabNavigation` for arrows, Home and End.
+
+Media search matches the displayed asset name and original filename, ignoring case. It combines with media kind, rating, usage, type and tag filters. Text groups are Basic, Titles and Decorative. Filters use Portrait, Color and Detail based on the preset, target regions and spatial effects.
+
+`<cap-preset-library>` displays text, effect and filter thumbnails. `setPresets(rows, options)` supplies the cards and initial filters. `applyFilters({group, query, favoritesOnly})` updates the visible cards without rebuilding thumbnails and stops hidden previews. Test all four tabs with `tests/video_effects.browser.html` and `tests/test_media_library_tabs.mjs`.
+
+Effect cards preview the picture below the target track on hover or keyboard focus. Click a card or its plus button to add a clip at the playhead. The shared filter / effect track stores the preset and strength. Animated presets use time relative to the clip start for preview and export.
+
+Glow, Glitch, Retro and MV include animated light leaks, RGB separation, film textures and one-shot flashes. Center a white flash or dip to black on a beat and trim its duration to control the rise and fall. A one-frame clip applies the peak intensity for that frame.
+
+Lens includes Blur to focus and Focus to blur. Clip duration controls the transition time and strength sets the maximum blur. Lens bokeh spreads bright points in the picture into hearts, stars, hexagons or circles. Switch shapes in the effect inspector. Golden bokeh in Atmosphere remains an independent floating overlay.
 
 ## Storyboards
 

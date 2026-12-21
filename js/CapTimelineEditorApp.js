@@ -1,6 +1,6 @@
 import {createProjectIdentity, projectIdentity} from './editor/ProjectIdentity.js';
 import { FILTER_PRESETS, PortraitFilterRenderer, activePortraitFilters, filterAssetURL, isLocalPreset, normalizePreset } from "./editor/PortraitFilters.js";
-import { VIDEO_EFFECTS, isVideoEffect, VideoEffectRenderer } from "./editor/VideoEffects.js";
+import { EFFECT_GROUPS, VIDEO_EFFECTS, effectThumbnails, isVideoEffect, VideoEffectRenderer } from "./editor/VideoEffects.js";
 import "./components/ImageCompare.js";
 import "./components/SkillPicker.js";
 import './components/RefModBrowser.js';
@@ -19,7 +19,7 @@ import { selectedClipProject } from './editor/SelectedClipProject.js';
  * See ../LICENSE for the full license text.
  */
 
-import "./components/TabButton.js";
+import {bindTabNavigation} from "./components/TabButton.js";
 import "./components/OpenFolderButton.js";
 import "./components/CopyButton.js";
 import { CLIP_AGENTS, CLIP_ROLES } from "./components/ClipSettings.js";
@@ -29,6 +29,7 @@ import { referenceTimeline, referenceTimelineControls, sliceReferenceTimeline, u
 import './components/PanelDivider.js';
 import { mergeReferenceProject } from './editor/MergeReferenceProject.js';
 import "./components/ProjectVideoList.js";
+import "./components/LibraryBrowser.js";
 import "./components/PresetLibrary.js";
 import "./components/PromptHistoryActions.js";
 import { videoPromptUpdates } from './editor/VideoPromptRestore.js';
@@ -171,12 +172,16 @@ const OUTPUT_VIDEOS_TIME_RANGES = [
     { id: "older", get label() { return T("time_range_older"); }, hours: 24 },
     { id: "custom", get label() { return T("time_range_custom"); } },
 ];
-const MEDIA_LIBRARY_TABS = [
-    { id: "all", get label() { return T("library_all"); } },
-    { id: "image", get label() { return T("media_kind_image"); } },
-    { id: "video", get label() { return T("media_kind_video"); } },
-    { id: "audio", get label() { return T("media_kind_audio"); } },
-];
+const LIBRARY_GROUPS = {
+    media: {image: 'media_kind_image', video: 'media_kind_video', audio: 'media_kind_audio'},
+    text: {basic: 'library_basic', title: 'library_titles', decorative: 'library_decorative'},
+    effects: Object.fromEntries(Object.keys(EFFECT_GROUPS).map(id => [id, 'effect_' + id])),
+    filters: {portrait: 'library_portrait', color: 'library_color', detail: 'library_detail'},
+};
+const TEXT_STYLE_GROUPS = {
+    plain: 'basic', outline: 'basic', typewriter: 'basic', cinema: 'title', headline: 'title',
+    gold: 'decorative', neon: 'decorative', rose: 'decorative',
+};
 const DEFAULT_AI_PROMPT_CONTEXT = {
     clip_prompt: true,
     resource_description: true,
@@ -847,6 +852,8 @@ export class CapTimelineEditorApp {
         this._projectResources = [];
         this._videoThumbCache = new Map();
         this._mediaTab = "all";
+        this._mediaSearch = "";
+        this._presetFilters = {};
         this._assetLibraryTab = "media";
         this._mediaStarFilter = "all";
         this._mediaUsageFilter = "all";
@@ -4098,15 +4105,12 @@ export class CapTimelineEditorApp {
               <div class="cat-te-library-tabs" role="tablist" aria-label="${T("media_title")}">
                 ${['media','text','effects','filters'].map(id=>`<cap-tab-button variant="tab" class="cat-te-library-tab" data-library-tab="${id}" aria-selected="${id==='media'}">${T('library_'+id)}</cap-tab-button>`).join('')}
               </div>
-              <div class="cat-te-media-browser">
-                <div class="cat-te-media-tabs" role="tablist" aria-orientation="vertical" aria-label="${T("library_media")}">
-                  ${MEDIA_LIBRARY_TABS.map(tab=>`<cap-tab-button variant="tab-button" size="small" class="cat-te-media-tab" data-kind="${tab.id}" aria-selected="${tab.id==='all'}">${tab.label}</cap-tab-button>`).join('')}
-                </div>
-                <div class="cat-te-media-content">
-                  <div class="cat-te-media-header-actions"></div>
-                  <div class="cat-te-media-grid" role="tabpanel"></div>
-                </div>
-              </div>
+              <cap-library-browser>
+                <div slot="tools" class="cat-te-media-header-actions"></div>
+                <cap-button slot="tools" size="small" shape="square" class="cat-te-filter-import" title="${T('filter_import_local')}" aria-label="${T('filter_import_local')}" hidden>${iconHtml('import', 14)}</cap-button>
+                <cap-status-message class="cat-te-filter-status" hidden></cap-status-message>
+                <div class="cat-te-media-grid"></div>
+              </cap-library-browser>
               <div class="cat-te-media-footer">
                 <cap-button class="cat-te-media-primary-action"></cap-button>
               </div>
@@ -5323,7 +5327,9 @@ export class CapTimelineEditorApp {
         );
         this._settingPromptUndoArmed = Object.fromEntries(SETTING_PROMPT_KEYS.map((key) => [key, false]));
         this.mediaStarFilterHost = el.querySelector(".cat-te-media-header-actions");
-        this.mediaTabs = el.querySelectorAll(".cat-te-media-tab");
+        this.libraryBrowser = el.querySelector("cap-library-browser");
+        this.filterImport = el.querySelector(".cat-te-filter-import");
+        this.filterStatus = el.querySelector(".cat-te-filter-status");
         this.mediaGrid = el.querySelector(".cat-te-media-grid");
         this.mediaGrid.tabIndex = -1;
         this._bindMediaMarquee();
@@ -5855,18 +5861,25 @@ export class CapTimelineEditorApp {
             this.promptFontSizeInput.value = String(size);
             this._applyPromptFontSize();
         });
-        this.mediaTabs?.forEach((tab) => {
-            tab.addEventListener("click", () => {
-                const kind = tab.dataset.kind;
-                if (!MEDIA_LIBRARY_TABS.some((item) => item.id === kind) || kind === this._mediaTab) return;
-                this._mediaTab = kind;
-                this._mediaStarFilter = "all";
-                this._mediaUsageFilter = "all";
-                this._mediaTypeFilters.clear();
-                this._mediaTagFilters.clear();
-                this._mediaBatchSelected.clear();
+        this.filterImport.addEventListener("click", () => {
+            this.filterImport.disabled = true;
+            void this._loadFilterCatalog(true);
+        });
+        this.libraryBrowser.addEventListener("library-change", ({detail}) => {
+            if (this._assetLibraryTab !== "media") {
+                this._presetFilters[this._assetLibraryTab] = detail;
+                this.mediaGrid.querySelector("cap-preset-library").applyFilters(detail);
+                return;
+            }
+            this._mediaBatchSelected.clear();
+            this.mediaGrid.scrollTop = 0;
+            this._mediaSearch = detail.query;
+            if (this._mediaTab !== detail.group) {
+                this._mediaTab = detail.group;
+                this._clearMediaFilters();
+            } else {
                 this._renderMediaGrid();
-            });
+            }
         });
         this.mediaPrimaryActionBtn?.addEventListener("click", () => {
             if (this._mediaBatchMode) void this._deleteSelectedLibraryMedia();
@@ -5986,14 +5999,7 @@ export class CapTimelineEditorApp {
             this._assetLibraryTab=tab.dataset.libraryTab;
             this._mediaBatchSelected.clear();this._renderMediaGrid();
         }));
-        for (const [tabs,previous,next] of [[libraryTabs,'ArrowLeft','ArrowRight'],[Array.from(this.mediaTabs),'ArrowUp','ArrowDown']]) {
-            tabs.forEach((tab,index)=>tab.addEventListener('keydown',event=>{
-                if (![previous,next,'Home','End'].includes(event.key)) return;
-                event.preventDefault();event.stopPropagation();
-                const target=event.key==='Home' ? 0 : event.key==='End' ? tabs.length-1 : (index+(event.key===next ? 1 : -1)+tabs.length)%tabs.length;
-                tabs[target].click();tabs[target].focus();
-            }));
-        }
+        bindTabNavigation(el.querySelector('.cat-te-library-tabs'));
         el.querySelector(".cat-te-vo-edit-close")?.addEventListener("click", () => this._closeVoiceoverEditModal(false));
         el.querySelector(".cat-te-vo-edit-cancel")?.addEventListener("click", () => this._closeVoiceoverEditModal(false));
         el.querySelector(".cat-te-vo-edit-save")?.addEventListener("click", () => this._closeVoiceoverEditModal(true));
@@ -14029,7 +14035,7 @@ export class CapTimelineEditorApp {
         if (!this._mediaFilterOpen) return false;
         this._mediaFilterOpen = false;
         this._overlay?.querySelector(".cat-te-media-filter-panel")?.remove();
-        this._overlay?.querySelector(".cat-te-media-filter-btn")?.classList.remove("active");
+        this._overlay?.querySelector(".cat-te-media-filter-btn")?.setAttribute("aria-pressed", String(this._activeMediaFilterCount() > 0));
         return true;
     }
 
@@ -14046,6 +14052,14 @@ export class CapTimelineEditorApp {
     }
 
     _visibleMediaEntries() {
+        // Keep search, card labels and preview navigation on the same name.
+        // Like _findMedia, prefer the first resource for a shared file.
+        const names = new Map();
+        for (const {kind, file, name} of this._projectResources) {
+            const key = this._mediaBatchKey(kind, file);
+            if (!names.has(key)) names.set(key, name);
+        }
+        const query = this._mediaSearch.trim().toLowerCase();
         const out = [];
         const groups = [
             ["image", this._imgFiles],
@@ -14053,7 +14067,11 @@ export class CapTimelineEditorApp {
             ["audio", this._audioFiles],
         ];
         for (const [kind, files] of groups) {
-            for (const file of this._filterMediaFiles(files, kind)) out.push({ file, kind });
+            for (const file of this._filterMediaFiles(files, kind)) {
+                const name = names.get(this._mediaBatchKey(kind, file)) || this._defaultMediaName(file);
+                if (query && !name.toLowerCase().includes(query) && !file.split(/[\\/]/).pop().toLowerCase().includes(query)) continue;
+                out.push({file, kind, name});
+            }
         }
         return out;
     }
@@ -14308,42 +14326,36 @@ export class CapTimelineEditorApp {
         if (!this.mediaStarFilterHost) return;
         this.mediaStarFilterHost.replaceChildren();
 
-        const refreshBtn = document.createElement("button");
-        refreshBtn.type = "button";
-        refreshBtn.className = "cat-te-media-tool-btn cat-te-media-refresh";
-        refreshBtn.innerHTML = iconHtml("refresh", 12);
-        refreshBtn.title = T("refresh_media_list_title");
+        const tool = (icon, label, pressed) => {
+            const button = document.createElement("cap-button");
+            button.setAttribute("size", "small");
+            button.setAttribute("shape", "square");
+            button.title = T(label);
+            button.setAttribute("aria-label", button.title);
+            if (pressed !== undefined) button.setAttribute("aria-pressed", String(pressed));
+            button.innerHTML = iconHtml(icon, 12);
+            return button;
+        };
+        const refreshBtn = tool("refresh", "refresh_media_list_title");
+        refreshBtn.className = "cat-te-media-refresh";
         if (this._mediaReloading) refreshBtn.classList.add("spinning");
         refreshBtn.addEventListener("click", () => this._refreshMediaLists());
         this.mediaStarFilterHost.appendChild(refreshBtn);
 
-        const batchBtn = document.createElement("button");
-        batchBtn.type = "button";
-        batchBtn.className = "cat-te-media-tool-btn";
-        batchBtn.classList.toggle("active", this._mediaBatchMode);
-        batchBtn.innerHTML = iconHtml("check", 12);
-        batchBtn.title = this._mediaBatchMode ? T("exit_batch_select_title") : T("batch_select_delete_title");
+        const batchBtn = tool("check", this._mediaBatchMode ? "exit_batch_select_title" : "batch_select_delete_title", this._mediaBatchMode);
         batchBtn.addEventListener("click", () => this._toggleMediaBatchMode());
         this.mediaStarFilterHost.appendChild(batchBtn);
 
-        const viewBtn = document.createElement("button");
-        viewBtn.type = "button";
-        viewBtn.className = "cat-te-media-tool-btn";
-        viewBtn.classList.toggle("active", this._mediaListView);
-        viewBtn.innerHTML = iconHtml(this._mediaListView ? "grid" : "list", 12);
-        viewBtn.title = this._mediaListView ? T("switch_to_grid_view_title") : T("switch_to_list_view_title");
+        const viewBtn = tool(this._mediaListView ? "grid" : "list",
+            this._mediaListView ? "switch_to_grid_view_title" : "switch_to_list_view_title", this._mediaListView);
         viewBtn.addEventListener("click", () => this._toggleMediaListView());
         this.mediaStarFilterHost.appendChild(viewBtn);
 
         const filterWrap = document.createElement("div");
         filterWrap.className = "cat-te-media-filter-wrap";
-        const filterBtn = document.createElement("button");
-        filterBtn.type = "button";
-        filterBtn.className = "cat-te-media-tool-btn cat-te-media-filter-btn";
-        filterBtn.innerHTML = iconHtml("filter", 12);
-        filterBtn.title = T("filter_assets_title");
-        filterBtn.classList.toggle("active", this._mediaFilterOpen || this._activeMediaFilterCount() > 0);
         const count = this._activeMediaFilterCount();
+        const filterBtn = tool("filter", "filter_assets_title", this._mediaFilterOpen || count > 0);
+        filterBtn.className = "cat-te-media-filter-btn";
         if (count) {
             const badge = document.createElement("span");
             badge.className = "cat-te-media-tool-badge";
@@ -14393,7 +14405,7 @@ export class CapTimelineEditorApp {
     _openMediaFilterPanel(host) {
         this._mediaFilterOpen = true;
         host.querySelector(".cat-te-media-filter-panel")?.remove();
-        host.querySelector(".cat-te-media-filter-btn")?.classList.add("active");
+        host.querySelector(".cat-te-media-filter-btn")?.setAttribute("aria-pressed", "true");
         const panel = document.createElement("div");
         panel.className = "cat-te-media-filter-panel";
         panel.addEventListener("click", (e) => e.stopPropagation());
@@ -14594,82 +14606,93 @@ export class CapTimelineEditorApp {
         }
     }
 
+    _previewPreset(id, active) {
+        if (!active && this._portraitFilterPreview?.preset !== id) return;
+        const preview = active ? {preset: id, strength: .7} : null;
+        this._portraitFilterPreview = preview;
+        this._programFrameKey = null;
+        this._scheduleProgramPreview();
+        const paint = this._effectThumbnails?.get(id)?.paint;
+        if (!active || !paint) return;
+        const start = performance.now();
+        preview.duration = 3;
+        const tick = now => {
+            if (this._portraitFilterPreview !== preview || !this._overlay?.classList.contains('open')) {
+                paint(1);
+                return;
+            }
+            const elapsed = Math.floor(Math.max(0, now - start) * 24 / 1000) / 24 % preview.duration;
+            if (preview.elapsed !== elapsed) {
+                preview.elapsed = elapsed;
+                paint(elapsed);
+                this._scheduleProgramPreview();
+            }
+            requestAnimationFrame(tick);
+        };
+        tick(start);
+    }
+
     _renderPresetLibrary(category) {
         const filters = category === 'filters';
+        const effects = category === 'effects';
+        const visual = filters || effects;
         const existing = this.mediaGrid.querySelector(`cap-preset-library[data-category="${category}"]`);
         const library = existing || document.createElement('cap-preset-library');
         library.dataset.category = category;
-        const favoritePrefix = filters ? FILTER_FAVORITE_PREFIX : TEXT_FAVORITE_PREFIX;
+        const favoritePrefix = visual ? FILTER_FAVORITE_PREFIX : TEXT_FAVORITE_PREFIX;
+        if (visual && !existing) {
+            library.addEventListener('preset-preview', ({detail}) => this._previewPreset(detail.id, detail.active));
+        }
+        if (effects) this._effectThumbnails ??= effectThumbnails();
         if (filters) {
             void this._loadFilterCatalog();
-            if (!existing) {
-                const sync = document.createElement('cap-button');
-                sync.slot = 'tools';
-                sync.setAttribute('shape', 'square');
-                sync.innerHTML = iconHtml('import', 16);
-                sync.title = T('filter_import_local');
-                sync.setAttribute('aria-label', sync.title);
-                sync.addEventListener('click', () => {
-                    sync.disabled = true;
-                    void this._loadFilterCatalog(true);
-                });
-                const status = document.createElement('cap-status-message');
-                status.slot = 'status';
-                library.append(sync, status);
-                library.addEventListener('preset-search', ({detail}) => { this._filterSearchQuery = detail; });
-                library.addEventListener('preset-preview', ({detail: {id, active}}) => {
-                    if (!active && this._portraitFilterPreview?.preset !== id) return;
-                    this._portraitFilterPreview = active ? {preset: id, strength: 0.7} : null;
-                    this._programFrameKey = null;
-                    this._scheduleProgramPreview();
-                });
-            }
-            library.querySelector('[slot="tools"]').disabled = this._filterCatalogBusy;
-            const status = library.querySelector('[slot="status"]');
-            status.textContent = this._filterCatalogMessage || '';
-            status.hidden = !this._filterCatalogMessage;
+            this.filterImport.disabled = this._filterCatalogBusy;
+            this.filterStatus.textContent = this._filterCatalogMessage || '';
+            this.filterStatus.hidden = !this._filterCatalogMessage;
         }
-        const ids = filters ? this._filterPresetIds() : Object.keys(TEXT_STYLE_PRESETS);
+        const ids = effects ? VIDEO_EFFECTS : filters ? this._filterPresetIds() : Object.keys(TEXT_STYLE_PRESETS);
         const rows = ids.map(id => {
-            let thumbnail;
-            if (filters) {
+            let thumbnail, group;
+            if (effects) {
+                thumbnail = this._effectThumbnails.get(id).thumbnail;
+                group = Object.keys(EFFECT_GROUPS).find(key => EFFECT_GROUPS[key].includes(id));
+            } else if (filters) {
+                const row = this._localFilters?.get(id);
+                if (['blur', 'sharpen'].includes(id) || row?.spatial?.sharpen || row?.spatial?.grain) group = 'detail';
+                else if (FILTER_PRESETS.includes(id) || row?.regions?.some(r => r === 'skin' || r === 'lips')) group = 'portrait';
+                else group = 'color';
                 thumbnail = document.createElement('img');
                 thumbnail.loading = 'lazy';
                 thumbnail.alt = '';
                 thumbnail.src = filterAssetURL(id, 'webp');
             } else {
+                group = TEXT_STYLE_GROUPS[id];
                 thumbnail = document.createElement('canvas');
                 thumbnail.width = thumbnail.height = 192;
                 this._paintSubtitle(thumbnail.getContext('2d'), 192, 192, {
                     ...defaultSubtitleMeta(), ...TEXT_STYLE_PRESETS[id], text: T('text_style_sample'), vAlign: 'middle', offsetY: 0,
                 }, 160);
             }
-            return {id, name: filters ? this._filterName(id) : T('text_style_' + id), thumbnail,
+            return {id, name: visual ? this._filterName(id) : T('text_style_' + id), thumbnail, group,
                 favorite: localStorage.getItem(favoritePrefix + id) === '1'};
         });
-        this._presetFavoritesOnly ??= {};
         library.setPresets(rows, {
-            favoritesOnly: !!this._presetFavoritesOnly[category], filterLabel: T('preset_favorites'),
-            searchLabel: filters ? T('filter_search') : '', searchQuery: filters ? this._filterSearchQuery : '',
-            noMatchesLabel: T('filter_no_matches'),
-            favoriteLabel: T(filters ? 'filter_favorite' : 'text_style_favorite'),
-            addLabel: T(filters ? 'filter_add_hint' : 'insert_subtitle_clip_menu'), emptyLabel: T('preset_favorites_empty'),
+            filters: this._presetFilters[category],
+            noMatchesLabel: T(effects ? 'effect_no_matches' : filters ? 'filter_no_matches' : 'text_no_matches'),
+            favoriteLabel: T(effects ? 'effect_favorite' : filters ? 'filter_favorite' : 'text_style_favorite'),
+            addLabel: T(visual ? 'filter_add_hint' : 'insert_subtitle_clip_menu'), emptyLabel: T('preset_favorites_empty'),
         });
         if (existing) return;
-        library.addEventListener('preset-filter', ({detail}) => {
-            this._presetFavoritesOnly[category] = detail;
-            if (filters && this._portraitFilterPreview) {
-                this._portraitFilterPreview = null;
-                this._programFrameKey = null;
-                this._scheduleProgramPreview();
-            }
-        });
         library.addEventListener('preset-favorite', ({detail: {id, selected}}) => {
             if (selected) localStorage.setItem(favoritePrefix + id, '1');
             else localStorage.removeItem(favoritePrefix + id);
+            if (this._presetFilters[category]?.favoritesOnly) {
+                library.applyFilters(this._presetFilters[category]);
+                this.libraryBrowser.focusFavorites();
+            }
         });
         library.addEventListener('preset-add', ({detail: id}) => {
-            if (filters) {
+            if (visual) {
                 this._portraitFilterPreview = null;
                 this._insertPortraitFilter(id);
             } else {
@@ -14753,34 +14776,24 @@ export class CapTimelineEditorApp {
             this._scheduleProgramPreview();
         }
         const category=this._assetLibraryTab || 'media';
-        this.mediaGrid.classList.toggle('cat-te-preset-library', category === 'filters' || category === 'text');
+        this.mediaGrid.classList.toggle('cat-te-preset-library', category !== 'media');
         this._overlay?.querySelectorAll('.cat-te-library-tab').forEach(tab=>{
             const active=tab.dataset.libraryTab===category;
             tab.setAttribute('aria-selected',String(active));tab.tabIndex=active ? 0 : -1;
         });
         const mediaActive=category==='media';
-        const subTabs=this._overlay?.querySelector('.cat-te-media-tabs');
-        if(subTabs)subTabs.hidden=!mediaActive;
-        this._overlay?.querySelector('.cat-te-media-browser')?.classList.toggle('cat-te-library-category',!mediaActive);
+        this.libraryBrowser.configure(category, LIBRARY_GROUPS[category], mediaActive
+            ? {group: this._mediaTab, query: this._mediaSearch} : this._presetFilters[category]);
+        this.filterImport.hidden = category !== 'filters';
+        this.filterStatus.hidden = category !== 'filters' || !this._filterCatalogMessage;
         if(this.mediaStarFilterHost)this.mediaStarFilterHost.hidden=!mediaActive;
         const footer=this._overlay?.querySelector('.cat-te-media-footer');
         if(footer)footer.hidden=!mediaActive;
         if(!mediaActive){
             this._closeMediaFilterPanel();
-            if(category==='text' || category==='filters'){
-                this._renderPresetLibrary(category);
-            }else{
-                const empty=document.createElement('div');empty.className='cat-te-media-empty';
-                empty.textContent=T('library_category_empty');this.mediaGrid.replaceChildren(empty);
-            }
+            this._renderPresetLibrary(category);
             return;
         }
-        this.mediaTabs?.forEach((tab) => {
-            const active = tab.dataset.kind === this._mediaTab;
-            tab.classList.toggle("is-active", active);
-            tab.setAttribute("aria-selected", String(active));
-            tab.tabIndex = active ? 0 : -1;
-        });
         this._renderMediaStarFilter();
         this.mediaGrid.replaceChildren();
         this._applyMediaGridView();
@@ -14801,14 +14814,7 @@ export class CapTimelineEditorApp {
             return;
         }
         const usage = this._projectMediaUsage();
-        // Match _findMedia's first entry for shared files without scanning the catalog per card.
-        const names = new Map();
-        for (const { kind, file, name } of this._projectResources) {
-            const key = this._mediaBatchKey(kind, file);
-            if (!names.has(key)) names.set(key, name);
-        }
-        for (const { file, kind } of files) {
-            const name = names.get(this._mediaBatchKey(kind, file)) || this._defaultMediaName(file);
+        for (const { file, kind, name } of files) {
             this.mediaGrid.appendChild(this._makeMediaItem(file, kind, usage, name));
         }
         requestAnimationFrame(() => this._relayoutMediaListThumbs());
@@ -17931,6 +17937,7 @@ export class CapTimelineEditorApp {
             const key = CSS.escape(this._mediaBatchKey(kind, file));
             const card = this.mediaGrid.querySelector(`[data-media-key="${key}"]`);
             if (card) this._setMediaItemName(card, name);
+            if (this._mediaSearch.trim()) this._renderMediaGrid();
             this._renameMediaPromptReferences(oldName, name);
         } else if (settingDescription !== prev.settingDescription) {
             this._refreshFinalPromptDisplay();
@@ -18224,12 +18231,16 @@ export class CapTimelineEditorApp {
             this._overlay.querySelector('.cat-te-library-tab[data-library-tab="media"]')?.click();
         }
         if (this._mediaTab !== "all" && lastKind !== this._mediaTab) {
-            Array.from(this.mediaTabs).find(tab => tab.dataset.kind === lastKind)?.click();
+            this.libraryBrowser.selectGroup(lastKind);
         } else if (!this._filterMediaFiles([file], lastKind).length) {
             this._clearMediaFilters();
         }
         // "All" groups by kind, so the last upload may be in the middle of the grid.
         const key = CSS.escape(this._mediaBatchKey(lastKind, file));
+        if (this._mediaSearch && !this.mediaGrid.querySelector(`[data-media-key="${key}"]`)) {
+            this._mediaSearch = "";
+            this._renderMediaGrid();
+        }
         const card = this.mediaGrid.querySelector(`[data-media-key="${key}"]`);
         if (!card) return;
         const reveal = () => card.scrollIntoView({ block: "nearest", container: "nearest" });

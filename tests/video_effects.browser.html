@@ -1,0 +1,193 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Timeline effects</title>
+<link rel="stylesheet" href="../js/cap_timeline_editor.css">
+<link rel="stylesheet" href="../js/cap_ui.css">
+<script type="importmap">
+{"imports":{"../../scripts/app.js":"data:text/javascript,export const app={extensionManager:{setting:{get:()=>%27zh%27}}}","../../scripts/api.js":"data:text/javascript,export const api={apiURL:path=>path}"}}
+</script>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import { CapTimelineEditorApp } from '../js/CapTimelineEditorApp.js';
+import { EFFECT_GROUPS, VIDEO_EFFECTS } from '../js/editor/VideoEffects.js';
+import { DICT } from '../js/i18n/timeline_editor.js';
+
+const assert = (ok, msg) => { if (!ok) throw Error(msg); };
+class Editor extends CapTimelineEditorApp {
+    _buildLauncher() {}
+    _bindExecutionWatch() {}
+    _loadAiOptimizeModels() {}
+    _loadAiAgentPrompt() {}
+    _refreshWorkflowQueue() {}
+    _isNodeOnLiveGraph() { return true; }
+    _saveToWidgets() {}
+    _syncPendingVideos() {}
+    async _getVideoThumbnail() { return null; }
+}
+try {
+    const e = new Editor({widgets:[{name:'schema_version', value:4}, {name:'project_json', value:''}]});
+    e._ensureOverlay();
+    e._overlay.classList.add('open');
+    await e._initTimelineFromWidgets({id:'test', created_at:'2026-12-20T00:00:00Z', schema_version:4,
+        settings:{}, media:[], tracks:[{type:'image',role:'main',clips:[{id:'shot',start_ms:0,duration_ms:4000}]}]});
+    const tab = name => e._overlay.querySelector(`[data-library-tab="${name}"]`).click();
+    const library = () => e.mediaGrid.querySelector('cap-preset-library').shadowRoot;
+    const browser = e.libraryBrowser.shadowRoot;
+    const group = id => browser.querySelector(`[data-group="${id}"]`);
+    const search = browser.querySelector('input');
+    const favorites = browser.querySelector('cap-button');
+    const find = query => {
+        search.focus();
+        search.value = query;
+        search.dispatchEvent(new Event('input', {bubbles:true}));
+        assert(browser.activeElement === search, 'search keeps focus');
+    };
+    const cards = () => [...library().querySelectorAll('.card:not([hidden])')];
+    const media = () => [...e.mediaGrid.querySelectorAll('.cat-te-media-name')].map(node => node.textContent);
+    e._videoFiles = ['scene/dance.mp4', 'scene/other.mp4'];
+    e._audioFiles = ['voice.wav'];
+    e._projectResources = [{kind:'video', file:e._videoFiles[0], name:'若曦', stars:5},
+        {kind:'video', file:e._videoFiles[1], name:'若曦2', stars:4}];
+    e._renderMediaGrid();
+    find('若曦');
+    assert(media().join() === '若曦,若曦2', 'media name search');
+    e._overlay.style.setProperty('--cat-te-media-w', '220px');
+    e.mediaPanel.querySelector('.cat-te-media-filter-btn').click();
+    const bounds = e.mediaPanel.getBoundingClientRect();
+    const popup = e.mediaPanel.querySelector('.cat-te-media-filter-panel').getBoundingClientRect();
+    assert(popup.left >= bounds.left && popup.right <= bounds.right, 'filter panel fits narrow library');
+    e.mediaPanel.querySelector('.cat-te-media-star-filter-group').lastElementChild.click();
+    assert(media().join() === '若曦' && search.value === '若曦', 'rating combines with search');
+    group('audio').click();
+    assert(!media().length, 'media kind combines with query');
+    find('VoIcE');
+    assert(media().join() === 'voice', 'filename search');
+    tab('text');
+    group('decorative').click();
+    find('霓虹');
+    assert(cards().length === 1 && cards()[0].dataset.id === 'neon', 'text search and group');
+    e._filterCatalogRequested = true;
+    e._localFilters = new Map([['local-1-' + 'a'.repeat(32), {name:'LUT', regions:[]}]]);
+    tab('filters');
+    assert(!e.filterImport.hidden && !favorites.hidden, 'filter tools');
+    group('detail').click();
+    assert(cards().map(card => card.dataset.id).join() === 'blur,sharpen', 'detail filters');
+    group('color').click();
+    assert(cards().length === 1 && cards()[0].title === 'LUT', 'imported color filter');
+    tab('media');
+    assert(search.value === 'VoIcE' && media().join() === 'voice' && favorites.hidden, 'restore media');
+    e._revealDroppedMedia({file:e._videoFiles[0], kind:'video'});
+    assert(search.value === '' && media().includes('若曦'), 'reveal dropped media despite search');
+    tab('text');
+    assert(search.value === '霓虹' && group('decorative').getAttribute('aria-selected') === 'true', 'restore text');
+    browser.querySelector('cap-input').clearButton.click();
+    assert(cards().length === 3 && browser.activeElement === search, 'clear search keeps group and focus');
+    tab('effects');
+    assert(!browser.querySelector('select') && !library().querySelector('select'), 'no category dropdown');
+    assert(group('all').getBoundingClientRect().right <= search.getBoundingClientRect().left, 'groups left of list');
+    assert(cards().length === VIDEO_EFFECTS.length, 'effect catalog');
+    for (const labels of Object.values(DICT)) {
+        for (const key of Object.keys(EFFECT_GROUPS)) assert(labels['effect_' + key], key + ' category translation');
+        for (const id of VIDEO_EFFECTS) assert(labels[id], id + ' translation');
+    }
+    group('all').dispatchEvent(new KeyboardEvent('keydown', {key:'End', code:'End', bubbles:true, composed:true}));
+    assert(group('frame').getAttribute('aria-selected') === 'true' && e._timeline.currentTime === 0, 'End stays in the library');
+    group('frame').dispatchEvent(new KeyboardEvent('keydown', {key:'Home', code:'Home', bubbles:true, composed:true}));
+    group('all').dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', code:'ArrowDown', bubbles:true, composed:true}));
+    assert(group('bloom').getAttribute('aria-selected') === 'true' && browser.activeElement === group('bloom'), 'keyboard grouping');
+    for (const [key, ids] of Object.entries(EFFECT_GROUPS)) {
+        group(key).click();
+        assert(cards().map(card => card.dataset.id).join() === ids.join(), 'category ' + key);
+    }
+    group('air').click();
+    assert(cards().length === EFFECT_GROUPS.air.length, 'category');
+    find('飘雪');
+    assert(cards().length === 1 && cards()[0].title === '飘雪', 'search');
+    const snow = cards()[0];
+    snow.dispatchEvent(new PointerEvent('pointerenter'));
+    for (let i = 0; i < 12 && !e._portraitFilterPreview?.elapsed; i++) await new Promise(requestAnimationFrame);
+    assert(e._portraitFilterPreview?.elapsed > 0, 'animation on hover');
+    snow.dispatchEvent(new PointerEvent('pointerleave'));
+    assert(!e._portraitFilterPreview, 'hover stops');
+    snow.querySelector('[data-favorite]').click();
+    favorites.click();
+    tab('text');
+    tab('effects');
+    assert(cards().length === 1 && group('air').getAttribute('aria-selected') === 'true' && favorites.getAttribute('aria-pressed') === 'true', 'restore group and favorite');
+    cards()[0].querySelector('[data-favorite]').click();
+    assert(cards().length === 0, 'remove favorite');
+    favorites.click();
+    e._timeline.setCurrentTime(1);
+    cards()[0].querySelector('[data-add]').click();
+    const clip = e._selClip;
+    assert(clip.track.type === 'filter' && clip.startTime === 1 && e._meta.get(clip.id).filterPreset === 'fx-snow', 'insert');
+    const panel = e._overlay.querySelector('.cat-te-filter-panel');
+    const select = panel.querySelector('select'), slider = panel.querySelector('input');
+    assert(select.value === 'fx-snow' && select.length === VIDEO_EFFECTS.length, 'effect inspector');
+    select.value = 'fx-push';
+    select.dispatchEvent(new Event('change'));
+    slider.value = 40;
+    slider.dispatchEvent(new Event('input'));
+    const project = JSON.parse(JSON.stringify(e._buildProject()));
+    const saved = project.tracks.find(t => t.type === 'filter').clips[0];
+    assert(saved.filter_preset === 'fx-push' && saved.filter_strength === .4, 'save selection and strength');
+    await e._initTimelineFromWidgets(project);
+    const restored = e._timeline.tracks.find(t => t.type === 'filter').clips[0];
+    assert(e._ensureClipMeta(restored).filterPreset === 'fx-push', 'restore effect');
+    const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+    ctx.canvas.width = 192;
+    ctx.canvas.height = 108;
+    const sample = new Image();
+    sample.src = '../js/filters/sample.webp';
+    await sample.decode();
+    const pixels = () => ctx.getImageData(0, 0, 192, 108).data;
+    ctx.drawImage(sample, 0, 0, 192, 108);
+    // Reuse identical source pixels even if the browser changes its image resampling path.
+    const frameData = ctx.getImageData(0, 0, 192, 108);
+    const original = frameData.data;
+    for (const preset of VIDEO_EFFECTS) {
+        ctx.putImageData(frameData, 0, 0);
+        const layer = {kind:'filter', preset, strength:.8, elapsed:.5, duration:1};
+        e._drawPreviewLayersOnce(ctx, 192, 108, 0, {layers:[layer]});
+        assert(pixels().some((v,i) => v !== original[i]), preset + ' must change the image');
+    }
+    for (const [preset, value] of [['fx-flash',255], ['fx-dip',0]]) {
+        for (const count of [1, 5]) {
+            const fps = e.getFps();
+            ctx.putImageData(frameData, 0, 0);
+            const layer = {kind:'filter', preset, strength:1, elapsed:Math.floor(count / 2) / fps, duration:count / fps};
+            e._drawPreviewLayersOnce(ctx, 192, 108, 0, {layers:[layer]});
+            assert(pixels().every((v,i) => i % 4 === 3 || v === value), preset + ' peak');
+        }
+    }
+    const focus = (preset, frame, count) => {
+        ctx.putImageData(frameData, 0, 0);
+        const layer = {kind:'filter', preset, strength:1, elapsed:frame/e.getFps(), duration:count/e.getFps()};
+        e._drawPreviewLayersOnce(ctx, 192, 108, 0, {layers:[layer]});
+        return pixels().reduce((sum, v, i) => sum + Math.abs(v - original[i]), 0);
+    };
+    for (const [preset, first, last] of [['fx-focus-in', 0, 8], ['fx-focus-out', 8, 0]]) {
+        const mid = focus(preset, 4, 9);
+        assert(focus(preset, first, 9) > mid && mid > 0, preset + ' changes blur');
+        assert(focus(preset, last, 9) === 0, preset + ' sharp endpoint');
+        assert(focus(preset, 0, 1) > 0, preset + ' single frame');
+    }
+    ctx.canvas.height = 192;
+    for (const [shape, expected] of [['heart','100'], ['star','010'], ['hex','110'], ['round','111']]) {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, 192, 192);
+        ctx.fillStyle = '#f00';
+        ctx.fillRect(65, 83, 1, 1);
+        const layer = {kind:'filter', preset:'fx-bokeh-' + shape, strength:.8};
+        e._drawPreviewLayersOnce(ctx, 192, 192, 0, {layers:[layer]});
+        const rgb = ctx.getImageData(0, 0, 192, 192).data;
+        const shapeBits = [[-6,-8], [-6,8], [9,6]].map(([x,y]) => Number(rgb[4*((83+y)*192+65+x)] > 100));
+        assert(shapeBits.join('') === expected, shape + ' bokeh follows the light');
+        assert(rgb.every((v,i) => i % 4 === 0 || i % 4 === 3 || v === 0), shape + ' preserves red');
+    }
+    document.querySelector('#result').textContent = 'PASS ' + VIDEO_EFFECTS.length + ' effects';
+} catch (error) {
+    document.querySelector('#result').textContent = 'FAIL ' + error.stack;
+    throw error;
+}
+</script>

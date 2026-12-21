@@ -4,7 +4,8 @@
 <div class="cat-te-overlay open"></div>
 <script type="module">
 import '../js/components/ThemePicker.js';
-import '../js/components/TabButton.js';
+import '../js/components/LibraryBrowser.js';
+import { adjustT } from '../js/components/ClipAdjustments.js';
 import { Timeline } from '../js/timeline/Timeline.js';
 import { StoryboardPage, normalizeStoryboards } from '../js/editor/StoryboardPage.js';
 import { iconHtml } from '../js/cap_icons.js';
@@ -16,7 +17,8 @@ try {
     const prefix = source.slice(source.indexOf('<header class="cat-te-header">'), source.indexOf('<div class="cat-te-project-panel">'));
     const split = source.slice(source.indexOf('<div class="cat-te-program-split"'), source.indexOf('<div class="cat-te-frame-preview">'));
     const shell = prefix + '</aside></div>' + split;
-    overlay.innerHTML = new Function('T', 'iconHtml', 'MEDIA_LIBRARY_TABS', 'return `' + shell + '`')(T, iconHtml, [{ id: 'image', label: '图片' }, { id: 'video', label: '视频' }, { id: 'audio', label: '音频' }]);
+    overlay.innerHTML = new Function('T', 'iconHtml', 'adjustT', 'return `' + shell + '`')(T, iconHtml, adjustT);
+    overlay.querySelector('cap-library-browser').configure('media', {image:'media_kind_image', video:'media_kind_video', audio:'media_kind_audio'});
     const board = new StoryboardPage({ onChange: items => board.setItems(items), onSelect() {}, onGenerate: () => ({ added: 0, total: 0 }) });
     overlay.querySelector('.cat-te-program-stage').hidden = true;
     overlay.querySelector('.cat-te-program-meta').textContent = '1920 × 1024 · 24 fps';

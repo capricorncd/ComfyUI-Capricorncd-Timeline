@@ -424,7 +424,9 @@ export class Timeline extends EventEmitter {
     this._onKey = (e) => {
       if (this._keyboardSuspended) return;
       if (e.target.closest?.('cap-dialog')) return;
-      if (e.code !== 'Space' && e.target.closest?.('cap-button, cap-tab-button, cap-dropdown-button')) return;
+      // Shadow DOM retargets library tab keys to the browser host at window capture.
+      if (e.code !== 'Space' && (e.composedPath?.() ?? [e.target]).some(node =>
+        node.matches?.('cap-button, cap-tab-button, cap-dropdown-button'))) return;
       if (isEditingField(e)) return;
       this.emit('key', e);
       if (e.defaultPrevented) return;

@@ -1,5 +1,6 @@
 import {createProjectIdentity, projectIdentity} from './editor/ProjectIdentity.js';
 import { FILTER_PRESETS, PortraitFilterRenderer, activePortraitFilters, filterAssetURL, isLocalPreset, normalizePreset } from "./editor/PortraitFilters.js";
+import { VIDEO_EFFECTS, isVideoEffect, VideoEffectRenderer } from "./editor/VideoEffects.js";
 import "./components/ImageCompare.js";
 import "./components/SkillPicker.js";
 import './components/RefModBrowser.js';
@@ -14524,6 +14525,7 @@ export class CapTimelineEditorApp {
     }
 
     _filterName(preset, fallback) {
+        if (isVideoEffect(preset)) return T(preset);
         const row = this._localFilters?.get(preset);
         const builtin = FILTER_PRESETS.includes(preset);
         const base = builtin ? T('filter_' + preset) : row?.name || row?.suggested_name;
@@ -14685,7 +14687,7 @@ export class CapTimelineEditorApp {
 
     _insertPortraitFilter(preset) {
         const tl = this._timeline;
-        if (!tl || !(FILTER_PRESETS.includes(preset) || this._localFilters?.has(preset))) return;
+        if (!tl || !(FILTER_PRESETS.includes(preset) || this._localFilters?.has(preset) || isVideoEffect(preset))) return;
         this._recordUndo();
         const start = tl.currentTime ?? 0;
         const duration = Math.max(1 / this.getFps(), this._selClip?.duration ?? 5);
@@ -14708,9 +14710,11 @@ export class CapTimelineEditorApp {
         if (!active) return;
         const m = this._ensureClipMeta(clip);
         const preset = panel.querySelector('select'), input = panel.querySelector('input'), value = panel.querySelector('output');
-        void this._loadFilterCatalog();
+        const effect = isVideoEffect(m.filterPreset);
+        panel.querySelector('label > span').textContent = T(effect ? 'library_effects' : 'library_filters');
+        if (!effect) void this._loadFilterCatalog();
         preset.replaceChildren();
-        for (const id of this._filterPresetIds()) {
+        for (const id of effect ? VIDEO_EFFECTS : this._filterPresetIds()) {
             preset.add(new Option(this._filterName(id), id));
         }
         if (isLocalPreset(m.filterPreset) && !this._localFilters?.has(m.filterPreset)) {
@@ -19859,6 +19863,8 @@ export class CapTimelineEditorApp {
     }
 
     _disposeProgramPreview() {
+        this._portraitFilterPreview = null;
+        this._effectRenderer = null;
         this._portraitFilterRenderer?.dispose();
         this._portraitFilterRenderer = null;
         this._stopResourceGenProgramPreview();
@@ -20332,6 +20338,11 @@ export class CapTimelineEditorApp {
 
         for (const layer of layers) {
             if (layer.kind === 'filter') {
+                if (isVideoEffect(layer.preset)) {
+                    this._effectRenderer ??= new VideoEffectRenderer();
+                    this._effectRenderer.apply(ctx, layer, this.getFps());
+                    continue;
+                }
                 if (isLocalPreset(layer.preset) && !this._localFilters) {
                     void this._loadFilterCatalog();
                     if (this._filterCatalogBusy) continue;
@@ -21141,7 +21152,7 @@ export class CapTimelineEditorApp {
         if (clip.track?.type === 'filter') {
             m.clipType='filter';
             m.filterPreset = normalizePreset(m.filterPreset);
-            if (!FILTER_PRESETS.includes(m.filterPreset) && !isLocalPreset(m.filterPreset)) m.filterPreset = 'fair';
+            if (!FILTER_PRESETS.includes(m.filterPreset) && !isLocalPreset(m.filterPreset) && !isVideoEffect(m.filterPreset)) m.filterPreset = 'fair';
             m.filterStrength=Math.max(0,Math.min(1,Number(m.filterStrength ?? 0.7)));return m;
         }
         m.volume = normalizeClipVolume(m.volume);

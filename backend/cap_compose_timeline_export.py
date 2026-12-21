@@ -22,6 +22,7 @@ from PIL import Image, ImageFilter
 from .audio_envelope import normalize_volume_points, volume_points_filter
 from .media_speed import playback_rate, audio_speed_filter
 from .portrait_filters import collect_filters, sharpen_kernel, write_lut
+from .video_effects import video_effect_filter
 from .clip_adjustments import active_adjustments, adjustment_filters, grain_vignette_filter
 from .compose_stream_copy import stream_copy_plan, copy_segments
 from .cap_i18n import get_last_known_lang, t as _t
@@ -843,7 +844,7 @@ def compose_timeline_project(
     for seg in audio_segs:
         cmd += ["-i", _ffmpeg_path(seg["path"])]
 
-    subtitle_paths: list[str] = []
+    overlay_paths: list[str] = []
     lut_paths: list[str] = []
     adjustment_paths = {}
     adjustment_dir = (tempfile.TemporaryDirectory(prefix="cap_clip_grades_")
@@ -863,7 +864,7 @@ def compose_timeline_project(
                 path = overlay[0]
             else:
                 path = _render_subtitle_png(seg["text"], seg["style"])
-                subtitle_paths.append(path)
+                overlay_paths.append(path)
             if path.endswith(".pngs"):
                 cmd += ["-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-threads", "1", "-i", _ffmpeg_path(path)]
             else:
@@ -923,7 +924,8 @@ def compose_timeline_project(
             x = f"(W-w)/2+W*{seg.get('offset_x', 0):.6f}"
             y = f"(H-h)/2+H*{seg.get('offset_y', 0):.6f}"
             picture_layers.append((seg["paint_order"], f"[v{i}]overlay=x='{x}':y='{y}':eof_action=pass:repeatlast=0:enable='{enable}'"))
-        for effect in plan["filter_segs"]:
+        effect_input_index = subtitle_input_index + len(subtitle_segs)
+        for index, effect in enumerate(plan["filter_segs"]):
             # Only grade frames where a lower picture or caption is present.
             effect_start, effect_end = frame_boundary(effect["start"]), frame_boundary(effect["end"])
             intervals = sorted((max(effect_start, start), min(effect_end, end))
@@ -940,6 +942,17 @@ def compose_timeline_project(
                 continue
             enable = "+".join(visible_between(start, end) for start, end in windows)
             preset = effect["preset"]
+            if preset.startswith("fx-"):
+                layer, image = video_effect_filter(effect, width, height, fps, enable, index, effect_input_index)
+                if image is not None:
+                    with tempfile.NamedTemporaryFile(suffix=".png", prefix="cap_effect_", delete=False) as file:
+                        image.save(file, format="PNG")
+                    overlay_paths.append(file.name)
+                    cmd += ["-i", _ffmpeg_path(file.name)]
+                    image.close()
+                    effect_input_index += 1
+                picture_layers.append((effect["paint_order"], layer))
+                continue
             spatial = effect.get("spatial", {})
             chain = []
             if spatial or preset == "blur":
@@ -1102,7 +1115,7 @@ def compose_timeline_project(
             os.unlink(wm_cleanup_path)
         if adjustment_dir:
             adjustment_dir.cleanup()
-        for path in subtitle_paths + lut_paths:
+        for path in overlay_paths + lut_paths:
             if os.path.exists(path):
                 os.unlink(path)
     return {

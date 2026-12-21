@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import {isVideoEffect} from '../js/editor/VideoEffects.js';
 import { applyLutPixels, activePortraitFilters, FILTER_PRESETS, isLocalPreset, normalizePreset, filterAssetURL } from '../js/editor/PortraitFilters.js';
 import {decodeClipTimingSecs} from '../js/timecode.js';
 import {migrateContinuationSettings} from '../js/editor/ClipContinuation.js';
@@ -21,11 +22,18 @@ assert.deepEqual(activePortraitFilters(tracks,meta,1),[{preset:'natural',strengt
 assert.equal(activePortraitFilters(tracks,meta,2).length,1);
 tracks[1].visible=false;meta.get('a').disabled=true;
 assert.equal(activePortraitFilters(tracks,meta,1).length,0);
+const effectTrack = {type:'filter', visible:true, clips:[{id:'zoom',startTime:3,duration:2,endTime:5}]};
+const effectMeta = new Map([['zoom', {filterPreset:'fx-push',filterStrength:.5}]]);
+assert.deepEqual(activePortraitFilters([effectTrack],effectMeta,3.25),
+    [{preset:'fx-push',strength:.5,elapsed:.25,duration:2}]);
+assert.deepEqual(activePortraitFilters([effectTrack],effectMeta,5),[]);
+effectMeta.get('zoom').filterStrength = 0;
+assert.deepEqual(activePortraitFilters([effectTrack],effectMeta,4),[]);
 const source=await readFile(new URL('../js/CapTimelineEditorApp.js',import.meta.url),'utf8');
 function method(name, async=false){
     const start=source.indexOf(`    ${async?'async ':''}${name}(`);
-    return new Function('decodeClipTimingSecs','migrateContinuationSettings','restoreH3ClipTiming','T','uid','FILTER_PRESETS','isLocalPreset','normalizePreset','isSubtitleTrackType','activePortraitFilters',
-        `return ({${source.slice(start,source.indexOf('\n    }',start)+6)}}).${name}`)(decodeClipTimingSecs,migrateContinuationSettings,restoreH3ClipTiming,key=>key,()=> 'filter-id',FILTER_PRESETS,isLocalPreset,normalizePreset,t=>t==='subtitle',activePortraitFilters);
+    return new Function('decodeClipTimingSecs','migrateContinuationSettings','restoreH3ClipTiming','T','uid','FILTER_PRESETS','isLocalPreset','normalizePreset','isSubtitleTrackType','activePortraitFilters','isVideoEffect',
+        `return ({${source.slice(start,source.indexOf('\n    }',start)+6)}}).${name}`)(decodeClipTimingSecs,migrateContinuationSettings,restoreH3ClipTiming,key=>key,()=> 'filter-id',FILTER_PRESETS,isLocalPreset,normalizePreset,t=>t==='subtitle',activePortraitFilters,isVideoEffect);
 }
 {
     const bottom={type:'director'}, upper={type:'media'}, caption={type:'subtitle'};

@@ -1,4 +1,5 @@
 import {adjustmentCube, adjustmentEffects, sharpenPixels, finishPixels} from './ClipAdjustments.js';
+import {isVideoEffect} from './VideoEffects.js';
 
 export const FILTER_PRESETS = ['fair', 'bright', 'natural', 'blur', 'sharpen'];
 const standaloneSharpen = {sharpen: 1.5};
@@ -17,8 +18,13 @@ export function activePortraitFilters(tracks, meta, time) {
         if (track.type !== 'filter' || !track.visible) return [];
         return track.clips.filter(clip => time >= clip.startTime && time < clip.endTime).flatMap(clip => {
             const m = meta.get(clip.id);
-            return m && !m.disabled && m.visible !== false && m.filterStrength > 0
-                ? [{ preset: m.filterPreset, strength: m.filterStrength }] : [];
+            if (!m || m.disabled || m.visible === false || !(m.filterStrength > 0)) return [];
+            const layer = {preset: m.filterPreset, strength: m.filterStrength};
+            if (isVideoEffect(m.filterPreset)) {
+                layer.elapsed = time - clip.startTime;
+                layer.duration = clip.duration;
+            }
+            return [layer];
         });
     });
 }

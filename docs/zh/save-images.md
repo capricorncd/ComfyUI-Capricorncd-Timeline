@@ -38,5 +38,6 @@ Save a batch of images to disk. Relative filename_prefix is under ComfyUI output
 - 相对路径：最后一段为文件前缀，前面各段为 ComfyUI `output` 下的子目录（须位于 `output` 内）。
 - 绝对路径：整段路径作为保存目录，可为电脑任意位置；文件前缀默认为 `CSI`。
 - 开启 `save_as_zip` 时，会在目录旁额外生成包含已保存图片的 zip。
+- 同一浏览器切换工作流或重启 ComfyUI 后，节点恢复最近一次保存的图片预览。浏览器按工作流路径、工作流 ID 和节点区分记录。移动或删除原图、清除站点数据后，预览可能无法恢复。
 - `save_sidecar` 默认关闭。PNG、JPEG、WebP、TIFF 会嵌入提示词、模型、采样参数、备注、质量/DPI 和完整 ComfyUI prompt/workflow。PNG 使用 UTF-8 文本元数据，其余使用 XMP。不支持的格式会提示警告；JPEG 元数据过大时需改用 PNG、WebP 或 TIFF。
 - 手动开启 `save_sidecar` 后，会额外写入 `{prefix}.json`，打包 ZIP 时也会一并放入。

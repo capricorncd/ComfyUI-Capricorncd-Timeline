@@ -10,6 +10,7 @@ export const DICT = {
 
         open_folder: "Open folder",
         open_folder_failed: "Could not open folder:",
+        image_unavailable: "Image unavailable:",
         h3_warning_missing_context: "Warning: clip {clip} has no available context or generated video from {previous}. Generating independently without motion continuity.",
         h3_warning_missing_composition_video: "Clip generation saved. Final composition skipped: missing generated videos for linked clips {clips}.",
         h3_error_title: "Generation stopped",
@@ -38,6 +39,7 @@ export const DICT = {
 
         open_folder: "打开文件夹",
         open_folder_failed: "无法打开文件夹：",
+        image_unavailable: "无法加载图片：",
         h3_warning_missing_context: "警告：片段 {clip} 未找到前段 {previous} 的 Context 或生成视频，本次已改为独立生成，不使用动作续接。",
         h3_warning_missing_composition_video: "当前片段已保存，未合成完整视频：衔接链内片段 {clips} 缺少生成视频。",
         h3_error_title: "生成已停止",
@@ -66,6 +68,7 @@ export const DICT = {
 
         open_folder: "フォルダーを開く",
         open_folder_failed: "フォルダーを開けません：",
+        image_unavailable: "画像を読み込めません：",
         h3_warning_missing_context: "警告：クリップ {clip} の前段 {previous} に利用可能な Context・生成動画がないため、動作の継続なしで独立生成します。",
         h3_warning_missing_composition_video: "生成したクリップは保存済みです。連続クリップ {clips} の生成動画がないため、最終結合をスキップしました。",
         h3_error_title: "生成を停止しました",

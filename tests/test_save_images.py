@@ -34,7 +34,7 @@ class SaveImagesTests(unittest.IsolatedAsyncioTestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         folder_paths.get_output_directory = lambda: str(self.root / "output")
-        module.saved_image_batches.clear()
+        folder_paths.get_system_user_directory = lambda name: str(self.root / ("__" + name))
         self.routes = web.RouteTableDef()
         module.register_save_image_routes(self.routes)
         app = web.Application()
@@ -60,7 +60,7 @@ class SaveImagesTests(unittest.IsolatedAsyncioTestCase):
             directory, paths = result["result"]
             previews = result["ui"]["cap_saved_images"]
             self.assertEqual(len(previews), 2)
-            expected = module.saved_image_batches[previews[0]["token"]]
+            expected = [os.path.realpath(Path(directory) / row["filename"]) for row in previews]
             self.assertEqual(paths, ", ".join(str(Path(directory) / row["filename"]) for row in previews))
             for row, path in zip(previews, expected):
                 url = f'/cap/saved_images/{row["token"]}/{row["index"]}'
@@ -79,7 +79,7 @@ class SaveImagesTests(unittest.IsolatedAsyncioTestCase):
         for suffix in ("-1", "2", "invalid"):
             self.assertEqual((await self.client.get(f"{base}/{suffix}")).status, 404)
         self.assertEqual((await self.client.get("/cap/saved_images/forged/0")).status, 404)
-        Path(module.saved_image_batches[row["token"]][0]).unlink()
+        Path(result["result"][0], row["filename"]).unlink()
         with patch.object(module, "reveal_file") as reveal:
             self.assertEqual((await self.client.get(base + "/0")).status, 404)
             self.assertEqual((await self.client.post(base + "/0/reveal", json={})).status, 404)
@@ -104,7 +104,7 @@ class SaveImagesTests(unittest.IsolatedAsyncioTestCase):
             create.return_value.save.side_effect = OSError("Disk full")
             with self.assertRaises(OSError):
                 module.CAP_SaveImages().save_images([pixels], "CSI", "{prefix}_{index}.png", 80, 300)
-        self.assertEqual(module.saved_image_batches, {})
+        self.assertFalse((self.root / "__capricorncd").exists())
 
 
 class ImageMetadataTests(unittest.TestCase):
@@ -112,6 +112,7 @@ class ImageMetadataTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         folder_paths.get_output_directory = lambda: str(self.root)
+        folder_paths.get_system_user_directory = lambda name: str(self.root / ("__" + name))
         self.prompt = {
             "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "正面提示词 <灯光> & 人物"}},
             "2": {"class_type": "CLIPTextEncode", "inputs": {"text": "negative text"}},
@@ -133,7 +134,7 @@ class ImageMetadataTests(unittest.TestCase):
             prompt=self.prompt, extra_pnginfo={"workflow": self.workflow, **(extra or {})},
             metadata="备注 中文 <&>", **options)
         row = result["ui"]["cap_saved_images"][0]
-        return Path(module.saved_image_batches[row["token"]][0])
+        return Path(result["result"][0], row["filename"])
 
     def read_fields(self, image):
         if image.format == "PNG":

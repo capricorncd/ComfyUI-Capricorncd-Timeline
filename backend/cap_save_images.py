@@ -4,8 +4,10 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
 import uuid
 import zipfile
+from contextlib import closing
 from datetime import datetime
 from xml.etree import ElementTree
 
@@ -18,8 +20,30 @@ from .cap_save_sidecar import build_sidecar_payload, write_sidecar
 from .cap_reveal_file import reveal_file
 
 
-# Keep only paths, never image tensors, for recent save batches.
-saved_image_batches = {}
+def _preview_database():
+    # Absolute save directories are supported. Never accept a path from a preview request.
+    directory = folder_paths.get_system_user_directory("capricorncd")
+    os.makedirs(directory, exist_ok=True)
+    db = sqlite3.connect(os.path.join(directory, "saved-images.sqlite3"))
+    db.execute("""CREATE TABLE IF NOT EXISTS previews (
+        token TEXT, idx INTEGER, path TEXT UNIQUE, PRIMARY KEY (token, idx))""")
+    return db
+
+
+def _register_previews(token, paths):
+    with closing(_preview_database()) as db, db:
+        db.executemany("INSERT OR REPLACE INTO previews VALUES (?, ?, ?)", (
+            (token, index, os.path.realpath(path))
+            for index, path in enumerate(paths)
+        ))
+
+
+def _saved_path(token, index):
+    with closing(_preview_database()) as db:
+        row = db.execute("SELECT path FROM previews WHERE token = ? AND idx = ?", (token, index)).fetchone()
+    if not row or os.path.realpath(row[0]) != row[0] or not os.path.isfile(row[0]):
+        raise web.HTTPNotFound()
+    return row[0]
 
 
 def image_metadata_options(path, prompt, extra_pnginfo, note, parameters):
@@ -65,22 +89,18 @@ def image_metadata_options(path, prompt, extra_pnginfo, note, parameters):
 
 
 def register_save_image_routes(routes):
-    def saved_path(request):
-        paths = saved_image_batches.get(request.match_info["token"], ())
+    async def saved_path(request):
         try:
             index = int(request.match_info["index"])
         except ValueError:
             raise web.HTTPNotFound() from None
-        if index < 0 or index >= len(paths):
+        if not 0 <= index <= 2**63 - 1:
             raise web.HTTPNotFound()
-        path = paths[index]
-        if os.path.realpath(path) != path or not os.path.isfile(path):
-            raise web.HTTPNotFound()
-        return path
+        return await asyncio.to_thread(_saved_path, request.match_info["token"], index)
 
     @routes.get("/cap/saved_images/{token}/{index}")
     async def preview_saved_image(request):
-        return web.FileResponse(saved_path(request))
+        return web.FileResponse(await saved_path(request))
 
     @routes.post("/cap/saved_images/{token}/{index}/reveal")
     async def reveal_saved_image(request):
@@ -89,7 +109,7 @@ def register_save_image_routes(routes):
                 or request.content_type != "application/json"
                 or (origin and origin != f"{request.scheme}://{request.host}")):
             raise web.HTTPForbidden()
-        await asyncio.to_thread(reveal_file, saved_path(request))
+        await asyncio.to_thread(reveal_file, await saved_path(request))
         return web.json_response({"ok": True})
 
 
@@ -278,9 +298,7 @@ class CAP_SaveImages:
                     zf.write(sidecar, arcname=os.path.basename(sidecar))
 
         token = uuid.uuid4().hex
-        saved_image_batches[token] = tuple(os.path.realpath(path) for path in saved_paths)
-        while len(saved_image_batches) > 128:
-            del saved_image_batches[next(iter(saved_image_batches))]
+        _register_previews(token, saved_paths)
         return {"ui": {"cap_saved_images": [
             {"filename": os.path.basename(path), "token": token, "index": index}
             for index, path in enumerate(saved_paths)

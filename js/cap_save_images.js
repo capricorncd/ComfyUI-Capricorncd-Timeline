@@ -13,7 +13,42 @@ function fitSavedImageGrid(root) {
     root.style.gridAutoRows = `${cellHeight}px`;
 }
 
-function showSavedImages(node, images) {
+function outputId(node) {
+    return app.extensionManager.workflow.nodeToNodeLocatorId(node);
+}
+
+function previewKey(node) {
+    // Save As can leave two workflow files with the same graph and node IDs.
+    const workflow = app.extensionManager?.workflow?.activeWorkflow;
+    return JSON.stringify(["cap.savedImages", workflow?.path, app.rootGraph.id, outputId(node)]);
+}
+
+function restoreSavedImages(outputs) {
+    const root = app.rootGraph;
+    if (!root) return;
+    for (const graph of [root, ...root.subgraphs.values()]) {
+        for (const node of graph.nodes) {
+            if (node.comfyClass !== "CAP_SaveImages") continue;
+            const images = outputs?.[outputId(node)]?.cap_saved_images;
+            if (images?.length) {
+                showSavedImages(node, images);
+            } else if (!outputs && !node._capSavedImages) {
+                // The workflow's output store is empty after a browser or server restart.
+                let saved;
+                try { saved = JSON.parse(localStorage.getItem(previewKey(node))); }
+                catch { continue; }
+                if (Array.isArray(saved) && saved.length) showSavedImages(node, saved, false);
+            }
+        }
+    }
+}
+
+function showSavedImages(node, images, remember = true) {
+    if (remember && app.rootGraph?.id) {
+        // Keep only file references on this browser, out of exported workflows and PNGs.
+        try { localStorage.setItem(previewKey(node), JSON.stringify(images)); }
+        catch { /* The current session still has ComfyUI's node outputs. */ }
+    }
     if (!node._capSavedImages) {
         loadExtensionCss("cap_save_images.css");
         const root = document.createElement("div");
@@ -43,7 +78,7 @@ function showSavedImages(node, images) {
     root.style.gridTemplateColumns = "";
     root.style.gridAutoRows = "";
     for (const info of images) {
-        const url = `/cap/saved_images/${encodeURIComponent(info.token)}/${info.index}`;
+        const url = `/cap/saved_images/${encodeURIComponent(info.token)}/${encodeURIComponent(info.index)}`;
         const card = document.createElement("div");
         card.className = "cap-saved-image";
         const image = document.createElement("img");
@@ -53,6 +88,7 @@ function showSavedImages(node, images) {
         image.loading = "lazy";
         const status = document.createElement("cap-status-message");
         status.hidden = true;
+        image.addEventListener("error", () => status.setStatus(`${t("image_unavailable")} ${info.filename}`, "error"));
         const button = document.createElement("cap-open-folder-button");
         button.setAttribute("aria-label", `${t("open_folder")} · ${info.filename}`);
         button.className = "cap-saved-image-folder";
@@ -83,6 +119,12 @@ function showSavedImages(node, images) {
 
 app.registerExtension({
     name: "Capricorncd.SaveImages",
+    onNodeOutputsUpdated(outputs) {
+        restoreSavedImages(outputs);
+    },
+    afterLoadGraph() {
+        restoreSavedImages();
+    },
     beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name !== "CAP_SaveImages") return;
         const executed = nodeType.prototype.onExecuted;

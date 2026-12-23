@@ -38,5 +38,6 @@ Save a batch of images to disk. Relative filename_prefix is under ComfyUI output
 - Relative `filename_prefix`: last segment is the file prefix; earlier segments are subfolders under ComfyUI `output` (must stay under `output`).
 - Absolute `filename_prefix`: the whole path is the save directory anywhere on disk; file prefix defaults to `CSI`.
 - When `save_as_zip` is enabled, a zip of the saved images is written next to the folder.
+- The same browser restores the latest saved batch when switching workflows or restarting ComfyUI. Previews are keyed by workflow path, workflow ID and node. Moving or deleting the images or clearing site data can prevent restoration.
 - `save_sidecar` defaults to off. PNG, JPEG, WebP and TIFF embed prompts, models, sampler settings, notes, quality/DPI and the ComfyUI prompt graph/workflow. PNG uses UTF-8 text metadata; JPEG/WebP/TIFF use XMP. Unsupported formats report a warning; oversized JPEG metadata requires PNG, WebP or TIFF.
 - Enable `save_sidecar` to also write `{prefix}.json` in the save directory and include it in the zip.

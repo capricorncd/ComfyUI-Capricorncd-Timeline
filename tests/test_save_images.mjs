@@ -17,23 +17,38 @@ const api = {
     apiURL: url => url,
     fetchApi: (url, options) => { requests.push({url, options}); return new Promise(resolve => pending = resolve); },
 };
-const app = {registerExtension: value => extension = value};
+const workflow = {path: "workflows/one.json"};
+const storage = new Map();
+const localStorage = {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value)};
+const app = {registerExtension: value => extension = value, extensionManager: {
+    workflow: {activeWorkflow: workflow, nodeToNodeLocatorId: node => String(node.id)},
+}};
 vm.runInNewContext(readFileSync(new URL('../js/cap_save_images.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, ''), {
-    app, api, document: {createElement: tag => new Element(tag)}, loadExtensionCss() {}, t: key => key,
+    app, api, localStorage, document: {createElement: tag => new Element(tag)}, loadExtensionCss() {}, t: key => key,
     ResizeObserver: class { observe() {} disconnect() {} },
 });
 class Node {
+    id = 12;
+    comfyClass = "CAP_SaveImages";
     size = [300, 200];
     widgets = [];
-    graph = {setDirtyCanvas() {}};
+    graph = app.rootGraph;
     onExecuted() { this.originalCalled = true; }
     addDOMWidget(name, type, root, options) { const widget = {name, type, root, options}; this.widgets.push(widget); return widget; }
     computeSize() { return [300, 460]; }
     setSize(size) { this.size = size; }
 }
 extension.beforeRegisterNodeDef(Node, {name: 'CAP_SaveImages'});
-const node = new Node();
+function loadWorkflow(path, id = "graph") {
+    workflow.path = path;
+    app.rootGraph = {id, nodes: [], subgraphs: new Map(), setDirtyCanvas() {}};
+    const node = new Node();
+    app.rootGraph.nodes.push(node);
+    extension.afterLoadGraph();
+    return node;
+}
+const node = loadWorkflow("workflows/one.json");
 node.onExecuted({cap_saved_images: [
     {filename: '中文, one.png', token: 'first', index: 0},
     {filename: 'two.png', token: 'first', index: 1},
@@ -68,4 +83,16 @@ node.onExecuted({cap_saved_images: [{filename: 'new.png', token: 'second', index
 assert.equal(node.widgets.length, 1, 'repeat execution reuses the preview widget');
 assert.equal(node._capSavedImages.children.length, 1, 'repeat execution replaces previous results');
 assert.equal(node._capSavedImages.children[0].children[0].src, '/cap/saved_images/second/0');
-console.log('Saved images: per-image reveal, repeat execution, busy state and failure feedback passed.');
+const other = loadWorkflow("workflows/two.json");
+assert.equal(other.widgets.length, 0, 'a copied workflow with the same graph and node IDs stays independent');
+extension.onNodeOutputsUpdated({12: {cap_saved_images: [{filename: "third.png", token: "third", index: 0}]}});
+assert.equal(other._capSavedImages.children[0].children[0].src, '/cap/saved_images/third/0');
+const restored = loadWorkflow("workflows/one.json");
+assert.equal(restored._capSavedImages.children[0].children[0].src, '/cap/saved_images/second/0');
+assert.equal(loadWorkflow("workflows/one.json", "different").widgets.length, 0);
+const previous = loadWorkflow("workflows/two.json");
+const [missing, , missingStatus] = previous._capSavedImages.children[0].children;
+missing.events.error();
+assert.match(missingStatus.textContent, /third\.png/);
+assert.equal(previous.widgets.length, 1);
+console.log('Saved images: workflow switching, restart, per-image reveal, repeat execution and failure feedback passed.');

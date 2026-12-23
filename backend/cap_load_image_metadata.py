@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 from datetime import datetime, timezone
+from xml.etree import ElementTree
 
 from aiohttp import web
 from PIL import Image, ExifTags
@@ -33,11 +34,34 @@ def _text(value):
     return json.dumps(_json_value(value), ensure_ascii=False, indent=2)
 
 
+def _embedded_fields(image):
+    """Non-PNG images keep the same metadata object in XMP or a GIF comment."""
+    try:
+        if image.format == "GIF":
+            text = image.info.get("comment")
+        else:
+            packet = image.tag_v2.get(700) if image.format == "TIFF" else image.info.get("xmp")
+            if not packet:
+                return {}
+            description = ElementTree.fromstring(packet).find(".//{http://purl.org/dc/elements/1.1/}description")
+            if description is None:
+                return {}
+            text = "".join(description.itertext())
+        fields = json.loads(text) if text else {}
+    except (ElementTree.ParseError, ValueError, RecursionError):
+        return {}
+    if not isinstance(fields, dict):
+        return {}
+    if "schema_version" in fields and "ImageAssetMetadata" not in fields:
+        return {"ImageAssetMetadata": fields}
+    return fields
+
+
 def read_image_metadata(path):
     with Image.open(path) as image:
         # PNG iTXt may follow IDAT. Image.open().info alone misses those fields.
         image.load()
-        info = dict(image.info)
+        info = {**_embedded_fields(image), **image.info}
         exif = image.getexif()
         exif_values = {str(key): {"name": ExifTags.TAGS.get(key, str(key)), "value": _json_value(value)}
                        for key, value in exif.items()}

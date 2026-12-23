@@ -1,4 +1,5 @@
 import importlib.util
+from importlib import import_module
 import io
 import json
 import os
@@ -23,10 +24,12 @@ package = types.ModuleType(PACKAGE)
 package.__path__ = [str(ROOT / "backend")]
 sys.modules[PACKAGE] = package
 folder_paths = types.SimpleNamespace()
-with patch.dict(sys.modules, {"folder_paths": folder_paths}):
+with patch.dict(sys.modules, {"folder_paths": folder_paths, "nodes": types.SimpleNamespace(LoadImage=object),
+                              "comfy.cli_args": types.SimpleNamespace(args=types.SimpleNamespace(disable_metadata=False))}):
     spec = importlib.util.spec_from_file_location(PACKAGE + ".cap_save_images", ROOT / "backend/cap_save_images.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    read_image_metadata = import_module(PACKAGE + ".cap_load_image_metadata").read_image_metadata
 
 
 class SaveImagesTests(unittest.IsolatedAsyncioTestCase):
@@ -168,12 +171,71 @@ class ImageMetadataTests(unittest.TestCase):
                     self.assertEqual(parameters["samplers"][0]["seed"], 123)
                     self.assertEqual(parameters["samplers"][0]["steps"], 20)
                     self.assertEqual(parameters["prompts"][0]["text"], self.prompt["1"]["inputs"]["text"])
-                    self.assertIsNone(fields["ImageAssetMetadata"]["generation_prompt"])
-                    self.assertEqual(fields["ImageAssetMetadata"]["generation_prompt_status"], "unavailable")
+                    self.assertEqual(fields["ImageAssetMetadata"]["generation_prompt"], self.prompt["1"]["inputs"]["text"])
+                    self.assertEqual(fields["ImageAssetMetadata"]["generation_prompt_status"], "extracted")
+                    self.assertEqual(read_image_metadata(path)["prompt"], self.prompt["1"]["inputs"]["text"])
                     self.assertEqual(image.mode, original.mode)
                     self.assertEqual(image.tobytes(), original.tobytes(), "metadata must not cause a second lossy encode or change alpha")
                     if extension == "png":
                         self.assertEqual(image.info["dpi"], original.info["dpi"])
+
+    def test_current_branch_rich_prompt_linked_seed_and_loras(self):
+        self.prompt.update({
+            "5": {"class_type": "CAP_RichPromptInput", "inputs": {"prompt": "// 不使用\n第一行\n  // 跳过\n第二行"}},
+            "6": {"class_type": "Krea2EditGroundedEncode", "inputs": {"prompt": ["5", 0]}},
+            "7": {"class_type": "Seed (rgthree)", "inputs": {"seed": 12345678901234567890}},
+            "8": {"class_type": "UNETLoader", "inputs": {"unet_name": "krea.safetensors"}},
+            "9": {"class_type": "Power Lora Loader (rgthree)", "inputs": {"model": ["8", 0],
+                  "lora_1": {"on": True, "lora": "one.safetensors", "strength": 0.5},
+                  "lora_2": {"on": False, "lora": "off.safetensors", "strength": 0.6}}},
+            "10": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["9", 0],
+                   "lora_name": "two.safetensors", "strength_model": 0.8}},
+            "11": {"class_type": "KSamplerAdvanced", "inputs": {"model": ["10", 0], "noise_seed": ["7", 0],
+                   "positive": ["6", 0], "negative": ["2", 0], "steps": 8, "cfg": 1.5, "sampler_name": "euler"}},
+            "12": {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0]}},
+            "13": {"class_type": "CAP_SaveImages", "inputs": {"images": ["12", 0]}},
+        })
+        path = self.save(unique_id="13", save_sidecar=True)
+        with Image.open(path) as image:
+            self.assertEqual(json.loads(image.info["prompt"]), self.prompt)
+            self.assertEqual(image.info["GenerationPrompt"], "第一行\n第二行")
+            self.assertTrue(image.info["parameters"].startswith("第一行\n第二行\nNegative prompt: negative text\nSteps: 8"))
+            for value in ("Seed: 12345678901234567890", "Size: 12x8", "Model: krea.safetensors",
+                          "one.safetensors: 0.5", "two.safetensors: 0.8"):
+                self.assertIn(value, image.info["parameters"])
+            summary = json.loads(image.info["CapricorncdSaveImages"])
+            self.assertNotIn("off.safetensors", str(summary))
+            self.assertNotIn("model.safetensors", str(summary))
+            self.assertNotIn("不使用", str(summary))
+            self.assertEqual(summary["samplers"][0]["noise_seed"], 12345678901234567890)
+            self.assertEqual(json.loads((path.parent / "CSI.json").read_text("utf-8"))["models"], summary["models"])
+        self.assertEqual(read_image_metadata(path)["prompt"], "第一行\n第二行")
+
+    def test_zeroed_negative_and_unavailable_text(self):
+        self.prompt["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["1", 0]}}
+        self.prompt["4"]["inputs"]["negative"] = ["5", 0]
+        with Image.open(self.save()) as image:
+            self.assertNotIn("Negative prompt:", image.info["parameters"])
+        self.prompt = {"1": {"class_type": "LoadImage", "inputs": {"image": "original.png"}}}
+        self.assertEqual(read_image_metadata(self.save())["prompt"], "")
+
+    def test_custom_sampler_components_and_zero_seed(self):
+        self.prompt = {
+            "1": {"class_type": "RandomNoise", "inputs": {"noise_seed": 0}},
+            "2": {"class_type": "BasicGuider", "inputs": {"conditioning": ["3", 0]}},
+            "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "山间小路"}},
+            "4": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+            "5": {"class_type": "BasicScheduler", "inputs": {"steps": 20, "scheduler": "normal"}},
+            "6": {"class_type": "SamplerCustomAdvanced", "inputs": {
+                "noise": ["1", 0], "guider": ["2", 0], "sampler": ["4", 0], "sigmas": ["5", 0]}},
+        }
+        with Image.open(self.save()) as image:
+            self.assertEqual(image.info["GenerationPrompt"], "山间小路")
+            self.assertIn("Steps: 20, Sampler: euler, Scheduler: normal, Seed: 0", image.info["parameters"])
+
+    def test_metadata_opt_out(self):
+        with patch.object(module.args, "disable_metadata", True), Image.open(self.save()) as image:
+            self.assertEqual(image.text, {})
 
     def test_upstream_exact_prompt_and_reference_description_are_preserved(self):
         record = {"schema_version": 1, "asset_type": "prop", "asset_name": "道具",

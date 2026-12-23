@@ -12,12 +12,15 @@ from datetime import datetime
 from xml.etree import ElementTree
 
 from aiohttp import web
+from comfy.cli_args import args
 import folder_paths
 import numpy as np
 from PIL import Image, PngImagePlugin
 
 from .cap_save_sidecar import build_sidecar_payload, write_sidecar
 from .cap_reveal_file import reveal_file
+from .cap_video_metadata import execution_graph
+from .prompt_text import strip_comment_lines
 
 
 def _preview_database():
@@ -46,28 +49,109 @@ def _saved_path(token, index):
     return row[0]
 
 
-def image_metadata_options(path, prompt, extra_pnginfo, note, parameters):
+def _conditioning_text(graph, value, role, seen):
+    """Follow text and conditioning inputs only. CLIP and model links can lead to filenames."""
+    if isinstance(value, str):
+        return value.strip()
+    if not isinstance(value, list) or len(value) != 2 or not isinstance(value[0], str) or value[0] in seen:
+        return ""
+    seen.add(value[0])
+    node = graph.get(value[0], {})
+    inputs = node.get("inputs", {})
+    if node.get("class_type") == "ConditioningZeroOut":
+        return ""
+    if role in inputs:
+        return _conditioning_text(graph, inputs[role], role, seen)
+    parts = []
+    for key in ("text", "prompt", "text_g", "text_l", "clip_l", "t5xxl", "conditioning",
+                "conditioning_1", "conditioning_2", "conditioning_to", "conditioning_from", "value", "string"):
+        if key in inputs:
+            text = _conditioning_text(graph, inputs[key], role, seen)
+            if node.get("class_type") == "CAP_RichPromptInput":
+                text = strip_comment_lines(text).strip()
+            if text and text not in parts:
+                parts.append(text)
+    return "\n".join(parts)
+
+
+def _generation_prompts(graph):
+    """Use the sampler's conditioning labels to distinguish positive and negative text."""
+    for node in graph.values():
+        inputs = node.get("inputs", {})
+        if node.get("class_type") == "BasicGuider":
+            return _conditioning_text(graph, inputs.get("conditioning"), "positive", set()), ""
+        if "positive" in inputs or "positive_prompt" in inputs:
+            return tuple(_conditioning_text(graph, inputs.get(role, inputs.get(role + "_prompt")), role, set())
+                         for role in ("positive", "negative"))
+    for node in graph.values():
+        inputs = node.get("inputs", {})
+        if "prompt" in inputs and node.get("class_type") != "CAP_RichPromptInput":
+            return (_conditioning_text(graph, inputs["prompt"], "positive", set()),
+                    _conditioning_text(graph, inputs.get("negative_prompt"), "negative", set()))
+    return "", ""
+
+
+def _sd_parameters(positive, negative, parameters, size):
+    """Image Prompt Manager reads the SD parameters block separately from the original prompt."""
+    sampling = {}
+    for item in parameters.get("samplers", []):
+        for key, value in item.items():
+            sampling.setdefault(key, value)
+    models = parameters.get("models", [])
+    model = next((item["file"] for item in models
+                  if item["name"] in ("ckpt_name", "unet_name", "model_name", "base_model")), None)
+    fields = {"Steps": sampling.get("steps"), "Sampler": sampling.get("sampler_name"),
+              "Scheduler": sampling.get("scheduler"), "CFG scale": sampling.get("cfg"),
+              "Seed": sampling.get("seed", sampling.get("noise_seed")), "Size": f"{size[0]}x{size[1]}", "Model": model}
+    loras = [f'{item["file"]}: {item.get("strength_model", item.get("strength", 1))}'
+             for item in models if item["name"] == "lora_name"]
+    if loras:
+        fields["LoRA"] = ", ".join(loras)
+    lines = [positive]
+    if negative:
+        lines.append(f"Negative prompt: {negative}")
+    lines.append(", ".join(f"{key}: {value}" for key, value in fields.items() if value is not None))
+    return "\n".join(lines)
+
+
+def image_metadata_options(path, prompt, extra_pnginfo, note, parameters, size):
+    if args.disable_metadata:
+        return {}
     fields = dict(extra_pnginfo or {})
     if prompt is not None:
         fields["prompt"] = prompt
     fields["CapricorncdSaveImages"] = parameters
     if note:
         fields["Comment"] = note
-    fields.setdefault("ImageAssetMetadata", {
-        "schema_version": 1,
-        "asset_name": os.path.basename(path),
-        "asset_type": "image",
-        "generation_prompt": None,
-        "generation_prompt_status": "unavailable",
-        "generation_prompt_source": "ComfyUI graph retained; exact final generation text not supplied.",
-        "generation_mode": "external",
-        "reference_images": [],
-    })
+    record = fields.get("ImageAssetMetadata")
+    if isinstance(record, str):
+        try:
+            record = json.loads(record)
+        except json.JSONDecodeError:
+            record = {}
+    if not isinstance(record, dict):
+        record = {}
+    positive = (record.get("generation_prompt") or fields.get("GenerationPrompt")
+                or fields.get("generation_prompt") or parameters.get("positive_prompt"))
+    if not record.get("generation_prompt"):
+        fields["ImageAssetMetadata"] = {
+            "schema_version": 1, "asset_name": os.path.basename(path), "asset_type": "image",
+            "generation_mode": "external", "reference_images": [], **record,
+            "generation_prompt": positive,
+            "generation_prompt_status": "extracted" if positive else "unavailable",
+            "generation_prompt_source": "ComfyUI prompt graph" if positive else "No generation text supplied.",
+        }
+    if isinstance(positive, str) and positive:
+        fields.setdefault("GenerationPrompt", positive)
+        fields.setdefault("parameters", _sd_parameters(positive, parameters.get("negative_prompt"), parameters, size))
     image_format = Image.registered_extensions().get(os.path.splitext(path)[1].lower())
     if image_format == "PNG":
         pnginfo = PngImagePlugin.PngInfo()
         for key, value in fields.items():
-            pnginfo.add_itxt(key, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+            if key in ("prompt", "workflow"):
+                pnginfo.add_text(key, json.dumps(value))
+            else:
+                pnginfo.add_itxt(key, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
         return {"pnginfo": pnginfo}
     if image_format == "GIF":
         return {"comment": json.dumps(fields, ensure_ascii=False).encode("utf-8")}
@@ -79,7 +163,7 @@ def image_metadata_options(path, prompt, extra_pnginfo, note, parameters):
     rdf = ElementTree.SubElement(xmp, "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF")
     description = ElementTree.SubElement(rdf, "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}Description")
     text = ElementTree.SubElement(description, "{http://purl.org/dc/elements/1.1/}description")
-    text.text = json.dumps(fields, ensure_ascii=False)
+    text.text = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     packet = ElementTree.tostring(xmp, encoding="utf-8")
     if image_format == "TIFF":
         return {"tiffinfo": {700: packet}}
@@ -178,6 +262,8 @@ class CAP_SaveImages:
             "hidden": {
                 "prompt": "PROMPT",
                 "extra_pnginfo": "EXTRA_PNGINFO",
+                "unique_id": "UNIQUE_ID",
+                "dynprompt": "DYNPROMPT",
             },
         }
 
@@ -247,6 +333,8 @@ class CAP_SaveImages:
         metadata="",
         prompt=None,
         extra_pnginfo=None,
+        unique_id=None,
+        dynprompt=None,
     ):
         save_dir, name_prefix = self._resolve_save_dir(filename_prefix)
         os.makedirs(save_dir, exist_ok=True)
@@ -254,8 +342,12 @@ class CAP_SaveImages:
         if not isinstance(metadata, str):
             metadata = str(metadata)
 
-        parameters = build_sidecar_payload(name_prefix, note=metadata, prompt=prompt,
-                                          extra={"quality": quality, "dpi": dpi})
+        # Keep the complete graph for ComfyUI, but summarize only this output's ancestors.
+        graph = execution_graph(prompt, dynprompt, unique_id)
+        positive, negative = _generation_prompts(graph)
+        parameters = build_sidecar_payload(name_prefix, note=metadata, prompt=graph,
+                                          extra={"quality": quality, "dpi": dpi,
+                                                 "positive_prompt": positive or None, "negative_prompt": negative or None})
         saved_paths = []
         for image in images:
             img = Image.fromarray((image.cpu().numpy() * 255).astype(np.uint8))
@@ -271,7 +363,7 @@ class CAP_SaveImages:
                 index += 1
 
             image_parameters = {**parameters, "file": os.path.basename(path)}
-            options = image_metadata_options(path, prompt, extra_pnginfo, metadata, image_parameters)
+            options = image_metadata_options(path, prompt, extra_pnginfo, metadata, image_parameters, img.size)
             img.save(path, quality=quality, dpi=(dpi, dpi), **options)
             del image
             saved_paths.append(path)
@@ -280,12 +372,7 @@ class CAP_SaveImages:
         if save_sidecar and saved_paths:
             sidecar = write_sidecar(
                 os.path.join(save_dir, f"{name_prefix}.json"),
-                build_sidecar_payload(
-                    f"{name_prefix}.json",
-                    note=metadata,
-                    prompt=prompt,
-                    extra={"files": [os.path.basename(p) for p in saved_paths]},
-                ),
+                {**parameters, "file": f"{name_prefix}.json", "files": [os.path.basename(p) for p in saved_paths]},
             )
 
         if save_as_zip and saved_paths:

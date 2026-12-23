@@ -4,6 +4,8 @@ import json
 import os
 from datetime import datetime
 
+from .prompt_text import strip_comment_lines
+
 _SKIP_KEYS = frozenset({
     "data_json",
     "project_json",
@@ -118,6 +120,8 @@ def extract_from_prompt(prompt) -> dict:
                 if key not in inputs or key in _SKIP_KEYS:
                     continue
                 text = _resolve_string(graph, inputs[key])
+                if class_type == "CAP_RichPromptInput":
+                    text = strip_comment_lines(text)
                 if not text:
                     continue
                 prompts.append({
@@ -140,18 +144,29 @@ def extract_from_prompt(prompt) -> dict:
                 "file": file_name,
             }
             for strength_key in _STRENGTH_KEYS:
-                if strength_key in inputs and _is_number(inputs[strength_key]):
-                    item[strength_key] = inputs[strength_key]
+                strength = _parameter_value(graph, inputs, strength_key)
+                if _is_number(strength):
+                    item[strength_key] = strength
             models.append(item)
+
+        if class_type == "Power Lora Loader (rgthree)":
+            for key, slot in inputs.items():
+                if not key.startswith("lora_") or not isinstance(slot, dict) or not slot.get("on") or not slot.get("lora"):
+                    continue
+                model = slot.get("strength")
+                clip = slot.get("strengthTwo")
+                if not inputs.get("clip"):
+                    clip = 0
+                elif clip is None:
+                    clip = model
+                if model or clip:
+                    models.append({"node": class_type, "id": str(node_id), "name": "lora_name",
+                                   "file": slot["lora"], "strength_model": model, "strength_clip": clip})
 
         if _is_sampler(class_type, inputs):
             item = {"node": class_type, "id": str(node_id)}
             for key in _SAMPLER_VALUE_KEYS:
-                if key not in inputs:
-                    continue
-                value = inputs[key]
-                if _is_link(value):
-                    continue
+                value = _parameter_value(graph, inputs, key)
                 if isinstance(value, (str, int, float, bool)):
                     item[key] = value
             if len(item) > 2:
@@ -204,12 +219,23 @@ def _is_link(value) -> bool:
     )
 
 
+def _parameter_value(graph, inputs, key):
+    value = inputs.get(key)
+    if not _is_link(value):
+        return value
+    source = graph.get(str(value[0]), {}).get("inputs", {})
+    if key == "noise_seed" and "seed" in source:
+        return source["seed"]
+    return source.get(key, source.get("value"))
+
+
 def _is_number(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _is_sampler(class_type: str, inputs: dict) -> bool:
-    if class_type in ("KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"):
+    if class_type in ("KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced",
+                      "RandomNoise", "BasicScheduler", "CFGGuider", "KSamplerSelect"):
         return True
     return "Sampler" in class_type and ("seed" in inputs or "steps" in inputs or "noise_seed" in inputs)
 
@@ -230,6 +256,8 @@ def _resolve_string(graph: dict, value, depth: int = 0) -> str | None:
     inputs = src.get("inputs")
     if not isinstance(inputs, dict):
         return None
+    if src.get("class_type") == "CAP_RichPromptInput" and isinstance(inputs.get("prompt"), str):
+        return strip_comment_lines(inputs["prompt"])
     for key in _PROMPT_KEYS:
         if key in inputs:
             found = _resolve_string(graph, inputs[key], depth + 1)

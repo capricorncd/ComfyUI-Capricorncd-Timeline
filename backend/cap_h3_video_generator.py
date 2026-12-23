@@ -19,7 +19,10 @@ import comfy_aimdo.model_vbar
 from comfy.patcher_extension import WrappersMP
 from comfy_api.latest import io
 
-from .cap_minimax_h3 import CAP_MiniMaxH3ReferenceToVideo, CAP_H3MotionContextRefine, _lock_audio, _prev_clip_output_video_path, _previous_reference_media
+from .cap_minimax_h3 import (
+    CAP_MiniMaxH3ReferenceToVideo, CAP_H3MotionContextRefine, H3_FPS, _lock_audio,
+    _prev_clip_output_video_path, _previous_reference_media, _resample_audio_speed,
+)
 from .cap_seq_to_video import CAP_SeqToVideo
 from .cap_compose_clip_videos import CAP_ComposeClipVideos
 from .cap_model_preview import CAP_ModelPreviewOverride
@@ -801,6 +804,12 @@ class CAP_H3VideoGenerator:
             low_path, = _call("MiniMaxH3MotionContextSaveLatent", records, latent=context, filename_prefix=low_prefix, clip_index=1)
             del context, context_video, context_audio, context_images
         del result
+        if generate_audio and not digital_human and fps != H3_FPS:
+            # Undo the reference audio's project-to-H3 speed conversion before RIFE.
+            # Interpolation multiplies frame count and fps equally, so it never changes duration.
+            waveform = _resample_audio_speed(audio["waveform"], fps / H3_FPS)
+            samples = round(images.shape[0] / fps * audio["sample_rate"])
+            audio = dict(audio, waveform=torch.nn.functional.pad(waveform, (0, samples - waveform.shape[-1])))
         output_fps = fps
         output_timing = row.get("h3_timing")
         if interpolation:

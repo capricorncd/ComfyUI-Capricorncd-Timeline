@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sys
+from fractions import Fraction
 
 import torch
 import torchaudio
@@ -87,19 +88,26 @@ def _lock_audio(latent, encoded):
             "noise_mask": comfy.nested_tensor.NestedTensor((torch.ones_like(video), torch.zeros_like(encoded)))}
 
 
-def _digital_human_audio(latent, source, audio_vae, frame_count, prefix_frames):
+def _resample_audio_speed(waveform, speed):
+    """Use a small resampling ratio even for fractional frame rates and 44.1 kHz audio."""
+    ratio = Fraction(speed).limit_denominator(1001)
+    return torchaudio.functional.resample(waveform, ratio.numerator, ratio.denominator)
+
+
+def _digital_human_audio(latent, source, audio_vae, frame_count, prefix_frames, fps=24):
     if source is None:
         raise ValueError("Digital Human requires an audio clip on the corresponding timeline audio track.")
     rate = source["sample_rate"]
     waveform = source["waveform"][:1]
-    prefix = round(prefix_frames / 24 * rate)
-    length = round(frame_count / 24 * rate)
+    prefix = round(prefix_frames / fps * rate)
+    length = round(frame_count / fps * rate)
     waveform = torch.nn.functional.pad(waveform, (prefix, 0))[..., :length]
     waveform = torch.nn.functional.pad(waveform, (0, length - waveform.shape[-1]))
     source = {"waveform": waveform, "sample_rate": rate}
+    # Only the VAE input follows H3's clock. The saved voice stays at project speed.
     vae_rate = getattr(audio_vae, "audio_sample_rate", 32000)
-    if rate != vae_rate:
-        waveform = torchaudio.functional.resample(waveform, rate, vae_rate)
+    if rate != vae_rate or fps != H3_FPS:
+        waveform = _resample_audio_speed(waveform, rate / vae_rate * H3_FPS / fps)
     encoded = audio_vae.encode(waveform.movedim(1, -1))
     target = latent["samples"].unbind()[1].shape[-1]
     if encoded.shape[-1] < target:
@@ -479,9 +487,8 @@ class CAP_MiniMaxH3ReferenceToVideo:
             waveform = audio["waveform"]
             sample_rate = audio["sample_rate"]
             # H3 conditions the soundtrack at 24 fps even when the timeline plays these frames at another rate.
-            source_rate = round(sample_rate * rate * REF_VIDEO_FPS / fps)
-            if source_rate != sample_rate:
-                waveform = torchaudio.functional.resample(waveform, source_rate, sample_rate)
+            if rate != 1 or fps != REF_VIDEO_FPS:
+                waveform = _resample_audio_speed(waveform, rate * REF_VIDEO_FPS / fps)
             samples = round(target / REF_VIDEO_FPS * sample_rate)
             waveform = waveform[..., :samples].clone()
             waveform = torch.nn.functional.pad(waveform, (0, samples - waveform.shape[-1]))
@@ -630,7 +637,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
         digital_human_audio_rows = bool(clip_row.get("clip_role") == "digital_human"
                                         and not clip_row.get("keyframe_segment") and clip_row.get("audios"))
         audio_prefix = pin - carry if digital_human_audio_rows else pin if use_context else 0
-        audio_clip = _h3_audio_clip(clip_row, round((length - audio_prefix) * 1000 / H3_FPS))
+        audio_clip = _h3_audio_clip(clip_row, round((length - audio_prefix) * 1000 / fps))
 
         ref_images = {}
         ref_videos = {}
@@ -673,7 +680,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
                 frames, soundtrack = self._load_video_ref(path, row.get("video_trim"),
                     max(0, length - round(clip_duration_ms * fps / 1000)), length,
                     max_seconds=length / fps if full_length_video_refs else REF_VIDEO_MAX_SEC,
-                    fps=fps if full_length_video_refs else REF_VIDEO_FPS)
+                    fps=fps)
                 if frames is None:
                     continue
                 if row.get("flip_horizontal") is True:
@@ -721,7 +728,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
         if clip_row.get("keyframe_segment") or clip_row.get("clip_role") == "digital_human" or (windowed and audio_clip.get("audios")):
             reference_audios = _h3_keyframe_reference_audio(
                 clip_row if clip_row.get("keyframe_segment") else audio_clip,
-                length, H3_FPS, pin if use_context else 0)
+                length, fps, pin if use_context else 0)
         else:
             reference_audios = audio_clip.get("audios", [])
         for row in reference_audios if isinstance(reference_audios, list) else []:
@@ -734,6 +741,8 @@ class CAP_MiniMaxH3ReferenceToVideo:
             audio = self._load_audio_ref(row, materials, parser)
             if audio is None:
                 continue
+            if fps != H3_FPS:
+                audio = dict(audio, waveform=_resample_audio_speed(audio["waveform"], H3_FPS / fps))
             n = len(ref_audios) + 1
             ref_audios[f"ref_audio_{n}"] = audio
             if row.get("reference_frames") is not None and (not row.get("prompt_only") or clip_row.get("clip_role") == "digital_human"):
@@ -792,7 +801,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
                 raise ValueError("Digital Human requires an audio clip on the corresponding timeline audio track.")
             source_clip = audio_clip
             if digital_human_audio_rows:
-                source_clip = {**audio_clip, "start_ms": 0, "end_ms": round(length * 1000 / H3_FPS),
+                source_clip = {**audio_clip, "start_ms": 0, "end_ms": round(length * 1000 / fps),
                                "audios": reference_audios}
             audio_out = parser._clip_audio_from_audios(source_clip, 0, materials=materials)
         if clip_row.get("clip_role") == "digital_human":
@@ -881,7 +890,7 @@ class CAP_MiniMaxH3ReferenceToVideo:
 
         if clip_row.get("clip_role") == "digital_human":
             prefix = 0 if digital_human_audio_rows else trim_frames - carry
-            latent, audio_out, _ = _digital_human_audio(latent, audio_out, audio_vae, length, prefix)
+            latent, audio_out, _ = _digital_human_audio(latent, audio_out, audio_vae, length, prefix, fps)
 
         if refmod_clip is not None:
             positive = refmod_clip.attach(positive)

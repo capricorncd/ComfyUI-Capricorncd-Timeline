@@ -1,5 +1,6 @@
 import ast
 import logging
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -9,7 +10,7 @@ import torchaudio
 
 ROOT = Path(__file__).resolve().parents[1]
 TREE = ast.parse((ROOT / 'backend/cap_minimax_h3.py').read_text(encoding='utf-8-sig'))
-functions = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in ('_frames_at_fps', '_pad_video_frames')]
+functions = [n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name in ('_frames_at_fps', '_pad_video_frames', '_resample_audio_speed')]
 cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef) and n.name == 'CAP_MiniMaxH3ReferenceToVideo')
 load = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_load_video_ref')
 
@@ -155,7 +156,7 @@ class H3ReferenceTrimTests(unittest.TestCase):
             images = torch.arange(n, dtype=torch.float32).reshape(n, 1, 1, 1)
             audio = {'sample_rate': 240, 'waveform': torch.ones(1, 1, n * 10)}
             return SimpleNamespace(get_components=lambda: SimpleNamespace(images=images, frame_rate=24, audio=audio))
-        scope = dict(torch=torch, torchaudio=torchaudio, REF_VIDEO_FPS=24, REF_VIDEO_MAX_SEC=15,
+        scope = dict(torch=torch, torchaudio=torchaudio, Fraction=Fraction, REF_VIDEO_FPS=24, REF_VIDEO_MAX_SEC=15,
                      align_frame_count=lambda n: n + (5 - n) % 17, VideoFromFile=video)
         exec(compile(ast.Module(body=functions + [load], type_ignores=[]), '<reference>', 'exec'), scope)
         frames, audio = scope['_load_video_ref'](None, 'cropped.mp4', trim, extra, max_frames, max_seconds, fps)

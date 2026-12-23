@@ -8,9 +8,12 @@ import re
 from pathlib import Path
 import secrets
 import tempfile
+from fractions import Fraction
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
+import torch
+import torchaudio
 from test_h3_timing import h3
 from test_h3_context_media import media
 
@@ -65,7 +68,7 @@ class GeneratorTests(unittest.TestCase):
                 owner.composed.append((json.loads(data_json), kw))
                 return {"result": ("compose/final.mp4",), "ui": {"video": [{"filename": "final.mp4", "subfolder": "compose", "type": "output"}]}}
 
-        scope = dict(copy=copy, json=json, math=math, secrets=secrets, Path=Path,
+        scope = dict(copy=copy, json=json, math=math, secrets=secrets, Path=Path, H3_FPS=24,
                      os=SimpleNamespace(path=os.path, replace=Mock()),
                      expand_keyframe_runs=load_definitions("h3_keyframe_runs.py", dict(copy=copy, math=math, reference_context_media=media.reference_context_media, timing_from_filename=h3.timing_from_filename, plan_h3_clips=h3.plan_h3_clips))["expand_keyframe_runs"],
                      plan_h3_clips=h3.plan_h3_clips, timing_from_filename=h3.timing_from_filename,
@@ -108,7 +111,7 @@ class GeneratorTests(unittest.TestCase):
     def run_node(self, rows=None, **kw):
         rows = rows or [{"id": "a", "start_ms": 0, "end_ms": 5000, "seed": -1}]
         rows = [{"output_video": f"project/{row['id']}.mp4", **row} for row in rows]
-        data = {"width": 1376, "height": 768, "fps": 24, "clips": rows}
+        data = {"width": 1376, "height": 768, "fps": kw.pop("fps", 24), "clips": rows}
         data["h3_generation"] = kw.pop("h3_generation", {})
         data["composition_clips"] = kw.pop("composition_clips", [])
         kw.setdefault("sampling_preview", False)
@@ -516,8 +519,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(json.loads(self.saved[0][1]["metadata"])["h3_refine_version"], "saved")
         self.assertFalse(self.composed)
 
-    def enable_interpolation(self):
-        import torch
+    def enable_interpolation(self, frames=124):
         self.scope["torch"] = torch
         self.scope["_node_class"] = lambda name: SimpleNamespace(INPUT_TYPES=lambda: {
             "required": {"ckpt_name": (self.interpolation_node.INPUT_TYPES()["required"]["rife_model"][0],)}})
@@ -525,7 +527,7 @@ class GeneratorTests(unittest.TestCase):
         def interpolate(name, records, **kw):
             result = call(name, records, **kw)
             if name == "VAEDecode":
-                return (torch.arange(124, dtype=torch.float32).reshape(124, 1, 1, 1),)
+                return (torch.arange(frames, dtype=torch.float32).reshape(frames, 1, 1, 1),)
             if name == "RIFE VFI":
                 return (torch.arange((kw["frames"].shape[0] - 1) * kw["multiplier"] + 1,
                                     dtype=torch.float32).reshape(-1, 1, 1, 1),)
@@ -567,6 +569,33 @@ class GeneratorTests(unittest.TestCase):
                 self.assertEqual(timing["raw_frames"], 124)
                 phases = [d["phase"] for n, d, _ in self.events if n == "cat_h3_progress"]
                 self.assertLess(phases.index("interpolate"), phases.index("save"))
+
+    def test_generated_audio_uses_project_speed_before_interpolation(self):
+        resample = load_definitions("cap_minimax_h3.py", dict(
+            Fraction=Fraction, logging=logging, torch=torch, torchaudio=torchaudio,
+            CAP_DataJsonClipParser=object))["_resample_audio_speed"]
+        for fps, multiplier in ((16, 2), (16, 1), (30, 3), (23.976, 2)):
+            with self.subTest(fps=fps, multiplier=multiplier):
+                self.setUp()
+                self.enable_interpolation(frames=73)
+                self.scope["_resample_audio_speed"] = resample
+                call = self.scope["_call"]
+                # The 40 Hz audio latent rounds 73 H3 frames to 122 audio steps.
+                sample_rate = 32000
+                waveform = torch.zeros(1, 2, 122 * sample_rate // 40)
+                waveform[..., sample_rate] = 1
+                decoded = dict(waveform=waveform, sample_rate=sample_rate)
+                self.scope["_call"] = lambda name, *args, **kw: (decoded,) if name == "VAEDecodeAudio" else call(name, *args, **kw)
+                config = self.interpolation_node.configure(interpolation_multiplier=multiplier)[0] if multiplier > 1 else None
+                self.run_node([dict(id="a", start_ms=0, end_ms=round(72 * 1000 / fps))],
+                              fps=fps, interpolation_config=config)
+                saved = self.saved[0][1]
+                self.assertEqual(self.saved_fps[0], fps * multiplier)
+                self.assertEqual(len(saved["images"]), 73 * multiplier)
+                self.assertEqual(saved["audio"]["sample_rate"], sample_rate)
+                audio = saved["audio"]["waveform"]
+                self.assertEqual(audio.shape, (1, 2, round(73 * sample_rate / fps)))
+                self.assertAlmostEqual(audio[0, 0].argmax().item(), 24 * sample_rate / fps, delta=1)
 
     def test_interpolation_keeps_latent_context_at_original_rate(self):
         self.enable_interpolation()
@@ -616,13 +645,16 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_digital_human_locks_both_passes_and_saves_source_audio(self):
+        self.enable_interpolation()
         source = {"waveform": "original", "sample_rate": 44100}
         self.digital_audio = source
         self.digital_latent = {"samples": SimpleNamespace(unbind=lambda: ("video", "encoded_source"))}
         self.scope["_lock_audio"] = Mock(return_value="locked_refine")
         self.run_node(rows=[{"id": "a", "start_ms": 0, "end_ms": 5000, "seed": 1,
                              "clip_role": "digital_human"}], second_sampling=True, upscaler_model="upscaler",
-                      audio_refine=True, face_refine_config={"configured": True})
+                      audio_refine=True, face_refine_config={"configured": True},
+                      fps=16, interpolation_config=self.interpolation_node.configure()[0])
+        self.assertEqual(self.saved_fps, [32])
         sampled = [kw["latent_image"] for name, kw in self.calls if name == "SamplerCustomAdvanced"]
         self.assertEqual(sampled, [self.digital_latent, "locked_refine"])
         self.assertIs(self.saved[0][1]["audio"], source)
@@ -1427,7 +1459,7 @@ class StrictKeyframeTests(unittest.TestCase):
         result = self.prepare([{"file": "portrait"}], strict=False, clip_role="digital_human")
         self.assertEqual(result[1], "locked_latent")
         self.assertEqual(result[6], "aligned_source")
-        lock.assert_called_once_with("latent", "source_audio", "audio_vae", result[2], 0)
+        lock.assert_called_once_with("latent", "source_audio", "audio_vae", result[2], 0, 24)
         self.assertIn("vocal pauses", result[3])
 
     def test_digital_human_continuation_aligns_audio_with_visible_frames(self):
@@ -1446,7 +1478,7 @@ class StrictKeyframeTests(unittest.TestCase):
         self.scope["_motion_context_cls"] = lambda: lambda: SimpleNamespace(apply=Mock(return_value=("positive", 22)))
         result = self.node.execute("clip", "vae", "audio_vae", 864, 480, "match", "{}", 0,
                                    context_latent={"samples": "previous"})
-        lock.assert_called_once_with("latent", "source_audio", "audio_vae", 192, 0)
+        lock.assert_called_once_with("latent", "source_audio", "audio_vae", 192, 0, 24)
         reference = self.node._load_audio_ref.call_args.args[0]
         self.assertEqual(reference["clip_offset_ms"], 0)
         self.assertEqual(reference["source_start_ms"], round(106000 - 8 / 24 * 1000))
@@ -1456,6 +1488,21 @@ class StrictKeyframeTests(unittest.TestCase):
         self.assertEqual(audio_source["audios"], [reference])
         self.assertEqual(self.reference.call_args.kwargs["ref_audios"], {"ref_audio_1": "reference_audio"})
         self.assertEqual(result[6], "aligned_source")
+
+    def test_keyframe_references_use_project_time_before_encoding(self):
+        row = dict(start_ms=9375, end_ms=13875, keyframe_segment={"interval": 2},
+                   images=[dict(id="dance", file="dance", kind="video")],
+                   audios=[dict(file="voice", source_start_ms=9375, source_end_ms=13875)])
+        self.node._parse_clip = lambda *args: ({"fps": 16}, row, {}, self.parser)
+        self.node._load_video_ref = Mock(return_value=("dance", None))
+        self.node._load_audio_ref = Mock(return_value={"waveform": "source", "sample_rate": 32000})
+        convert = self.scope["_resample_audio_speed"] = Mock(return_value="model")
+        self.node.execute("clip", "vae", "audio_vae", 864, 480, "match", "{}", 0)
+        self.assertEqual(self.node._load_video_ref.call_args.kwargs["fps"], 16)
+        audio = self.node._load_audio_ref.call_args.args[0]
+        self.assertEqual((audio["source_start_ms"], audio["source_end_ms"]), (9375, 13875))
+        convert.assert_called_once_with("source", 1.5)
+        self.assertEqual(self.reference.call_args.kwargs["ref_audios"]["ref_audio_1"]["waveform"], "model")
 
     def test_standalone_digital_human_rejects_missing_audio(self):
         with self.assertRaisesRegex(ValueError, "requires an audio clip"):
@@ -1474,7 +1521,7 @@ class StrictKeyframeTests(unittest.TestCase):
                                 joint_windows=dict(context_length=124, context_overlap=39))
         self.assertEqual(encode.call_args.kwargs["ref_images"], {"ref_image_1": "front", "ref_image_2": "profile"})
         self.assertEqual(encode.call_args.args[3], {"ref_audio_1"})
-        lock.assert_called_once_with("full latent", "full soundtrack", "audio_vae", out[2], 0)
+        lock.assert_called_once_with("full latent", "full soundtrack", "audio_vae", out[2], 0, 24)
         self.assertEqual((out[1], out[6]), ("locked", "aligned"))
 
     def test_video_audio_and_character_refs_keep_the_two_frame_anchors(self):
@@ -1529,6 +1576,21 @@ class StrictKeyframeTests(unittest.TestCase):
 
 
 class DigitalHumanAudioTests(unittest.TestCase):
+    def test_non_native_fps_retimes_vae_input_only(self):
+        scope = load_definitions("cap_minimax_h3.py", dict(
+            Fraction=Fraction, logging=logging, torch=torch, torchaudio=torchaudio,
+            CAP_DataJsonClipParser=object, H3_FPS=24))
+        scope["_lock_audio"] = Mock()
+        latent = {"samples": SimpleNamespace(unbind=lambda: (None, torch.empty(1, 32, 2, 80)))}
+        source = dict(waveform=torch.zeros(1, 2, 44100 * 3), sample_rate=44100)
+        source["waveform"][..., 44100] = 1
+        vae = SimpleNamespace(audio_sample_rate=32000, encode=Mock(return_value=torch.zeros(1, 32, 2, 80)))
+        _, saved, _ = scope["_digital_human_audio"](latent, source, vae, 48, 0, 16)
+        self.assertTrue(torch.equal(saved["waveform"], source["waveform"]))
+        model_input = vae.encode.call_args.args[0]
+        self.assertEqual(model_input.shape, (1, 64000, 2))
+        self.assertAlmostEqual(model_input[0, :, 0].argmax().item(), 32000 / 1.5, delta=1)
+
     def test_editor_export_preserves_digital_human_role(self):
         path = BACKEND / "cap_timeline_editor.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -1540,10 +1602,9 @@ class DigitalHumanAudioTests(unittest.TestCase):
         self.assertEqual(scope["_clip_role_fields"]({"clip_role": "digital_human"}), ("digital_human", ""))
 
     def test_waveform_padding_and_audio_lock_preserve_pauses(self):
-        import torch
         nested = lambda parts: SimpleNamespace(unbind=lambda: parts)
         scope = load_definitions("cap_minimax_h3.py", {
-            "logging": logging, "torch": torch, "CAP_DataJsonClipParser": object, "comfy": SimpleNamespace(nested_tensor=SimpleNamespace(NestedTensor=nested)),
+            "logging": logging, "torch": torch, "H3_FPS": 24, "CAP_DataJsonClipParser": object, "comfy": SimpleNamespace(nested_tensor=SimpleNamespace(NestedTensor=nested)),
         })
         video = torch.zeros(1, 24, 2, 2, 2)
         template = torch.zeros(1, 32, 2, 40)

@@ -66,7 +66,7 @@ try {
     tl.removeClip(restored.track.id, restored.id);
     ClipApp._clipClipboard = clips.map(c=>({...c.toJSON(), trackId:c.track.id, meta:{}}));
     Object.assign(app, {
-        _resolvePasteTrack:s=>tl.getTrack(s.trackId), _pasteGroupFitsAt:()=>true,
+        _resolvePasteTrack:s=>tl.getTrack(s.trackId), _pasteGroupFitsAt:()=>true, _trackHasRoom:method('_trackHasRoom'),
         _ensureTimelineLength(){}, _cloneClipMeta:m=>({...m}), _trackIndex:t=>tracks.indexOf(t),
         _meta:new Map(), _decorateClip(){}, _updatePromptPanel(){}, _refreshTimelineDuration(){}, _scheduleProgramPreview(){},
     });
@@ -81,7 +81,20 @@ try {
     const input=document.createElement('input'); document.body.append(input); input.focus();
     assert(!key(true,input) && clips[0].groupId,'typing does not invoke group shortcuts');
     input.remove();
+    const sourceTrack = tl.addTrackAt({type:'video'});
+    const targetTrack = tl.addTrackAt({type:'video'});
+    const pair = [1, 4].map(startTime=>tl.addClip(sourceTrack.id,{startTime,duration:1,groupId:'pair'}));
+    tl.selectClip(pair[1]);
+    const center = track => track.el.getBoundingClientRect().top + track.height / 2;
+    pair[1].el.querySelector('.tl-clip-body').dispatchEvent(new MouseEvent('mousedown',{
+        bubbles:true, clientX:400, clientY:center(sourceTrack), button:0,
+    }));
+    window.dispatchEvent(new MouseEvent('mousemove',{clientX:400,clientY:center(targetTrack)}));
+    assert(pair.every(c=>c.el.parentNode===targetTrack.el) && targetTrack.el.classList.contains('drop-target'),'group previews together');
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    assert(!sourceTrack.clips.length && pair.every(c=>c.track===targetTrack && c.selected),'one vertical drop moves the selected group');
+    assert(!targetTrack.el.classList.contains('drop-target'),'release clears the drop target');
     tl.destroy();
-    document.querySelector('#result').textContent='PASS: Ctrl+G, all track types, selection, movement, bounds, collisions, locks, undo/redo, persistence and text focus';
+    document.querySelector('#result').textContent='PASS: Ctrl+G, all track types, selection, cross-track movement, bounds, collisions, locks, undo/redo, persistence and text focus';
 } catch(error) {document.querySelector('#result').textContent='FAIL: '+error.stack; throw error;}
 </script>

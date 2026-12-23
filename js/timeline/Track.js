@@ -132,21 +132,24 @@ export class Track extends EventEmitter {
    * @param {number} [opts.homeStart]  startTime before the gesture; when the
    *   clip's duration is larger than its current gap, prefer staying near
    *   home instead of teleporting to the track tail.
+   * @param {Set<string>} [opts.excludeIds] Clips leaving this track in the same drag.
    */
   _constrainClip(clip, desiredStart, opts = {}) {
-    const others = this.clips
-      .filter(c => c.id !== clip.id)
-      .sort((a, b) => a.startTime - b.startTime);
     const dur = clip.duration;
-    const tMax = Math.max(this.timeline.duration, desiredStart + dur, clip.endTime);
-    const homeStart = Number.isFinite(opts.homeStart) ? opts.homeStart : clip.startTime;
     const fps = Math.max(1, this.timeline.fps || 24);
     const EPS = 0.5 / fps;
 
     if (clip.track !== this) {
-      return others.some(c => desiredStart < c.endTime - EPS && desiredStart + dur > c.startTime + EPS)
+      return this.clips.some(c => !opts.excludeIds?.has(c.id)
+        && desiredStart < c.endTime - EPS && desiredStart + dur > c.startTime + EPS)
         ? null : desiredStart;
     }
+
+    const others = this.clips
+      .filter(c => c.id !== clip.id)
+      .sort((a, b) => a.startTime - b.startTime);
+    const tMax = Math.max(this.timeline.duration, desiredStart + dur, clip.endTime);
+    const homeStart = Number.isFinite(opts.homeStart) ? opts.homeStart : clip.startTime;
 
     // Stay put when the request is effectively "keep current".
     if (Math.abs(desiredStart - homeStart) <= EPS) {

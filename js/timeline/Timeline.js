@@ -678,12 +678,11 @@ export class Timeline extends EventEmitter {
   }
 
   /**
-   * Return the track of the given `type` whose DOM element is under clientY,
-   * or null if none matches.  Used by Clip to find cross-track drag targets.
+   * Return the track under clientY, optionally restricted to a particular type.
    */
   _findTrackAtY(clientY, type) {
     for (const track of this.tracks) {
-      if (track.type !== type) continue;
+      if (type && track.type !== type) continue;
       const r = track.el.getBoundingClientRect();
       if (clientY >= r.top && clientY <= r.bottom) return track;
     }
@@ -828,9 +827,14 @@ export class Timeline extends EventEmitter {
     const starts = clips.map(c => c.startTime);
     const edges = clips.flatMap(c => [c.startTime, c.endTime]);
     const snapTimes = this._clipSnapTimes(null, ids);
-    let min = -Math.min(...starts), max = Infinity;
+    const origins = clips.map(c => c.track);
+    const rows = origins.map(track => this.tracks.indexOf(track));
+    const anchorIndex = clips.indexOf(anchor);
+    const fps = Math.max(1, this.fps || 24);
+    const first = -Math.min(...starts);
+    const last = Math.max(0, this.duration - Math.max(...clips.map(c => c.endTime)));
+    let min = first, max = last;
     for (const c of clips) {
-      max = Math.min(max, Math.max(0, this.duration - c.endTime));
       for (const other of c.track.clips) {
         if (ids.has(other.id)) continue;
         if (other.endTime <= c.startTime) min = Math.max(min, other.endTime - c.startTime);
@@ -838,23 +842,41 @@ export class Timeline extends EventEmitter {
         else { min = Math.max(min, 0); max = Math.min(max, 0); }
       }
     }
-    const fps = Math.max(1, this.fps || 24);
-    const lower = Math.ceil(min * fps - 1e-7), upper = Math.floor(max * fps + 1e-7);
+    const bounds = (lo, hi) => [Math.ceil(lo * fps - 1e-7), Math.floor(hi * fps + 1e-7)];
+    const homeBounds = bounds(min, max);
+    const timelineBounds = bounds(first, last);
+    let live = origins;
+    let delta = 0;
+    const canDrop = (tracks, shift) => tracks.every((track, i) =>
+      track && !track.locked && track.type === origins[i].type &&
+      track._constrainClip(clips[i], starts[i] + shift, { excludeIds: ids }) !== null);
+    // Move only the elements during preview. Track membership stays intact until release.
+    const previewTracks = tracks => {
+      if (tracks[anchorIndex] === live[anchorIndex]) return;
+      if (live !== origins) for (const track of new Set(live)) track._setDropTarget(false);
+      if (tracks !== origins) for (const track of new Set(tracks)) track._setDropTarget(true);
+      clips.forEach((c, i) => tracks[i].el.appendChild(c.el));
+      live = tracks;
+    };
     let dragging = false;
     bindDragSession(e, { onMove: ev => {
       if (clips.some(c => c.track.locked)) { this._hideSnapGuide(); return; }
-      if (!dragging && Math.abs(ev.clientX - e.clientX) < 4) return;
+      if (!dragging && Math.abs(ev.clientX - e.clientX) < 4 && Math.abs(ev.clientY - e.clientY) < 4) return;
       if (!dragging) {
         dragging = true;
         this.emit('clip:movestart', { clip: anchor, track: anchor.track });
         clips.forEach(c => c.el.classList.add('dragging', 'no-transition'));
       }
+      const hovered = this._findTrackAtY(ev.clientY) || anchor.track;
+      const offset = this.tracks.indexOf(hovered) - rows[anchorIndex];
+      const targets = offset ? rows.map(row => this.tracks[row + offset]) : origins;
+      const [lower, upper] = offset ? timelineBounds : homeBounds;
       const frames = Math.round((ev.clientX - e.clientX) / this.pixelsPerSecond * fps);
       const desiredFrames = lower <= upper ? clamp(frames, lower, upper) : 0;
       let snappedFrames = desiredFrames;
       let guide = null;
       let bestDist = SNAP_EDGE_PX / this.pixelsPerSecond;
-      if (lower <= upper) {
+      if (lower <= upper && frames !== 0) {
         for (const t of snapTimes) {
           for (const edge of edges) {
             const candidate = Math.round((t - edge) * fps);
@@ -868,17 +890,40 @@ export class Timeline extends EventEmitter {
           }
         }
       }
-      const delta = snappedFrames / fps;
+      delta = snappedFrames / fps;
+      let valid = !offset || canDrop(targets, delta);
+      // A nearby edge on another row may snap the group into an occupied slot.
+      if (!valid && snappedFrames !== desiredFrames) {
+        delta = desiredFrames / fps;
+        guide = null;
+        valid = canDrop(targets, delta);
+      }
+      if (!valid) {
+        delta = 0;
+        guide = null;
+      }
+      previewTracks(valid ? targets : origins);
       clips.forEach((c, i) => { c.startTime = starts[i] + delta; c._applyPosition(); });
       if (guide != null) this._showSnapGuide(guide);
       else this._hideSnapGuide();
-      this.emit('clip:move', { clip: anchor, track: anchor.track, clips });
+      this.emit('clip:move', { clip: anchor, track: live[anchorIndex], clips });
     }, onEnd: () => {
       this._hideSnapGuide();
       if (!dragging) { this.selectClip(anchor); return; }
+      if (live !== origins && (origins.some(track => track.locked) || !canDrop(live, delta))) {
+        previewTracks(origins);
+        clips.forEach((c, i) => { c.startTime = starts[i]; });
+      }
+      if (live !== origins) {
+        for (const track of new Set(live)) track._setDropTarget(false);
+        // Listeners can prune empty source tracks, so finish the entire move before notifying them.
+        for (const track of new Set(origins)) track.clips = track.clips.filter(c => !ids.has(c.id));
+        clips.forEach((c, i) => { c.track = live[i]; c.track.clips.push(c); });
+        clips.forEach((clip, i) => this.emit('clip:trackchange', { clip, from: origins[i], to: clip.track }));
+      }
       clips.forEach(c => { c.el.classList.remove('dragging', 'no-transition'); c._applyPosition(); });
       this.emit('clip:moveend', { clip: anchor, track: anchor.track, clips,
-        moved: clips.some((c, i) => c.startTime !== starts[i]) });
+        moved: live !== origins || clips.some((c, i) => c.startTime !== starts[i]) });
     } });
   }
 
